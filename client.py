@@ -1765,6 +1765,7 @@ try:
         optim_capability,
         placement,
         rocm_blas,
+        rs_release,
         vram_budget,
     )
     from crowdgpt.client.model import (

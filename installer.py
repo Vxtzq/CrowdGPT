@@ -16,7 +16,8 @@ All install logic mirrors the v12 bash installer / v13 batch installer.
 Every step streams to the GUI in real time (batched every 150 ms).
 
 Install modes:
-  - Flash: Rust Burn trainer (under 1 GB installed), minimal Python deps.
+  - Flash: Rust Burn trainer (under 1 GB installed), minimal Python deps, and on Linux with NVIDIA the
+    CUDA 12 NVRTC and cuBLAS for crowdgpt-rs (about 600 MB more).
   - Full: PyTorch with CUDA, ROCm, XPU, MPS or CPU.
 
 Windows AMD:
@@ -74,7 +75,7 @@ INSTALLER_I18N = {
         "choose_title": "Choose how to install CrowdGPT",
         "choose_sub": "You can run the installer again later to change this.",
         "flash_title": "Flash",
-        "flash_desc": "Rust trainer. Up to 1 GB installed. Training is slower than Full.",
+        "flash_desc": "Rust trainer. Up to 1 GB installed, about 600 MB more on Linux with an NVIDIA card. Training is slower than Full.",
         "full_title": "Full",
         "full_desc": "PyTorch trainer. About 6 GB installed. Training is faster with CUDA or ROCm.",
         "unavailable_device": "Unavailable on your device",
@@ -85,7 +86,7 @@ INSTALLER_I18N = {
         "launch_burn": "Launch CrowdGPT Burn",
         "what_button": "What is this?",
         "what_title": "Flash or Full",
-        "what_body": "Both options train CrowdGPT.\n\nFlash installs the Rust Burn trainer, a single program of about 210 MB before compression, plus the interface. The total install stays under 1 GB, but training is slower.\n\nFull installs PyTorch with the CUDA or ROCm libraries. It takes about 6 GB, and training is faster on a compatible GPU.\n\nModel weights (about 2 GB) are downloaded when training starts in both options.",
+        "what_body": "Both options train CrowdGPT.\n\nFlash installs the Rust Burn trainer, a single program of about 210 MB before compression, plus the interface. The total install stays under 1 GB, plus about 600 MB of CUDA libraries on Linux with an NVIDIA card, but training is slower.\n\nFull installs PyTorch with the CUDA or ROCm libraries. It takes about 6 GB, and training is faster on a compatible GPU.\n\nModel weights (about 2 GB) are downloaded when training starts in both options.",
         "close": "Close",
         "cancel": "Cancel",
         "cancel_confirm": "Cancel the installation?",
@@ -150,7 +151,7 @@ INSTALLER_I18N = {
         "choose_title": "Choisissez comment installer CrowdGPT",
         "choose_sub": "Vous pourrez relancer l'installateur plus tard pour changer ce choix.",
         "flash_title": "Flash",
-        "flash_desc": "Entraîneur Rust. Jusqu'à 1 Go installé. L'entraînement est plus lent que Full.",
+        "flash_desc": "Entraîneur Rust. Jusqu'à 1 Go installé, environ 600 Mo de plus sous Linux avec une carte NVIDIA. L'entraînement est plus lent que Full.",
         "full_title": "Full",
         "full_desc": "Entraîneur PyTorch. Environ 6 Go installés. L'entraînement est plus rapide avec CUDA ou ROCm.",
         "unavailable_device": "Indisponible sur votre appareil",
@@ -161,7 +162,7 @@ INSTALLER_I18N = {
         "launch_burn": "Lancer CrowdGPT Burn",
         "what_button": "C'est quoi ?",
         "what_title": "Flash ou Full",
-        "what_body": "Les deux options entraînent CrowdGPT.\n\nFlash installe l'entraîneur Rust Burn, un seul programme d'environ 210 Mo avant compression, avec l'interface. L'installation complète reste sous 1 Go, mais l'entraînement est plus lent.\n\nFull installe PyTorch avec les bibliothèques CUDA ou ROCm. Il faut environ 6 Go, et l'entraînement est plus rapide sur un GPU compatible.\n\nLes poids du modèle (environ 2 Go) sont téléchargés au début de l'entraînement dans les deux cas.",
+        "what_body": "Les deux options entraînent CrowdGPT.\n\nFlash installe l'entraîneur Rust Burn, un seul programme d'environ 210 Mo avant compression, avec l'interface. L'installation complète reste sous 1 Go, plus environ 600 Mo de bibliothèques CUDA sous Linux avec une carte NVIDIA, mais l'entraînement est plus lent.\n\nFull installe PyTorch avec les bibliothèques CUDA ou ROCm. Il faut environ 6 Go, et l'entraînement est plus rapide sur un GPU compatible.\n\nLes poids du modèle (environ 2 Go) sont téléchargés au début de l'entraînement dans les deux cas.",
         "close": "Fermer",
         "cancel": "Annuler",
         "cancel_confirm": "Annuler l'installation ?",
@@ -226,7 +227,7 @@ INSTALLER_I18N = {
         "choose_title": "Installationsart für CrowdGPT wählen",
         "choose_sub": "Du kannst das Installationsprogramm später erneut starten, um dies zu ändern.",
         "flash_title": "Flash",
-        "flash_desc": "Rust-Trainer. Bis zu 1 GB installiert. Das Training ist langsamer als bei Full.",
+        "flash_desc": "Rust-Trainer. Bis zu 1 GB installiert, unter Linux mit einer NVIDIA-Karte etwa 600 MB mehr. Das Training ist langsamer als bei Full.",
         "full_title": "Full",
         "full_desc": "PyTorch-Trainer. Etwa 6 GB installiert. Das Training ist mit CUDA oder ROCm schneller.",
         "unavailable_device": "Auf deinem Gerät nicht verfügbar",
@@ -237,7 +238,7 @@ INSTALLER_I18N = {
         "launch_burn": "CrowdGPT Burn starten",
         "what_button": "Was ist das?",
         "what_title": "Flash oder Full",
-        "what_body": "Beide Optionen trainieren CrowdGPT.\n\nFlash installiert den Rust-Trainer Burn, ein einzelnes Programm von etwa 210 MB vor der Komprimierung, zusammen mit der Oberfläche. Die gesamte Installation bleibt unter 1 GB, aber das Training ist langsamer.\n\nFull installiert PyTorch mit den CUDA- oder ROCm-Bibliotheken. Es benötigt etwa 6 GB, und das Training ist auf einer kompatiblen GPU schneller.\n\nDie Modellgewichte (etwa 2 GB) werden bei beiden Optionen zu Beginn des Trainings heruntergeladen.",
+        "what_body": "Beide Optionen trainieren CrowdGPT.\n\nFlash installiert den Rust-Trainer Burn, ein einzelnes Programm von etwa 210 MB vor der Komprimierung, zusammen mit der Oberfläche. Die gesamte Installation bleibt unter 1 GB, unter Linux mit einer NVIDIA-Karte kommen etwa 600 MB CUDA-Bibliotheken hinzu, aber das Training ist langsamer.\n\nFull installiert PyTorch mit den CUDA- oder ROCm-Bibliotheken. Es benötigt etwa 6 GB, und das Training ist auf einer kompatiblen GPU schneller.\n\nDie Modellgewichte (etwa 2 GB) werden bei beiden Optionen zu Beginn des Trainings heruntergeladen.",
         "close": "Schließen",
         "cancel": "Abbrechen",
         "cancel_confirm": "Installation abbrechen?",
@@ -302,7 +303,7 @@ INSTALLER_I18N = {
         "choose_title": "Elige cómo instalar CrowdGPT",
         "choose_sub": "Puedes volver a ejecutar el instalador más tarde para cambiar esta opción.",
         "flash_title": "Flash",
-        "flash_desc": "Entrenador Rust. Hasta 1 GB instalado. El entrenamiento es más lento que en Full.",
+        "flash_desc": "Entrenador Rust. Hasta 1 GB instalado, unos 600 MB más en Linux con una tarjeta NVIDIA. El entrenamiento es más lento que en Full.",
         "full_title": "Full",
         "full_desc": "Entrenador PyTorch. Unos 6 GB instalados. El entrenamiento es más rápido con CUDA o ROCm.",
         "unavailable_device": "No disponible en tu dispositivo",
@@ -313,7 +314,7 @@ INSTALLER_I18N = {
         "launch_burn": "Iniciar CrowdGPT Burn",
         "what_button": "¿Qué es esto?",
         "what_title": "Flash o Full",
-        "what_body": "Ambas opciones entrenan CrowdGPT.\n\nFlash instala el entrenador Rust Burn, un solo programa de unos 210 MB sin comprimir, junto con la interfaz. La instalación completa queda por debajo de 1 GB, pero el entrenamiento es más lento.\n\nFull instala PyTorch con las bibliotecas CUDA o ROCm. Ocupa unos 6 GB y el entrenamiento es más rápido en una GPU compatible.\n\nLos pesos del modelo (unos 2 GB) se descargan al empezar el entrenamiento en ambas opciones.",
+        "what_body": "Ambas opciones entrenan CrowdGPT.\n\nFlash instala el entrenador Rust Burn, un solo programa de unos 210 MB sin comprimir, junto con la interfaz. La instalación completa queda por debajo de 1 GB, más unos 600 MB de bibliotecas CUDA en Linux con una tarjeta NVIDIA, pero el entrenamiento es más lento.\n\nFull instala PyTorch con las bibliotecas CUDA o ROCm. Ocupa unos 6 GB y el entrenamiento es más rápido en una GPU compatible.\n\nLos pesos del modelo (unos 2 GB) se descargan al empezar el entrenamiento en ambas opciones.",
         "close": "Cerrar",
         "cancel": "Cancelar",
         "cancel_confirm": "¿Cancelar la instalación?",
@@ -378,7 +379,7 @@ INSTALLER_I18N = {
         "choose_title": "Escolha como instalar o CrowdGPT",
         "choose_sub": "Você pode executar o instalador novamente depois para mudar esta opção.",
         "flash_title": "Flash",
-        "flash_desc": "Treinador Rust. Até 1 GB instalado. O treinamento é mais lento que no Full.",
+        "flash_desc": "Treinador Rust. Até 1 GB instalado, cerca de 600 MB a mais no Linux com uma placa NVIDIA. O treinamento é mais lento que no Full.",
         "full_title": "Full",
         "full_desc": "Treinador PyTorch. Cerca de 6 GB instalados. O treinamento é mais rápido com CUDA ou ROCm.",
         "unavailable_device": "Indisponível no seu dispositivo",
@@ -389,7 +390,7 @@ INSTALLER_I18N = {
         "launch_burn": "Iniciar CrowdGPT Burn",
         "what_button": "O que é isso?",
         "what_title": "Flash ou Full",
-        "what_body": "As duas opções treinam o CrowdGPT.\n\nFlash instala o treinador Rust Burn, um único programa de cerca de 210 MB antes da compressão, junto com a interface. A instalação completa fica abaixo de 1 GB, mas o treinamento é mais lento.\n\nFull instala o PyTorch com as bibliotecas CUDA ou ROCm. Ocupa cerca de 6 GB, e o treinamento é mais rápido em uma GPU compatível.\n\nOs pesos do modelo (cerca de 2 GB) são baixados no início do treinamento nas duas opções.",
+        "what_body": "As duas opções treinam o CrowdGPT.\n\nFlash instala o treinador Rust Burn, um único programa de cerca de 210 MB antes da compressão, junto com a interface. A instalação completa fica abaixo de 1 GB, mais cerca de 600 MB de bibliotecas CUDA no Linux com uma placa NVIDIA, mas o treinamento é mais lento.\n\nFull instala o PyTorch com as bibliotecas CUDA ou ROCm. Ocupa cerca de 6 GB, e o treinamento é mais rápido em uma GPU compatível.\n\nOs pesos do modelo (cerca de 2 GB) são baixados no início do treinamento nas duas opções.",
         "close": "Fechar",
         "cancel": "Cancelar",
         "cancel_confirm": "Cancelar a instalação?",
@@ -454,7 +455,7 @@ INSTALLER_I18N = {
         "choose_title": "CrowdGPT のインストール方法を選択",
         "choose_sub": "後でインストーラーを再実行して変更できます。",
         "flash_title": "Flash",
-        "flash_desc": "Rust トレーナー。インストールサイズは最大 1 GB。トレーニングは Full より遅いです。",
+        "flash_desc": "Rust トレーナー。インストールサイズは最大 1 GB（NVIDIA カードの Linux では約 600 MB 増えます）。トレーニングは Full より遅いです。",
         "full_title": "Full",
         "full_desc": "PyTorch トレーナー。インストールサイズは約 6 GB。CUDA または ROCm でトレーニングが速くなります。",
         "unavailable_device": "お使いのデバイスでは利用できません",
@@ -465,7 +466,7 @@ INSTALLER_I18N = {
         "launch_burn": "CrowdGPT Burn を起動",
         "what_button": "これは何ですか？",
         "what_title": "Flash と Full",
-        "what_body": "どちらも CrowdGPT をトレーニングします。\n\nFlash は Rust 製の Burn トレーナーをインストールします。圧縮前で約 210 MB の単体プログラムにインターフェースを加えた構成です。インストール全体は 1 GB 未満ですが、トレーニングは遅くなります。\n\nFull は PyTorch と CUDA または ROCm のライブラリをインストールします。約 6 GB が必要ですが、対応 GPU ではトレーニングが速くなります。\n\nモデルの重み（約 2 GB）は、どちらの場合もトレーニング開始時にダウンロードされます。",
+        "what_body": "どちらも CrowdGPT をトレーニングします。\n\nFlash は Rust 製の Burn トレーナーをインストールします。圧縮前で約 210 MB の単体プログラムにインターフェースを加えた構成です。インストール全体は 1 GB 未満（NVIDIA カードの Linux では CUDA ライブラリで約 600 MB 増えます）ですが、トレーニングは遅くなります。\n\nFull は PyTorch と CUDA または ROCm のライブラリをインストールします。約 6 GB が必要ですが、対応 GPU ではトレーニングが速くなります。\n\nモデルの重み（約 2 GB）は、どちらの場合もトレーニング開始時にダウンロードされます。",
         "close": "閉じる",
         "cancel": "キャンセル",
         "cancel_confirm": "インストールをキャンセルしますか？",
@@ -530,7 +531,7 @@ INSTALLER_I18N = {
         "choose_title": "选择如何安装 CrowdGPT",
         "choose_sub": "之后可以再次运行安装程序来更改此选项。",
         "flash_title": "Flash",
-        "flash_desc": "Rust 训练器。安装大小最多 1 GB。训练速度比 Full 慢。",
+        "flash_desc": "Rust 训练器。安装大小最多 1 GB（在使用 NVIDIA 显卡的 Linux 上约多 600 MB）。训练速度比 Full 慢。",
         "full_title": "Full",
         "full_desc": "PyTorch 训练器。安装大小约 6 GB。使用 CUDA 或 ROCm 时训练更快。",
         "unavailable_device": "你的设备上不可用",
@@ -541,7 +542,7 @@ INSTALLER_I18N = {
         "launch_burn": "启动 CrowdGPT Burn",
         "what_button": "这是什么？",
         "what_title": "Flash 还是 Full",
-        "what_body": "两种方式都会训练 CrowdGPT。\n\nFlash 安装 Rust 编写的 Burn 训练器，一个压缩前约 210 MB 的独立程序，加上界面。完整安装保持在 1 GB 以下，但训练速度较慢。\n\nFull 安装 PyTorch 以及 CUDA 或 ROCm 库。需要约 6 GB，在兼容的 GPU 上训练更快。\n\n两种方式都会在开始训练时下载模型权重（约 2 GB）。",
+        "what_body": "两种方式都会训练 CrowdGPT。\n\nFlash 安装 Rust 编写的 Burn 训练器，一个压缩前约 210 MB 的独立程序，加上界面。完整安装保持在 1 GB 以下（在使用 NVIDIA 显卡的 Linux 上，CUDA 库约多 600 MB），但训练速度较慢。\n\nFull 安装 PyTorch 以及 CUDA 或 ROCm 库。需要约 6 GB，在兼容的 GPU 上训练更快。\n\n两种方式都会在开始训练时下载模型权重（约 2 GB）。",
         "close": "关闭",
         "cancel": "取消",
         "cancel_confirm": "取消安装吗？",
@@ -3681,6 +3682,23 @@ class InstallerAPI:
         self.log("Installing minimal Flash dependencies (requests, tokenizers, huggingface_hub)...")
         self._uv_pip("install", "requests", "tokenizers", "huggingface_hub")
         self.log("Minimal Flash dependencies installed", "ok")
+
+        # crowdgpt-rs, which the client downloads at its first start, trains on NVIDIA with the CUDA 12
+        # NVRTC and cuBLAS of this venv. Full and Everything get them with PyTorch.
+        if (
+            getattr(self, "mode", None) == "flash"
+            and self.os_name == "Linux"
+            and self.arch in ("x86_64", "amd64")
+            and which("nvidia-smi")
+        ):
+            self.log("Installing the CUDA 12 NVRTC and cuBLAS that crowdgpt-rs trains with (about 600 MB)...")
+            rc = self._uv_pip("install", "nvidia-cuda-nvrtc-cu12", "nvidia-cublas-cu12", check=False)
+            if rc == 0:
+                self.log("CUDA libraries for crowdgpt-rs installed", "ok")
+            else:
+                self.log(
+                    "Could not install the CUDA libraries for crowdgpt-rs; the client keeps training with Burn", "warn"
+                )
 
     def install_webview_for_client(self):
         if self.headless:

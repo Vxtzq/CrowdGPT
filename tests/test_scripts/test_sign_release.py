@@ -121,7 +121,7 @@ class ScratchRepo:
     def read(self, name):
         return (self.root / name).read_bytes()
 
-    def release(self, key=None):
+    def release(self, key=None, **options):
         """Run `release` as a maintainer would, with the passphrase typed. Returns what it printed;
         a refusal raises SystemExit (its message is `.code`)."""
         out = io.StringIO()
@@ -130,7 +130,7 @@ class ScratchRepo:
             contextlib.redirect_stdout(out),
         ):
             try:
-                self.tool.cmd_release(argparse.Namespace(key=str(key or self.pem)))
+                self.tool.cmd_release(argparse.Namespace(key=str(key or self.pem), **options))
             finally:
                 self.passphrase_asked = ask.called
         return out.getvalue()
@@ -238,6 +238,100 @@ class DeletionsTest(SigningTestCase):
         (self.repo.root / GONE).unlink()
         with self.assertRaisesRegex(SystemExit, re.escape(GONE)):
             self.repo.verify()
+
+
+class CrowdgptRsTest(SigningTestCase):
+    """With a crowdgpt_rs/ folder at HEAD, the manifest names its tree and the sha256 of each platform's binary,
+    hashed from the file the CI published. Nothing is downloaded for real: `_download` is replaced."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo.write("crowdgpt_rs/src/main.rs", "fn main() {}\n")
+        self.repo.git("add", "-A")
+        self.repo.git("commit", "-q", "-m", "crowdgpt-rs")
+        self.tree = self.repo.git("rev-parse", "HEAD:crowdgpt_rs")
+        self.binaries = {p: (p * 300_000).encode() for p in self.repo.tool.RS_PLATFORMS}
+        self.asked = []
+
+    def fetch(self, url):
+        self.asked.append(url)
+        for plat, data in self.binaries.items():
+            if url == f"{self.repo.tool.RS_RELEASE_URL}crowdgpt-rs-{self.tree[:12]}-{plat}":
+                return data
+        raise OSError("HTTP Error 404: Not Found")
+
+    def release(self, **options):
+        with mock.patch.object(self.repo.tool, "_download", self.fetch):
+            return self.repo.release(**options)
+
+    def manifest(self):
+        return self.repo.read(VERSION).decode().splitlines()
+
+    def test_the_manifest_names_the_tree_and_each_binary_hash(self):
+        self.release()
+        lines = self.manifest()
+        self.assertIn(f"crowdgpt-rs: {self.tree}", lines)
+        for plat, data in self.binaries.items():
+            self.assertIn(f"crowdgpt-rs {plat}: {hashlib.sha256(data).hexdigest()}", lines)
+        self.assertEqual(len(self.asked), 2)
+        self.assertIn("OK: crowdgpt-rs", self.repo.verify())
+
+    def test_the_client_reads_the_lines_and_old_clients_skip_them(self):
+        self.release()
+        m = self.repo.tool._client_manifest_code(self.repo.read("client.py").decode())._parse_manifest(
+            self.repo.read(VERSION)
+        )
+        self.assertEqual(m["crowdgpt-rs"], self.tree)
+        self.assertEqual(m["crowdgpt-rs linux-x86_64"], hashlib.sha256(self.binaries["linux-x86_64"]).hexdigest())
+        self.assertNotIn("crowdgpt_rs/src/main.rs", m["files"])
+
+    def test_a_binary_not_published_yet_stops_it_before_the_passphrase(self):
+        del self.binaries["macos-aarch64"]
+        with self.assertRaises(SystemExit) as stop:
+            self.release()
+        self.assertIn("macos-aarch64", str(stop.exception.code))
+        self.assertIn("--without-crowdgpt-rs", str(stop.exception.code))
+        self.assertFalse(self.repo.passphrase_asked)
+        self.assertFalse((self.repo.root / VERSION).exists())
+
+    def test_a_file_too_small_to_be_the_binary_stops_it(self):
+        self.binaries["linux-x86_64"] = b"<html>not found</html>"
+        with self.assertRaises(SystemExit) as stop:
+            self.release()
+        self.assertIn("is only", str(stop.exception.code))
+        self.assertFalse(self.repo.passphrase_asked)
+
+    def test_uncommitted_crowdgpt_rs_changes_stop_it(self):
+        for change in ("crowdgpt_rs/src/main.rs", "crowdgpt_rs/src/new.rs"):
+            with self.subTest(change=change):
+                self.repo.write(change, "fn main() { let _ = 1; }\n")
+                with self.assertRaises(SystemExit) as stop:
+                    self.release()
+                self.assertIn("not committed", str(stop.exception.code))
+                self.assertFalse(self.repo.passphrase_asked)
+                self.repo.git("checkout", "-q", "--", ".")
+                self.repo.git("clean", "-q", "-f", "--", "crowdgpt_rs")
+
+    def test_without_crowdgpt_rs_signs_no_crowdgpt_rs_line(self):
+        self.release(without_crowdgpt_rs=True)
+        self.assertFalse([l for l in self.manifest() if l.startswith("crowdgpt-rs")])
+        self.assertEqual(self.asked, [])
+        self.assertIn("no crowdgpt-rs lines", self.repo.verify())
+
+    def test_verify_fails_when_crowdgpt_rs_changes_after_signing(self):
+        self.release()
+        self.repo.write("crowdgpt_rs/src/main.rs", "fn main() { println!(); }\n")
+        self.repo.git("commit", "-q", "-am", "change crowdgpt-rs")
+        with self.assertRaises(SystemExit) as stop:
+            self.repo.verify()
+        self.assertIn("crowdgpt-rs tree", str(stop.exception.code))
+
+    def test_a_repository_without_crowdgpt_rs_signs_as_before(self):
+        self.repo.git("rm", "-q", "-r", "crowdgpt_rs")
+        self.repo.git("commit", "-q", "-m", "no crowdgpt-rs")
+        self.release()
+        self.assertFalse([l for l in self.manifest() if l.startswith("crowdgpt-rs")])
+        self.assertEqual(self.asked, [])
 
 
 class LineEndsTest(SigningTestCase):

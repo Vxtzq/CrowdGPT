@@ -8,7 +8,7 @@
 
 `release` reads CLIENT_VERSION, hashes client.py, client.html and every file under ROOTS (below), writes
 docs/version.txt (line 1 = version, then sha256_clientpy:, sha256_clienthtml:, one `root:` line per root, one
-`file <path>:` line per file) and signs those exact bytes into docs/version.txt.sig. The manifest is
+`file <path>:` line per file, then the crowdgpt-rs lines below) and signs those exact bytes into docs/version.txt.sig. The manifest is
 the whole definition of a release: what a client fetches, and where an unlisted file makes a development
 build. client.py names no path of it. `release` commits and pushes nothing: you commit the release files and
 the manifest together on `main`, then push `main` and that same commit to `release` in one atomic push
@@ -17,6 +17,12 @@ the manifest together on `main`, then push `main` and that same commit to `relea
 docs/guides/release-signing.md). A release file deleted or renamed since HEAD (staged or not) is part of the
 release: it is left out of the manifest, and you commit its removal with the rest. A file git would store
 with CRLF line ends is refused: clients hash the bytes they download, which must be the bytes signed.
+crowdgpt-rs: the binaries the CI built from HEAD's crowdgpt_rs/ (prerelease `crowdgpt-rs`, one per platform and
+code tree) are downloaded and hashed here, and the manifest names the tree (`crowdgpt-rs: <tree>`) and each hash
+(`crowdgpt-rs linux-x86_64: <sha256>`, `crowdgpt-rs macos-aarch64: <sha256>`). Clients fetch the binary of their
+platform and run it only when it has that hash. `release` stops while crowdgpt_rs/ has changes not committed or a
+binary of that tree is not published yet (push main and wait for the crowdgpt-rs workflow); `--without-crowdgpt-rs`
+signs without these lines, and every client then keeps the crowdgpt-rs it has.
 Needs:  pip install cryptography      (not a client dependency)
 """
 
@@ -41,6 +47,11 @@ VERSION_TXT, SIG = ROOT / "docs" / "version.txt", ROOT / "docs" / "version.txt.s
 # (ng, hivemind, research) is not client code.
 ROOTS = ("crowdgpt/client/",)
 FILES = ("crowdgpt/__init__.py", "crowdgpt/__main__.py")
+# crowdgpt-rs: where the CI publishes a binary per code tree and platform (.github/workflows/crowdgpt-rs.yml).
+RS_DIR = "crowdgpt_rs"
+RS_RELEASE_URL = "https://github.com/Vxtzq/CrowdGPT/releases/download/crowdgpt-rs/"
+RS_PLATFORMS = ("linux-x86_64", "macos-aarch64")
+RS_MAX_BYTES = 256 * 1024 * 1024
 
 
 def _crypto():
@@ -134,6 +145,53 @@ def _crlf_in_release(paths):
     return sorted(l.split("\t", 1)[1] for l in listing if l.split()[0] in ("i/crlf", "i/mixed"))
 
 
+def _rs_tree():
+    """The git tree of crowdgpt_rs/ at HEAD (the CI names its binaries after it), or None when HEAD has no such
+    folder. Stops when crowdgpt_rs/ has changes git has not committed: what is signed must be what was built."""
+    found = _git("rev-parse", "--verify", "-q", f"HEAD:{RS_DIR}", check=False)
+    if found.returncode:
+        return None
+    if _git("status", "--porcelain", "--untracked-files=all", "--", RS_DIR).stdout.strip():
+        sys.exit(
+            f"STOP: {RS_DIR}/ has changes that are not committed. The crowdgpt-rs binaries are built from "
+            "committed code: commit them (and push main so the CI builds them), or undo them."
+        )
+    return found.stdout.decode().strip()
+
+
+def _download(url):
+    import urllib.request
+
+    with urllib.request.urlopen(
+        urllib.request.Request(url, headers={"User-Agent": "crowdgpt-sign-release"}), timeout=120
+    ) as r:
+        data = r.read(RS_MAX_BYTES + 1)
+    if len(data) > RS_MAX_BYTES:
+        raise ValueError(f"larger than {RS_MAX_BYTES} bytes")
+    return data
+
+
+def _rs_lines(tree, fetch=None):
+    """The manifest lines for crowdgpt-rs: the tree, and the sha256 of each platform's binary, hashed here from the
+    published file itself (never from its .sha256). Stops when one is missing."""
+    lines = [f"crowdgpt-rs: {tree}"]
+    for plat in RS_PLATFORMS:
+        name = f"crowdgpt-rs-{tree[:12]}-{plat}"
+        try:
+            data = (fetch or _download)(RS_RELEASE_URL + name)
+        except Exception as e:  # noqa: BLE001 - report any download failure and stop
+            sys.exit(
+                f"STOP: {name} could not be downloaded ({e}). The crowdgpt-rs workflow publishes it once main "
+                "holds this crowdgpt_rs/: push main, wait for the workflow, then run `release` again. "
+                "`--without-crowdgpt-rs` signs without crowdgpt-rs, and clients keep the one they have."
+            )
+        if len(data) < 1_000_000:
+            sys.exit(f"STOP: {name} is only {len(data)} bytes, which is not a crowdgpt-rs binary.")
+        lines.append(f"crowdgpt-rs {plat}: {hashlib.sha256(data).hexdigest()}")
+        print(f"crowdgpt-rs {plat}: {name}, {len(data)} bytes")
+    return lines
+
+
 def _client_version(code: bytes):
     m = re.search(rb'^CLIENT_VERSION\s*=\s*["\']([^"\']+)["\']', code, re.MULTILINE)
     if not m:
@@ -198,6 +256,13 @@ def cmd_release(a):
     gone = _deleted_release_files(set(paths))  # removed or renamed away since HEAD: part of this release
     if gone:
         print(f"NOTE: removed since HEAD, so left out of the release: {', '.join(gone)}. Commit their removal with it.")
+    rs = []
+    if getattr(a, "without_crowdgpt_rs", False):
+        print("NOTE: signed without crowdgpt-rs; every client keeps the crowdgpt-rs it has.")
+    else:
+        tree = _rs_tree()
+        if tree is not None:
+            rs = _rs_lines(tree)  # also before the passphrase
     priv = _load(a.key)
     if _pub_b64(priv) not in _embedded_keys(CLIENT.read_text(encoding="utf-8")):
         sys.exit(
@@ -214,6 +279,7 @@ def cmd_release(a):
     lines += [f"root: {r}" for r in ROOTS]
     for fname in files:
         lines.append(f"file {fname}: {hashlib.sha256(_client_bytes(ROOT / fname)).hexdigest()}")
+    lines += rs
     manifest = ("\n".join(lines) + "\n").encode()
     sig = base64.b64encode(priv.sign(manifest)).decode() + "\n"
     VERSION_TXT.write_bytes(manifest)
@@ -257,6 +323,21 @@ def cmd_verify(a):
         if hashlib.sha256(_client_bytes(ROOT / fname)).hexdigest() != want:
             sys.exit(f"FAIL: {fname} changed after signing (hash mismatch). Run `release` again.")
     print(f"OK: {len(files)} files listed and matching")
+    if m.get("crowdgpt-rs"):
+        hashes = [m.get(f"crowdgpt-rs {p}", "") for p in RS_PLATFORMS]
+        if not all(mod._is_sha256(h) for h in hashes):
+            sys.exit(
+                "FAIL: the manifest names a crowdgpt-rs tree without a valid hash for every platform. Run `release` again."
+            )
+        found = _git("rev-parse", "--verify", "-q", f"HEAD:{RS_DIR}", check=False)
+        if not found.returncode and found.stdout.decode().strip() != m["crowdgpt-rs"]:
+            sys.exit(
+                f"FAIL: the manifest names crowdgpt-rs tree {m['crowdgpt-rs'][:12]}, but HEAD's {RS_DIR}/ is "
+                f"{found.stdout.decode().strip()[:12]}. Run `release` again."
+            )
+        print(f"OK: crowdgpt-rs {m['crowdgpt-rs'][:12]} for {', '.join(RS_PLATFORMS)}")
+    elif not _git("rev-parse", "--verify", "-q", f"HEAD:{RS_DIR}", check=False).returncode:
+        print("NOTE: no crowdgpt-rs lines; clients keep the crowdgpt-rs they have.")
     if m["version"] != _client_version(_client_bytes()):
         sys.exit("FAIL: version.txt and CLIENT_VERSION disagree.")
     print(f"OK: release {m['version']} verifies under the keys embedded in client.py.")
@@ -270,6 +351,7 @@ if __name__ == "__main__":
     g.set_defaults(fn=cmd_gen_key)
     r = sub.add_parser("release")
     r.add_argument("--key", default="~/release.pem")
+    r.add_argument("--without-crowdgpt-rs", action="store_true", help="sign without the crowdgpt-rs lines")
     r.set_defaults(fn=cmd_release)
     v = sub.add_parser("verify")
     v.set_defaults(fn=cmd_verify)

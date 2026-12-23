@@ -112,6 +112,7 @@ Each module has one responsibility, stated in its first line:
 | `optim_capability` | Whether 8-bit AdamW (bitsandbytes) works here, and which optimizer the client will use |
 | `placement` | Which blocks, and whether the head, go on the GPU within the memory budget |
 | `rocm_blas` | Which BLAS library ROCm uses for matrix products: rocBLAS where hipBLASLt regresses (gfx1100) |
+| `rs_release` | The crowdgpt-rs binary the signed release names: downloaded next to client.py against its hash, and its `--check` on each device before Flash mode prefers it to Burn |
 | `vram_budget` | How much device memory the client may use: detection, shared-memory ceiling, hard cap, user override, and the budget of each further card in a multi-GPU run |
 
 **`model/`** — The model

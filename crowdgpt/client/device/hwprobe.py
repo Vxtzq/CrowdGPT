@@ -395,12 +395,26 @@ def _publish_backends(api, data):
         and any(avail.get(k) for k in burn_backend.NATIVE_KEYS)
     ):
         api.selected_backend = burn_backend.preferred_backend(avail)
+    elif (
+        burn_backend.torch_stub_active()
+        and not honor
+        and idle
+        and burn_backend.is_burn_backend(sel)
+        and sel == getattr(api, "_initial_backend", None)
+    ):
+        # Flash: a saved Burn backend moves to crowdgpt-rs once its check passed here, and a saved
+        # crowdgpt-rs that no longer passes goes back to Burn. A choice made in this session stays.
+        best = burn_backend.preferred_backend(avail)
+        if best != sel and (burn_backend.is_rs_backend(best) or burn_backend.is_rs_backend(sel)):
+            api.selected_backend = best
     api.emit("backends", {"available": avail, "current": api.selected_backend, "probing": False})
     api.emit("gpus", gpu_pin._gpus_event(data.get("gpus") or []))
 
 
 def _probe_backends_now(api=None):
     """Child-process probe. Name kept so older call sites keep working."""
+    if burn_backend.torch_available():
+        burn_backend.fetch_rs()  # Flash fetches and checks it in burn_only_probe
     return hw_probe(
         refresh=os.environ.get("CROWDGPT_HW_PROBE") == "refresh",
         warm=True,

@@ -192,6 +192,57 @@ class BurnModeTest(unittest.TestCase):
             self.assertTrue(any("Reusing installed Burn trainer" in m for m in logs))
             self.assertEqual(len(calls), 1)
 
+    def _burn_pip_calls(self, mode, os_name="Linux", arch="x86_64", nvidia=True, rc=0):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            src = root / "local-burn"
+            src.write_bytes(b"x" * 1_100_000)
+            (root / "app").mkdir()
+            api = object.__new__(installer.InstallerAPI)
+            api.mode, api.os_name, api.arch = mode, os_name, arch
+            api.repo_dir = root
+            api.installed_app_dir = root / "app"
+            api.installed_venv_py = Path("/venv/bin/python")
+            api.headless = True
+            api.burn_bin = None
+            logs = []
+            api.log = lambda msg, *a, **k: logs.append((msg, a))
+            calls = []
+            api.run = lambda cmd, **kw: calls.append(cmd) or (0 if len(calls) == 1 else rc)
+            with (
+                mock.patch.dict(os.environ, {"CROWDGPT_BURN_BIN": str(src)}, clear=False),
+                mock.patch.object(
+                    installer,
+                    "which",
+                    side_effect=lambda n: "/usr/bin/nvidia-smi" if nvidia and n == "nvidia-smi" else None,
+                ),
+                mock.patch.object(installer, "run_capture", return_value=(0, "help")),
+            ):
+                api.install_burn()
+            return calls, logs
+
+    def test_flash_on_linux_nvidia_adds_the_cuda_libraries_of_crowdgpt_rs(self):
+        calls, _ = self._burn_pip_calls("flash")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("nvidia-cuda-nvrtc-cu12", calls[1])
+        self.assertIn("nvidia-cublas-cu12", calls[1])
+
+    def test_the_cuda_libraries_only_go_where_crowdgpt_rs_runs_on_them(self):
+        for kw in (
+            {"mode": "everything"},
+            {"mode": "flash", "nvidia": False},
+            {"mode": "flash", "os_name": "Darwin", "arch": "arm64"},
+            {"mode": "flash", "os_name": "Windows"},
+        ):
+            with self.subTest(**kw):
+                calls, _ = self._burn_pip_calls(**kw)
+                self.assertEqual(len(calls), 1)
+
+    def test_a_failed_cuda_library_install_warns_and_keeps_burn(self):
+        calls, logs = self._burn_pip_calls("flash", rc=1)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(any("Burn" in msg and "warn" in a for msg, a in logs), logs)
+
     def test_flash_entry_is_normal_client(self):
         with tempfile.TemporaryDirectory() as d:
             app = Path(d)
