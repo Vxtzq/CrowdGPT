@@ -1,5 +1,5 @@
-CrowdGPT Client v4.49 changelog:
-- Fixed Crowd-v1.7 related issues
-- Optimized VRAM requirements
-- New vulkan backend
+CrowdGPT Client v4.50 changelog:
+- Speed fixes
+- Less VRAM used
+- Merged many PRs
 Check GitHub or Discord for more infos

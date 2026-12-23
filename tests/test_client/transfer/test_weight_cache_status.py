@@ -320,6 +320,92 @@ class WeightStatusVerification(unittest.TestCase):
         head.assert_not_called()
         self.assertEqual(calls, [])
 
+    def test_zero_engram_params_skips_engram_even_when_engram_active(self):
+        m = seed_blob(CLIENT, self.cache, "model", MODEL_CID, MODEL_SIZE, b"M" * MODEL_SIZE)
+        md = make_md()
+        md["modelSize"] = 2048
+        md["engramParams"] = 0
+        md["weights"]["files"].pop("engram", None)
+        iw, ie, rec, calls, loads, snaps = _run_fetch(CLIENT, self.cache, md)
+        self.assertIsNotNone(iw)
+        self.assertIsNone(ie)
+        self.assertEqual(calls, [])
+        self.assertEqual([s["url"] for s in snaps], [MODEL_URL])
+        self.assertEqual(loads, [{"path": m, "label": "model weights", "expected_numel": 2048}])
+        self.assertIn("Weight cache: 1/1 hit (100%)", rec.logs())
+
+    def test_boolean_sizes_in_metadata_fall_back_to_config_defaults(self):
+        seed_blob(CLIENT, self.cache, "model", MODEL_CID, MODEL_SIZE, b"M" * MODEL_SIZE)
+        seed_blob(CLIENT, self.cache, "engram", ENGRAM_CID, ENGRAM_SIZE, b"E" * ENGRAM_SIZE)
+        md = make_md()
+        md["modelSize"] = True
+        md["engramParams"] = False
+        iw, ie, _, calls, loads, _ = _run_fetch(CLIENT, self.cache, md)
+        self.assertIsNotNone(iw)
+        self.assertIsNotNone(ie)
+        self.assertEqual(calls, [])
+        self.assertEqual(
+            [ld["expected_numel"] for ld in loads],
+            [CLIENT.config.EXPECTED_MODEL_SIZE, CLIENT.config.EXPECTED_ENGRAM_SIZE],
+        )
+
+    def _run_prefetch(self, need_engram=None, engram_active=True):
+        heads, calls = [], []
+        resp = mock.Mock(ok=True)
+        resp.json.return_value = {"sha": REVISION}
+
+        def fake_head(url):
+            heads.append(url)
+            if url.endswith("model_bf16.safetensors"):
+                return MODEL_CID, MODEL_SIZE
+            return ENGRAM_CID, ENGRAM_SIZE
+
+        def fake_download(url, dest, emit, stop_evt, expected_size=None, label="file"):
+            calls.append((url, label, expected_size))
+            Path(dest).parent.mkdir(parents=True, exist_ok=True)
+            Path(dest).write_bytes(DOWNLOAD_BYTE * int(expected_size or 0))
+            return Path(dest)
+
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, {"CROWDGPT_PREFETCH": "1"}))
+            stack.enter_context(mock.patch.object(CLIENT.storage, "CHECKPOINT_DIR", self.cache))
+            stack.enter_context(mock.patch.object(CLIENT.config, "ENGRAM_ACTIVE", engram_active))
+            stack.enter_context(mock.patch.object(CLIENT.upload, "_wait_for_upload", return_value=True))
+            stack.enter_context(mock.patch.object(CLIENT.weights.requests, "get", return_value=resp))
+            stack.enter_context(mock.patch.object(CLIENT.weights, "_hf_head_identity", side_effect=fake_head))
+            stack.enter_context(mock.patch.object(CLIENT.download, "_download_file_with_progress", side_effect=fake_download))
+            CLIENT.weights.prefetch_latest_hf_weights(
+                threading.Event(), lambda *a, **k: None, repo_id="offline/repo", need_engram=need_engram,
+            )
+        return heads, calls
+
+    def test_prefetch_skips_engram_when_need_engram_is_false(self):
+        heads, calls = self._run_prefetch(need_engram=False, engram_active=True)
+        self.assertEqual([u.rsplit("/", 1)[-1] for u in heads], ["model_bf16.safetensors"])
+        self.assertEqual([c[1] for c in calls], ["model_bf16.safetensors"])
+
+    def test_prefetch_downloads_engram_when_need_engram_is_none_or_true(self):
+        for flag in (None, True):
+            with self.subTest(need_engram=flag):
+                shutil.rmtree(self.cache, ignore_errors=True)
+                heads, calls = self._run_prefetch(need_engram=flag, engram_active=True)
+                self.assertEqual(
+                    [u.rsplit("/", 1)[-1] for u in heads],
+                    ["model_bf16.safetensors", "engram_bf16.safetensors"],
+                )
+                self.assertEqual([c[1] for c in calls], ["model_bf16.safetensors", "engram_bf16.safetensors"])
+
+    def test_prefetch_respects_engram_active_false_even_if_need_engram_true(self):
+        heads, calls = self._run_prefetch(need_engram=True, engram_active=False)
+        self.assertEqual([u.rsplit("/", 1)[-1] for u in heads], ["model_bf16.safetensors"])
+        self.assertEqual([c[1] for c in calls], ["model_bf16.safetensors"])
+
+    def test_rounds_forwards_need_engram_to_prefetch_thread(self):
+        import inspect
+        src = inspect.getsource(CLIENT.rounds.run_single_round_wrapper)
+        self.assertIn("prefetch_engram = bool(config.ENGRAM_ACTIVE and task_fetch._expected_weight_params(md)[1] > 0)", src)
+        self.assertIn('kwargs={"need_engram": prefetch_engram}', src)
+
 
 class HfEndpointTest(unittest.TestCase):
     """CROWDGPT_MODELDATA_ENDPOINT is used only as `http(s)://host[:port]`; anything else is ignored with one warning at start-up."""

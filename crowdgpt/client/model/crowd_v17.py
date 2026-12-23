@@ -11,7 +11,7 @@ from torch.utils.checkpoint import checkpoint
 
 from crowdgpt.client.core import config, errors
 from crowdgpt.client.device import device_state, accel, memory_estimate, placement, optim_capability
-from crowdgpt.client.model import compiling, kernel_select, kernels, param_layout, transformer_block
+from crowdgpt.client.model import compiling, deltanet_metal, kernel_select, kernels, param_layout, swiglu_metal, transformer_block, vocab_head_metal
 from crowdgpt.client.training import head_projection, saved_act_compress
 
 log = logging.getLogger("client")
@@ -294,7 +294,7 @@ def _v17_stream_rows(xe):
     try:
         return choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))
     except BudgetError as exc:
-        raise errors.CohortAbort(str(exc)) from exc
+        raise errors.CohortMemoryAbort(str(exc)) from exc
 
 
 def _v17_ce_z_chunk(h_chunk, weight, t_chunk, z_weight):
@@ -590,23 +590,28 @@ class _v17_GatedDeltaNetAttention(nn.Module):
         orig_dtype = h.dtype
 
         # Fused QKV+G and alpha+beta GEMMs (skip temp weight concat on DirectML / 2 GiB low-VRAM)
+        strict_fla = (self.deltanet_kernel == "fla")
         low_mem = (h.device.type == "privateuseone") or (kernels._MX250_ATTN_DEVICE is not None and h.device == kernels._MX250_ATTN_DEVICE)
         if low_mem:
             q_raw, k_raw, v_raw, g_raw = self.q_proj(h), self.k_proj(h), self.v_proj(h), self.g_proj(h)
             a_raw, b_raw = self.alpha_proj(h), self.beta_proj(h)
         else:
             qkvg_w = torch.cat((self.q_proj.weight, self.k_proj.weight, self.v_proj.weight, self.g_proj.weight), dim=0)
-            q_raw, k_raw, v_raw, g_raw = F.linear(h, qkvg_w).split(self.inner_dim, dim=-1)
+            qkvg = F.linear(h, qkvg_w)
             ab_w = torch.cat((self.alpha_proj.weight, self.beta_proj.weight), dim=0)
             ab_b = torch.cat((self.alpha_proj.bias, self.beta_proj.bias), dim=0)
-            a_raw, b_raw = F.linear(h, ab_w, ab_b).split(nh, dim=-1)
+            ab = F.linear(h, ab_w, ab_b)
+            if (not strict_fla
+                    and deltanet_metal.can_use(h, self.chunk_size, hd, self.o_norm.eps, self.o_norm.weight)):
+                return self.proj(deltanet_metal.forward(qkvg, ab, self.o_norm.weight, self.chunk_size, nh, hd))
+            q_raw, k_raw, v_raw, g_raw = qkvg.split(self.inner_dim, dim=-1)
+            a_raw, b_raw = ab.split(nh, dim=-1)
 
         # Optional fused fla-core Triton path:
         # - deltanet_kernel == "fla" (explicit cohort target): STRICT — never silently fall back
         #   to pure-PyTorch mid-round (would diverge from fla cohort peers on cross-check).
         # - deltanet_kernel == "auto" (non-cohort / solo): try fla, fall back to pure-PyTorch.
         # - deltanet_kernel == "torch": always run deterministic pure-PyTorch.
-        strict_fla = (self.deltanet_kernel == "fla")
         want_fla = (self.deltanet_kernel in ("fla", "auto"))
         fla_dtype = (
             torch.get_autocast_dtype("cuda")
@@ -795,7 +800,9 @@ class _v17_Block(nn.Module):
         s2 = self.loop_film_mlp[loop_idx] if (self.loop_film_mlp is not None and loop_idx >= 0) else None
         h2 = self.norm2(x, scale_mod=s2)
         low_mem = (h2.device.type == "privateuseone") or (kernels._MX250_ATTN_DEVICE is not None and h2.device == kernels._MX250_ATTN_DEVICE)
-        if low_mem:
+        if swiglu_metal.can_use(h2, self.down_proj):
+            x = x + swiglu_metal.forward(self.gate_proj(h2), self.up_proj(h2), self.down_proj.weight)
+        elif low_mem:
             x = x + self.down_proj(F.silu(self.gate_proj(h2)) * self.up_proj(h2))
         else:
             # Fused SwiGLU gate+up GEMM (1 matmul instead of 2)
@@ -981,7 +988,10 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
             ce_mult += 1.0
         ce_extra = int(ce_mult * bs * sl * vocab * 4)
         if spare > ce_extra:
-            spare -= ce_extra
+            # use_loss_ckpt is always True, so crossing ce_extra must not drop spare below
+            # the level already used below the threshold, while keeping the conservative
+            # ce_extra headroom above 2 * ce_extra until non-MPS budgeting is measured.
+            spare = max(ce_extra, spare - ce_extra)
         unckpt = max(0, min(n_eff, int(spare // max(1, per_eff_block))))
         ckpt_blocks = max(0, n_eff - unckpt)
         return ckpt_blocks, True
@@ -1051,7 +1061,7 @@ class CrowdV17(nn.Module):
         is_cpu = (device is None) or (device.type == "cpu")
 
         _u8 = u8_override if u8_override is not None else (
-            optim_capability.has_bitsandbytes() and device is not None and device.type in ("cuda",))
+            optim_capability._optimizer_8bit_available(bn) and device is not None and device.type in ("cuda", "mps"))
         if gpu_layers is None:
             head_gpu, gpu_layers, self.loss_chunk_hint = _v17_plan_placement(
                 cfg, device, bn, placement._placement_budget_gb(), bs=bs, sl=sl,
@@ -1343,6 +1353,10 @@ class CrowdV17(nn.Module):
         if getattr(self, "cache_streamed_params", False):
             params = transformer_block._streamed_block_params(blk, dev, stream_dtype)
             if return_v:
+                if self.training and should_ckpt:
+                    def _sfirst(inp):
+                        return _v17_streamed_block_cached(blk, params, dev, stream_dtype, inp, cos, sin, loop_idx, None, True)
+                    return checkpoint(_sfirst, x, use_reentrant=False, preserve_rng_state=False)
                 return _v17_streamed_block_cached(blk, params, dev, stream_dtype, x, cos, sin, loop_idx, v0, True)
             def _sfn(inp, v0_in):
                 out, _ = _v17_streamed_block_cached(blk, params, dev, stream_dtype, inp, cos, sin, loop_idx, v0_in, False)
@@ -1354,6 +1368,10 @@ class CrowdV17(nn.Module):
                 return out
             return checkpoint(_sfn0, x, use_reentrant=False, preserve_rng_state=False), None
         if return_v:
+            if self.training and should_ckpt:
+                def _ufirst(inp):
+                    return _v17_streamed_block(blk, dev, stream_dtype, inp, cos, sin, loop_idx, None, True)
+                return checkpoint(_ufirst, x, use_reentrant=False, preserve_rng_state=False)
             return _v17_streamed_block(blk, dev, stream_dtype, x, cos, sin, loop_idx, v0, True)
         def _ufn(inp, v0_in):
             out, _ = _v17_streamed_block(blk, dev, stream_dtype, inp, cos, sin, loop_idx, v0_in, False)
@@ -1487,7 +1505,8 @@ class CrowdV17(nn.Module):
         # Native training-only Multi-Token Prediction (t+2):
         # CrowdGPT passes (x=seq[:-1], y=seq[1:]) of length T; position i predicts y[:, i] (t+1),
         # so MTP at i in 0..T-2 pairs xe[:, :-1] with embed(x[:, 1:]) to predict y[:, 1:] (t+2).
-        if loss_ckpt:
+        use_metal_head = vocab_head_metal.can_use(xe, w)
+        if use_metal_head or loss_ckpt:
             if use_mtp:
                 h_mtp = xe[:, :-1, :]
                 next_tok_emb = self.embed_only(x[:, 1:], head_w=w).to(xe.dtype)
@@ -1496,7 +1515,8 @@ class CrowdV17(nn.Module):
             else:
                 mtp_hidden = None
                 mtp_targets = None
-            lo, self.last_next_token_ce = _v17_fused_head_loss(
+            fused_fn = vocab_head_metal.fused_v17_head_loss if use_metal_head else _v17_fused_head_loss
+            lo, self.last_next_token_ce = fused_fn(
                 xe, mtp_hidden, w, y_dev, mtp_targets,
                 z_weight=z_w, mtp_weight=(self.mtp_weight if use_mtp else 0.0), chunk_tokens=ce_chunk,
             )

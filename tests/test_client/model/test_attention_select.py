@@ -249,6 +249,33 @@ class SelectTest(_Clean):
     def test_probe_accepts_correct_gradients_at_length(self):
         client.kernel_select._attn_probe("sdpa", CPU, 1024, torch.float32)
 
+    def test_probe_gradient_length_aligns_to_mlx_backward_block(self):
+        # _attn_mlx_metal only runs its own backward above _MX_BLOCK when T % _MX_BLOCK == 0;
+        # an unaligned length like 640 silently delegated to _attn_flash_metal and skipped the check.
+        block = client.kernels._MX_BLOCK
+        seen_grad_lengths = []
+
+        class BadAlignedBackward(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, x):
+                return x.view_as(x)
+
+            @staticmethod
+            def backward(ctx, g):
+                return g * 1.1
+
+        def mlx_gated_kernel(q, k, v):
+            t = q.size(2)
+            if t > block and t % block == 0:
+                seen_grad_lengths.append(t)
+                return client.kernels._attn_sdpa(*(BadAlignedBackward.apply(x) for x in (q, k, v)))
+            return client.kernels._attn_sdpa(q, k, v)
+
+        with mock.patch.dict(client.kernels._ATTN_KERNELS, {"sdpa": mlx_gated_kernel}):
+            with self.assertRaisesRegex(ValueError, "gradient"):
+                client.kernel_select._attn_probe("sdpa", CPU, 2048, torch.float32)
+        self.assertEqual(seen_grad_lengths, [2 * block])
+
 
 class ForwardTest(_Clean):
     def _attn(self):
@@ -426,8 +453,17 @@ class InductorSupportTest(_Clean):
         client.compiling._COMPILE_RUNTIME_OK = None
         for cap, expected in (((6, 1), False), ((7, 5), True), ((8, 6), True)):
             cap_patch, hip_patch = _gpu(cap)
-            with cap_patch, hip_patch:
+            with cap_patch, hip_patch, mock.patch.dict(sys.modules, {"triton": mock.MagicMock()}):
                 self.assertEqual(client.compiling._predict_compiled(device=CUDA0), expected, cap)
+
+    def test_predict_compiled_is_false_without_triton_on_cuda_inductor(self):
+        client.compiling._COMPILE_RUNTIME_OK = None
+        cap_patch, hip_patch = _gpu((8, 6))
+        with cap_patch, hip_patch, mock.patch.dict(sys.modules, {"triton": None}):
+            self.assertFalse(client.compiling._predict_compiled(device=CUDA0))
+            with mock.patch.dict(os.environ, {"CROWDGPT_COMPILE_BACKEND": "aot_eager"}):
+                self.assertTrue(client.compiling._predict_compiled(device=CUDA0))
+            self.assertTrue(client.compiling._predict_compiled(device=CPU))
 
     def test_bf16_below_cc8_stays_eager_but_fp32_compiles(self):
         ok, m, warm, logs = self._apply((7, 5), (True, torch.bfloat16))
@@ -683,6 +719,58 @@ class InductorSupportTest(_Clean):
         self.assertTrue(ok)
         self.assertEqual(m._compiled_blocks, {0, 1, 2})
         self.assertTrue(any("Unrecognized CROWDGPT_V17_ROCM_COMPILE" in s for s in logs), logs)
+
+    def test_v17_warmup_matches_value_residual_call_signatures(self):
+        cfg = {
+            "architecture": "CrowdV17",
+            "dim": 32,
+            "vocabSize": 64,
+            "mlpHidden": 64,
+            "nHeads": 4,
+            "nKvHeads": 2,
+            "headDim": 8,
+            "numEntryLayers": 2,
+            "numCoreLayers": 2,
+            "numExitLayers": 1,
+            "numLoops": 2,
+            "maxLoops": 2,
+            "deltanetFullEvery": 2,
+            "useDeltanet": True,
+            "useValueResidual": True,
+            "engramBuckets": 0,
+            "mtpWeight": 0.0,
+        }
+        model = client.crowd_v17.CrowdV17("CPU", CPU, model_cfg=cfg, gpu_layers=0, bs=1, sl=8)
+        calls = {}
+
+        def wrap_block(idx):
+            blk = model.blocks[idx]
+            orig = blk.forward
+
+            def spy(x, cos, sin, loop_idx=-1, v0=None, return_v=False):
+                calls[idx] = (loop_idx, v0 is not None, tuple(v0.shape) if v0 is not None else None, return_v)
+                return orig(x, cos, sin, loop_idx, v0, return_v)
+            blk.forward = spy
+
+        for idx in (0, 1, 2):
+            wrap_block(idx)
+
+        # Block 0 (useValueResidual=True) warms with (v0=None, return_v=True)
+        client.compiling._warm_compiled_block(model, 0, 1, 8, (False, None))
+        self.assertEqual(calls[0], (-1, False, None, True))
+        # Block 1 (GQA with v_res_alpha) warms with a v0 tensor and return_v=False
+        client.compiling._warm_compiled_block(model, 1, 1, 8, (False, None))
+        self.assertEqual(calls[1], (-1, True, (1, 2, 8, 8), False))
+        # Block 2 (core DeltaNet) warms with loop_idx=0, v0 tensor, return_v=False
+        client.compiling._warm_compiled_block(model, 2, 1, 8, (False, None))
+        self.assertEqual(calls[2], (0, True, (1, 2, 8, 8), False))
+
+        # _apply_block_compile prefers block 1 (accept_value_residual=True) over block 0 for GQA warm-up
+        warmed = []
+        with mock.patch.dict(os.environ, {"CROWDGPT_COMPILE_BACKEND": "aot_eager"}), \
+             mock.patch.object(client.compiling, "_warm_compiled_block", side_effect=lambda m, bi, *a: warmed.append(bi)):
+            self.assertTrue(client.compiling._apply_block_compile(model, 1, 8, (False, None)))
+        self.assertEqual(warmed, [1, 2])
 
 
 if __name__ == "__main__":

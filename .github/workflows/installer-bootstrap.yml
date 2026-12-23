@@ -7,13 +7,27 @@ concurrency:
   group: installer-bootstrap-${{ github.ref }}
   cancel-in-progress: true
 
+# Every change to the bootstrap on main rebuilds it and replaces the Windows and Linux
+# files on the CrowdGPT-app release, which the Install page links to. The bootstrap
+# downloads installer.py from main each time it runs, so other installer changes need
+# no rebuild. The macOS disk images are still made by hand.
 on:
+  push:
+    branches: [main]
+    paths:
+      - installer_bootstrap.py
+      - scripts/build_installer_bootstrap.py
+      - .github/workflows/installer-bootstrap.yml
   workflow_dispatch:
     inputs:
       onefile:
         description: Build a single executable instead of an onedir folder
         type: boolean
         default: true
+      publish:
+        description: Replace the Windows and Linux files on the CrowdGPT-app release (main only, needs onefile)
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -54,7 +68,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         env:
-          ONEFILE: ${{ inputs.onefile && '1' || '0' }}
+          ONEFILE: ${{ (github.event_name == 'push' || inputs.onefile) && '1' || '0' }}
         run: |
           FLAG=""
           if [[ "$ONEFILE" == "1" ]]; then
@@ -102,7 +116,7 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         env:
-          ONEFILE: ${{ inputs.onefile && '1' || '0' }}
+          ONEFILE: ${{ (github.event_name == 'push' || inputs.onefile) && '1' || '0' }}
         run: |
           if [[ "$ONEFILE" == "1" ]]; then
             python scripts/build_installer_bootstrap.py --onefile
@@ -119,3 +133,30 @@ jobs:
           name: installer-bootstrap-${{ matrix.name }}
           path: dist/installer-bootstrap/
           if-no-files-found: error
+
+  publish:
+    name: Publish to the CrowdGPT-app release
+    needs: build
+    if: >-
+      !cancelled() && github.repository == 'Vxtzq/CrowdGPT' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || (inputs.publish && inputs.onefile))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: installer-bootstrap-*
+          path: artifacts
+
+      - name: Replace the installers on the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash scripts/publish_installer_bootstrap.sh artifacts CrowdGPT-app

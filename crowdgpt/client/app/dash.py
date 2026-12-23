@@ -819,6 +819,7 @@ class Dash:
         self._stop = threading.Event()
         self._kick = threading.Event()
         self._poll_now = False
+        self._state_lock = threading.Lock()     # guards observe() / snapshot() state (cur, status, _dl, ...)
         self._cache_lock = threading.Lock()     # the history thread and the poller both write the cache
         self._past_thread = None
         self._thread = None
@@ -849,55 +850,75 @@ class Dash:
     # events from the client (any thread)
     def observe(self, ev, data):
         try:
-            if ev == "status" and data != self.status:
-                self.status = data
+            if ev == "status":
+                with self._state_lock:
+                    if data == self.status:
+                        return
+                    self.status = data
+                    self._last_waitnote = None
+                    now = time.time()
+                    if data == "downloading":
+                        self._dl = {"from": now, "bytes": None}
+                    elif self._dl and "s" not in self._dl:
+                        # the download ends at the first other status; the 'task' event that follows takes it
+                        self._dl = {"s": round(now - self._dl["from"]), "bytes": self._dl.get("bytes"), "at": now}
                 self.journal.add("status", s=data)
-                self._last_waitnote = None
-                now = time.time()
-                if data == "downloading":
-                    self._dl = {"from": now, "bytes": None}
-                elif self._dl and "s" not in self._dl:
-                    # the download ends at the first other status; the 'task' event that follows takes it
-                    self._dl = {"s": round(now - self._dl["from"]), "bytes": self._dl.get("bytes"), "at": now}
                 self._soon()
-            elif ev == "overlay_progress" and isinstance(data, dict) and self._dl and "s" not in self._dl:
-                if isinstance(data.get("total"), (int, float)) and data["total"] > 0:
-                    self._dl["bytes"] = data["total"]
+            elif ev == "overlay_progress" and isinstance(data, dict):
+                total = data.get("total")
+                if isinstance(total, (int, float)) and total > 0:
+                    with self._state_lock:
+                        if self._dl and "s" not in self._dl:
+                            self._dl["bytes"] = total
             elif ev == "task" and isinstance(data, dict):
-                self.cur = {k: data.get(k) for k in ("taskId", "pool", "chunk", "steps", "round", "epoch", "poolSize", "peers")}
-                self.cur["since"] = time.time()
-                dl = self._dl if self._dl and "s" in self._dl and time.time() - self._dl["at"] < 300 else None
-                if dl is not None:
-                    self.cur["dl_s"] = dl["s"]
-                    if dl.get("bytes"):
-                        self.cur["dl_mb"] = round(dl["bytes"] / 1e6)
-                    self._dl = None
-                self.journal.add("task", **self.cur)
+                cur = {k: data.get(k) for k in ("taskId", "pool", "chunk", "steps", "round", "epoch", "poolSize", "peers")}
+                with self._state_lock:
+                    now = time.time()
+                    cur["since"] = now
+                    dl = self._dl if self._dl and "s" in self._dl and now - self._dl["at"] < 300 else None
+                    if dl is not None:
+                        cur["dl_s"] = dl["s"]
+                        if dl.get("bytes"):
+                            cur["dl_mb"] = round(dl["bytes"] / 1e6)
+                        self._dl = None
+                    self.cur = cur
+                    cur_entry = dict(cur)
+                self.journal.add("task", **cur_entry)
                 self._soon()
             elif ev == "task_end" and isinstance(data, dict):
                 self.journal.add("task_end", taskId=data.get("taskId"), result=data.get("result"),
                                  detail=str(data.get("detail") or "")[:160])
                 self._soon()
-            elif ev in ("stats", "cal_stats") and isinstance(data, dict) and self.cur is not None:
-                for k in ("step", "target", "time_left", "tps", "loss"):
-                    if k in data:
-                        self.cur[k] = data[k]
-                step, target, left = data.get("step"), data.get("target"), data.get("time_left")
-                if (ev == "stats" and not self.cur.get("eta") and isinstance(step, (int, float)) and isinstance(target, (int, float))
-                        and target > 0 and step >= max(5, 0.05 * target) and isinstance(left, (int, float)) and left > 0):
-                    # once the first steps are behind it, the client's own estimate is good enough to show
-                    self.cur["eta"] = round((time.time() - self.cur["since"]) / 60 + left)
-                    self.journal.add("eta", taskId=self.cur.get("taskId"), min=self.cur["eta"])
+            elif ev in ("stats", "cal_stats") and isinstance(data, dict):
+                eta_entry = None
+                with self._state_lock:
+                    if self.cur is not None:
+                        for k in ("step", "target", "time_left", "tps", "loss"):
+                            if k in data:
+                                self.cur[k] = data[k]
+                        step, target, left = data.get("step"), data.get("target"), data.get("time_left")
+                        if (ev == "stats" and not self.cur.get("eta") and isinstance(step, (int, float)) and isinstance(target, (int, float))
+                                and target > 0 and step >= max(5, 0.05 * target) and isinstance(left, (int, float)) and left > 0):
+                            # once the first steps are behind it, the client's own estimate is good enough to show
+                            self.cur["eta"] = round((time.time() - self.cur["since"]) / 60 + left)
+                            eta_entry = (self.cur.get("taskId"), self.cur["eta"])
+                if eta_entry is not None:
+                    self.journal.add("eta", taskId=eta_entry[0], min=eta_entry[1])
             elif ev == "login_success":
-                self._poll_now = True
+                with self._state_lock:
+                    self._poll_now = True
                 self._soon()
             elif ev == "log" and classify_retry(data):
                 self.journal.add("net", why=classify_retry(data))
                 self._soon()
             elif ev == "log" and str(data).startswith("⏳"):
                 text = str(data)[:160]
-                if text != self._last_waitnote:
-                    self._last_waitnote = text
+                changed = False
+                with self._state_lock:
+                    if text != self._last_waitnote:
+                        self._last_waitnote = text
+                        changed = True
+                if changed:
                     self.journal.add("waitnote", text=text)
             elif ev == "log":
                 kind = classify_log(data)
@@ -906,9 +927,15 @@ class Dash:
                     self._soon()
             elif ev == "model_preview" and isinstance(data, dict):
                 cards = data.get("cards") or []
-                if cards and time.time() - self._last_pred > 900:
-                    self._last_pred = time.time()
-                    self.journal.add("pred", right=sum(1 for c in cards if c.get("match")), total=len(cards))
+                if cards:
+                    should_add = False
+                    with self._state_lock:
+                        now = time.time()
+                        if now - self._last_pred > 900:
+                            self._last_pred = now
+                            should_add = True
+                    if should_add:
+                        self.journal.add("pred", right=sum(1 for c in cards if c.get("match")), total=len(cards))
         except Exception:
             pass
 
@@ -927,20 +954,28 @@ class Dash:
     def _run(self):
         next_poll = 0.0
         while not self._stop.is_set():
-            if time.time() >= next_poll or self._poll_now:
-                self._poll_now = False
+            with self._state_lock:
+                poll_now = self._poll_now
+                if poll_now:
+                    self._poll_now = False
+            if time.time() >= next_poll or poll_now:
                 try:
                     self.poll()
                 except Exception:
                     pass
+                if self._stop.is_set():
+                    break
                 next_poll = time.time() + POLL_S
                 me = self.user_fn()
                 if me and me != "anonymous" and time.time() - self._t["past"] >= PAST_DAYS_EVERY_S:
                     self._start_past_days(me)
+            if self._stop.is_set():
+                break
             self._push()
             self._kick.wait(timeout=max(1.0, min(POLL_S, next_poll - time.time())))
             self._kick.clear()
-            time.sleep(1.0)                      # coalesce bursts of events into one push
+            if self._stop.wait(1.0):             # coalesce bursts of events, but exit promptly on stop()
+                break
 
     def _push(self):
         try:
@@ -1076,6 +1111,8 @@ class Dash:
         today = dt.datetime.now(dt.timezone.utc).date()
         got, n = {}, 0
         for i in range(1, STREAK_DAYS):
+            if self._stop.is_set():
+                break
             d = (today - dt.timedelta(days=i)).isoformat()
             if floor and d < floor:
                 break
@@ -1154,22 +1191,25 @@ class Dash:
             contributions = self.cache.get("contributions")
             best = dict(self.cache.get("bestGpus") or {})
         streak = build_streak(per_day, today_utc) if personal and per_day else None
-        cur = dict(self.cur) if self.cur else None
+        with self._state_lock:
+            cur = dict(self.cur) if self.cur else None
+            status = self.status
+        cur_task_id = cur.get("taskId") if cur else None
         if cur is not None:
-            entry = next((e for e in reversed(recent) if e.get("kind") == "task" and e.get("taskId") == cur.get("taskId")), None)
+            entry = next((e for e in reversed(recent) if e.get("kind") == "task" and e.get("taskId") == cur_task_id), None)
             result = task_result(entry, recent, now) if entry is not None else "abort"
-            if self.status == "idle":
+            if status == "idle":
                 # stopped: the cross-check bar still follows this task's pool outcome, which usually
                 # lands after the stop (the client polls it while idle), so keep just its id and result
-                cur = {"taskId": cur.get("taskId"), "result": result}
+                cur = {"taskId": cur_task_id, "result": result}
             else:
                 cur["paired"] = paired_with(cur.get("peers"), cur.get("poolSize"))
                 cur["result"] = result
         return {
             "v": 1, "now": now, "user": me, "since": items[0]["ts"] if items else None,
-            "status": self.status,
+            "status": status,
             "cur": cur,
-            "prev": build_prev(recent, now, self.cur.get("taskId") if self.cur else None),
+            "prev": build_prev(recent, now, cur_task_id),
             "strip": strip,
             "activity": build_activity(recent, now),
             "last": build_last(items, now),

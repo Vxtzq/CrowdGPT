@@ -194,7 +194,73 @@ class WindowsInstallIntegrationTests(unittest.TestCase):
         self._run()
         self.assertEqual((self.app / "bin" / "crowdgpt.cmd").read_bytes(),
                          CROWDGPT_CMD.replace(b"client.py", b"burn_gui.py"))
-        self.assertIn(str(self.app / "burn_gui.py"), (self.app / "CrowdGPT.pyw").read_text(encoding="utf-8"))
+        self.assertIn(repr(str(self.app / "burn_gui.py")),
+                      (self.app / "CrowdGPT.pyw").read_text(encoding="utf-8"))
+
+    def test_launcher_and_shortcut_quote_apostrophes_and_dollar_signs(self):
+        tricky_app = self.root / "O'Connor" / "a$b" / "CrowdGPT"
+        (tricky_app / ".venv" / "Scripts").mkdir(parents=True)
+        (tricky_app / "client.py").write_text("CLIENT_VERSION = '0'\n", encoding="utf-8")
+        (tricky_app / "icon.ico").write_bytes(b"ico")
+        tricky_roaming = self.root / "O'Connor" / "Roaming"
+        tricky_user = self.root / "O'Connor" / "User"
+        tricky_roaming.mkdir(parents=True)
+        (tricky_user / "Desktop").mkdir(parents=True)
+
+        self.api.installed_app_dir = tricky_app
+        self.api.installed_venv_py = tricky_app / ".venv" / "Scripts" / "python.exe"
+        ps_scripts = []
+
+        def capture_ps(cmd, **_kw):
+            if cmd and cmd[0] == "powershell" and "-Command" in cmd:
+                ps_scripts.append(cmd[cmd.index("-Command") + 1])
+            return 0, ""
+
+        fake = _FakeWinreg(r"C:\Windows", 2)
+        with mock.patch.dict(os.environ, {"APPDATA": str(tricky_roaming), "USERPROFILE": str(tricky_user)}), \
+             mock.patch.dict(sys.modules, {"winreg": fake}), \
+             mock.patch.object(installer, "run_capture", side_effect=capture_ps), \
+             mock.patch.object(installer, "_broadcast_environment_change"), \
+             mock.patch.object(installer, "_windows_base_python", return_value=BASE_PYTHON):
+            self.api._install_windows_integration()
+
+        pyw_src = (tricky_app / "CrowdGPT.pyw").read_text(encoding="utf-8")
+        code = compile(pyw_src, str(tricky_app / "CrowdGPT.pyw"), "exec")
+        called = {}
+        fake_os = types.SimpleNamespace(chdir=lambda p: called.__setitem__("chdir", p))
+        fake_runpy = types.SimpleNamespace(
+            run_path=lambda p, run_name=None: called.__setitem__("run_path", (p, run_name)),
+        )
+        fake_sys = types.SimpleNamespace(argv=["CrowdGPT.pyw", "--headless"])
+        builtins_map = __builtins__ if isinstance(__builtins__, dict) else vars(__builtins__)
+        ns = {
+            "__builtins__": {
+                **builtins_map,
+                "__import__": lambda name, *a, **k: {"os": fake_os, "sys": fake_sys, "runpy": fake_runpy}[name],
+            }
+        }
+        exec(code, ns)
+        self.assertEqual(called["chdir"], str(tricky_app))
+        self.assertEqual(called["run_path"], (str(tricky_app / "client.py"), "__main__"))
+        self.assertEqual(fake_sys.argv, [str(tricky_app / "client.py"), "--headless"])
+
+        self.assertTrue(ps_scripts)
+        for ps in ps_scripts:
+            self.assertIn("O''Connor", ps)
+            self.assertIn("a$b", ps)
+            self.assertNotIn(f'"{tricky_app}"', ps)
+            if os.name == "nt":
+                parse_cmd = (
+                    "$errs = $null; "
+                    "$src = [Console]::In.ReadToEnd(); "
+                    "[void][System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$errs); "
+                    "if ($errs.Count -gt 0) { $errs | ForEach-Object { $_.Message }; exit 1 }"
+                )
+                proc = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", parse_cmd],
+                    input=ps, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     @unittest.skipUnless(os.name == "nt", "runs the generated .cmd through cmd.exe")
     def test_uninstall_command_works_after_venv_is_removed(self):
@@ -459,6 +525,56 @@ class WindowsRemoveTests(unittest.TestCase):
         for lnk in self.shortcuts:
             self.assertFalse(lnk.exists())
         self.assertTrue((self.root / "reg-called.txt").exists())
+
+    def test_windows_self_delete_supports_non_ascii_and_percent_paths(self):
+        unicode_app = self.root / "Müller_日本語" / "100%!" / "CrowdGPT"
+        (unicode_app / ".venv" / "Lib").mkdir(parents=True)
+        (unicode_app / ".venv" / "Lib" / "pkg.py").write_text("x", encoding="utf-8")
+        (unicode_app / "checkpoints").mkdir()
+        (unicode_app / "checkpoints" / "keep.bin").write_bytes(b"ok")
+        (unicode_app / "client.py").write_text("x", encoding="utf-8")
+        unicode_lnk = self.root / "Müller_日本語" / "CrowdGPT.lnk"
+        unicode_lnk.write_bytes(b"lnk")
+
+        # Keep-data pass first: deletes .venv and client.py while preserving checkpoints/.
+        with mock.patch.object(subprocess, "Popen") as popen:
+            uninstall._windows_self_delete(
+                unicode_app, [unicode_lnk], lambda *_: None, keep={"checkpoints"})
+        popen.assert_called_once()
+        self.assertEqual(popen.call_args.kwargs["creationflags"], 0x08000000 | 0x00000200)
+        keep_script = Path(popen.call_args[0][0][2])
+        try:
+            raw = keep_script.read_bytes()
+            self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+            self.assertNotIn(b"\r\r\n", raw)
+            text = raw.decode("utf-8")
+            self.assertIn("setlocal disabledelayedexpansion", text)
+            self.assertIn("chcp 65001 >nul", text)
+            self.assertIn("Müller_日本語", text)
+            self.assertIn("100%%!", text)
+            if os.name == "nt":
+                self._run_deferred_script(keep_script)
+                self.assertTrue((unicode_app / "checkpoints" / "keep.bin").is_file())
+                self.assertFalse((unicode_app / ".venv").exists())
+                self.assertFalse((unicode_app / "client.py").exists())
+                self.assertFalse(unicode_lnk.exists())
+        finally:
+            keep_script.unlink(missing_ok=True)
+
+        # Full pass removes the remaining non-ASCII app directory completely.
+        unicode_lnk.write_bytes(b"lnk")
+        with mock.patch.object(subprocess, "Popen") as popen:
+            uninstall._windows_self_delete(unicode_app, [unicode_lnk], lambda *_: None)
+        full_script = Path(popen.call_args[0][0][2])
+        try:
+            raw = full_script.read_bytes()
+            self.assertNotIn(b"\r\r\n", raw)
+            if os.name == "nt":
+                self._run_deferred_script(full_script)
+                self.assertFalse(unicode_app.exists())
+                self.assertFalse(unicode_lnk.exists())
+        finally:
+            full_script.unlink(missing_ok=True)
 
 
 class WindowsCmdPathTests(unittest.TestCase):

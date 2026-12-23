@@ -38,6 +38,7 @@ def _hw_cache_key():
         sys.platform, platform.machine(), str(sys.executable), launcher.CLIENT_VERSION,
         os.environ.get("HSA_OVERRIDE_GFX_VERSION", ""),
         burn_backend.find_burn_bin() or "",
+        burn_backend.find_rs_bin() or "",
         "burn-backend-1",
     ))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
@@ -214,12 +215,16 @@ def _hw_probe_subprocess(timeout_s=None, warm=False, gpu=None):
                           else os.environ.get("CROWDGPT_HW_PROBE_TIMEOUT", "180"))
     except (TypeError, ValueError):
         timeout_s = 180.0
+    probe_env = {"CROWDGPT_DISABLE_BNB": os.environ.get("CROWDGPT_DISABLE_BNB", "0")}
+    alloc_conf = os.environ.get("PYTORCH_CUDA_ALLOC_CONF")
+    if alloc_conf:
+        probe_env["PYTORCH_CUDA_ALLOC_CONF"] = alloc_conf
+    elif getattr(getattr(torch, "version", None), "hip", None):
+        probe_env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:False"
     cfg = {"warm": bool(warm),
            "bnb": os.environ.get("CROWDGPT_DISABLE_BNB") != "1",
            "gpu": gpu if gpu is not None else (gpu_pin._load_saved_gpu_idx() or 0),
-           "env": {"PYTORCH_CUDA_ALLOC_CONF":
-                       os.environ.get("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True"),
-                   "CROWDGPT_DISABLE_BNB": os.environ.get("CROWDGPT_DISABLE_BNB", "0")}}
+           "env": probe_env}
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     # Same interpreter environment as the parent. An isolated `-I` child cannot see a
@@ -262,7 +267,10 @@ def _hw_probe_subprocess(timeout_s=None, warm=False, gpu=None):
                         return d
                 except Exception:
                     pass
-        if extra:
+        # Only fall back to `-I` when the non-isolated child exited normally without a
+        # verdict (e.g. broken PYTHONPATH or user site); a signal/native crash means
+        # Python started and hit a driver crash, so preserve its exit code instead.
+        if not extra and proc.returncode is not None and 0 <= proc.returncode < 0x80000000:
             continue
         return None
     return None
@@ -353,7 +361,7 @@ def _publish_backends(api, data):
     avail = burn_backend.with_available(data.get("available"), data)
     if (burn_backend.torch_stub_active()
             and not burn_backend.is_burn_backend(api.selected_backend)
-            and any(avail.get(k) for k in burn_backend.BURN_KEYS)):
+            and any(avail.get(k) for k in burn_backend.NATIVE_KEYS)):
         api.selected_backend = burn_backend.preferred_backend(avail)
     api.emit('backends', {'available': avail,
                           'current': api.selected_backend, 'probing': False})

@@ -71,13 +71,14 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
 
         optim_mode = task_meta._cohort_optimizer(cc_optim, emit)
         _weights_t0 = time.monotonic()
+        need_engram = bool(config.ENGRAM_ACTIVE and task_fetch._expected_weight_params(md)[1] > 0)
         if config.USE_HF_WEIGHTS:
             wcfg = md.get("weights") or {}
             v17_task = crowd_v17._is_v17_model_cfg(md.get("modelConfig")) or crowd_v17._is_v17_model_cfg(md)
             if wcfg.get("source") == "huggingface":
                 try:
                     emit('log', "Checking weights on Hugging Face..."); iw, ie = weights.fetch_weights_from_hf(md, se, emit)
-                    if iw is None or (config.ENGRAM_ACTIVE and ie is None):
+                    if iw is None or (need_engram and ie is None):
                         raise RuntimeError("Incomplete Hugging Face weights")
                 except (KeyboardInterrupt, errors.AuthRejected, errors.CoordinatorRejected): raise
                 except Exception as e:
@@ -96,7 +97,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     hf_cache.prune_hf_cache(log_fn=lambda m: emit('log', m))
             elif v17_task:
                 emit("log", "[CrowdV17] Task has no Hugging Face weights. Coordinator stream required.")
-        if iw is None or (config.ENGRAM_ACTIVE and ie is None):
+        if iw is None or (need_engram and ie is None):
             emit('log', "Downloading weights from coordinator...")
             md, wb = task_fetch.fetch_task(srv, h, "bf16", se, emit, hb=hb)
             if md is None: return
@@ -106,12 +107,9 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             hb.tid = tid
             if not tid: emit('log', "Coordinator task metadata missing taskId."); return
             optim_mode = task_meta._cohort_optimizer(cc_optim, emit)
-            exp_model = int(md.get("modelSize") or config.EXPECTED_MODEL_SIZE)
-            exp_engram = int(md.get("engramParams") or config.EXPECTED_ENGRAM_SIZE)
-            bbl = exp_model * 2; ebl = exp_engram * 2
-            needed = bbl + (ebl if config.ENGRAM_ACTIVE else 0)
+            bbl, ebl, needed = task_fetch._inline_weight_sizes(md)
             if len(wb) < needed: raise RuntimeError(f"Incomplete coordinator payload: got {len(wb)}, expected {needed}")
-            iw = dense_delta._bf16_from_bytes(wb, 0, bbl); ie = dense_delta._bf16_from_bytes(wb, bbl, ebl) if config.ENGRAM_ACTIVE else None
+            iw = dense_delta._bf16_from_bytes(wb, 0, bbl); ie = dense_delta._bf16_from_bytes(wb, bbl, ebl) if (config.ENGRAM_ACTIVE and ebl > 0) else None
             del wb; gc.collect()
 
         _weight_bytes = int(iw.numel() * 2) if iw is not None else 0
@@ -162,7 +160,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 emit('log', f"[COHORT] target bs={cc_bs} exceeds local estimate (bs={_bs_est}); pre-degrading the head placement")
             bs = int(cc_bs)
 
-        offload = offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit)
+        offload = offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit, model_cfg=model_cfg)
 
         _allow_bf16_saved_acts = not (cohort_mode and cc_autocast == "fp32")
         with profiler.section("build"):
@@ -180,7 +178,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         _host_now = offload_plan._host_ram_allocated_now_bytes(
             model.head_on_gpu, model.gpu_layers,
             engram_on_gpu=bool(getattr(model, "engram_on_gpu", False)),
-            unified=offload_plan._model_on_unified_memory(model))
+            unified=offload_plan._model_on_unified_memory(model),
+            model_cfg=offload_plan._model_cfg_for(model))
         try: _host_avail = offload_plan._available_training_ram()
         except Exception: _host_avail = None
         if _host_avail is not None and not offload_plan._host_ram_fits(_host_total, allocated_now=_host_now, avail=_host_avail):
@@ -285,6 +284,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             if cal_count > 0:
                 gradients._rescale_partial_grads(model, as_, cal_count)
                 if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
+                if multi_runner is not None and multi_runner.active:
+                    multi_runner.sync()
                 uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                                loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
                                loss_count=round_loss_count, opt_steps=nfg.applied, next_token_ce=task_ce.state()); gc.collect()
@@ -447,7 +448,13 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
 
         timing_handoff = upload._submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
         uck.clear()
-        threading.Thread(target=weights.prefetch_latest_hf_weights, args=(se, emit, (md.get("weights") or {}).get("repo")), daemon=True).start()
+        prefetch_engram = bool(config.ENGRAM_ACTIVE and task_fetch._expected_weight_params(md)[1] > 0)
+        threading.Thread(
+            target=weights.prefetch_latest_hf_weights,
+            args=(se, emit, (md.get("weights") or {}).get("repo")),
+            kwargs={"need_engram": prefetch_engram},
+            daemon=True,
+        ).start()
         if not timing_handoff:
             timing.finish(ok=False, error="upload_not_started")
     except KeyboardInterrupt:

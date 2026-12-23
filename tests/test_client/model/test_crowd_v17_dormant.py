@@ -247,6 +247,59 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
         model.main_device = torch.device("cpu")
         self.assertFalse(model._streams_host_head(None))
 
+    def test_v17_stream_rows_budget_error_raises_cohort_memory_abort(self):
+        from crowdgpt.client.training.lowmem.mx250 import budget
+        xe = torch.zeros(1, 8, 16)
+        with mock.patch.object(budget, "gpu_available", return_value=0), \
+             mock.patch.object(budget, "choose_rows", side_effect=budget.BudgetError("not enough VRAM")):
+            with self.assertRaises(C.errors.CohortMemoryAbort):
+                C.crowd_v17._v17_stream_rows(xe)
+
+    def test_streamed_block0_checkpoints_return_v_and_matches_gradients(self):
+        cfg = _small_v17_cfg()
+        for cached in (False, True):
+            with self.subTest(cache_streamed_params=cached):
+                ref = self._build_seeded(cfg, seed=11)
+                streamed = self._build_seeded(cfg, seed=11)
+                ref.train()
+                streamed.train()
+                streamed.gpu_layers = 0
+                streamed.gpu_layer_set = set()
+                streamed.cache_streamed_params = cached
+                streamed.main_device = mock.Mock(type="cuda")
+
+                x = torch.randn(1, 8, cfg["dim"], requires_grad=True)
+                x_ref = x.detach().clone().requires_grad_(True)
+                cos, sin = ref.freqs_cos_cpu, ref.freqs_sin_cpu
+
+                out_ref, v_ref = ref.entry_blocks[0](x_ref, cos, sin, -1, None, True)
+                (out_ref.sum() + v_ref.sum()).backward()
+
+                ckpt_calls = []
+                real_ckpt = C.crowd_v17.checkpoint
+
+                def spy_ckpt(fn, *args, **kwargs):
+                    ckpt_calls.append(fn.__name__)
+                    return real_ckpt(fn, *args, **kwargs)
+
+                def cpu_params(blk, _dev, _dtype):
+                    return {k: v for k, v in blk.named_parameters()}
+
+                with mock.patch.object(C.crowd_v17, "checkpoint", side_effect=spy_ckpt), \
+                     mock.patch.object(C.transformer_block, "_streamed_block_params", side_effect=cpu_params):
+                    out_s, v_s = streamed._run_block(
+                        0, 0, streamed.entry_blocks[0], x, cos, sin, -1, None, True, frozenset({0}), None,
+                    )
+                    (out_s.sum() + v_s.sum()).backward()
+
+                self.assertEqual(ckpt_calls, ["_sfirst" if cached else "_ufirst"])
+                torch.testing.assert_close(out_s, out_ref)
+                torch.testing.assert_close(v_s, v_ref)
+                torch.testing.assert_close(x.grad, x_ref.grad, rtol=1e-5, atol=1e-6)
+                for name, p_ref in ref.entry_blocks[0].named_parameters():
+                    p_s = streamed.entry_blocks[0].get_parameter(name)
+                    torch.testing.assert_close(p_s.grad, p_ref.grad, rtol=1e-5, atol=1e-6)
+
     def test_v17_oom_replay_matches_uninterrupted_accumulation(self):
         cfg = _small_v17_cfg(engramBuckets=32)
         ref, recovered = self._build_seeded(cfg), self._build_seeded(cfg)
@@ -782,6 +835,42 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         # 64 GB Mac fp32 budget (~47 GiB, is_mps=True) keeps all 16 Attention blocks
         # uncheckpointed and checkpoints only 8 of the 12 heavy DeltaNet blocks.
         self.assertEqual(plan(47.0, act_bytes=4, u8=False, dn_kernel="torch", is_mps=True), (8, True))
+
+    def test_v17_initial_ckpt_plan_is_monotonic_with_budget(self):
+        cfg = {"dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, "useDeltanet": True,
+               "zLossWeight": 1e-4, "mtpWeight": 0.2}
+        budgets = [b / 2.0 for b in range(20, 97)]  # 10.0 .. 48.0 GiB in 0.5 GiB steps
+        for is_mps in (False, True):
+            for u8 in (True, False):
+                for dn_kernel in ("fla", "torch"):
+                    with self.subTest(is_mps=is_mps, u8=u8, dn_kernel=dn_kernel):
+                        prev_ckpt = 28
+                        for budget in budgets:
+                            ckpt, use_loss = C.crowd_v17._v17_initial_ckpt_plan(
+                                cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+                                u8=u8, act_bytes=2, offload=False, budget_gb=budget,
+                                deltanet_kernel=dn_kernel, is_mps=is_mps,
+                            )
+                            self.assertTrue(use_loss)
+                            self.assertLessEqual(ckpt, prev_ckpt, f"budget={budget} jumped from {prev_ckpt} to {ckpt}")
+                            prev_ckpt = ckpt
+
+        # Regression check: 16.5 GiB and 22.0 GiB non-MPS budgets must not checkpoint more than 16.0 GiB.
+        ckpt_16, _ = C.crowd_v17._v17_initial_ckpt_plan(
+            cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+            u8=True, act_bytes=2, offload=False, budget_gb=16.0, deltanet_kernel="fla", is_mps=False,
+        )
+        ckpt_16_5, _ = C.crowd_v17._v17_initial_ckpt_plan(
+            cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+            u8=True, act_bytes=2, offload=False, budget_gb=16.5, deltanet_kernel="fla", is_mps=False,
+        )
+        ckpt_22, _ = C.crowd_v17._v17_initial_ckpt_plan(
+            cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+            u8=True, act_bytes=2, offload=False, budget_gb=22.0, deltanet_kernel="fla", is_mps=False,
+        )
+        self.assertEqual(ckpt_16, 21)
+        self.assertLessEqual(ckpt_16_5, ckpt_16)
+        self.assertLessEqual(ckpt_22, ckpt_16)
 
     def test_v17_initial_ckpt_plan_stays_conservative_on_30gb_at_4096(self):
         full_cfg = {

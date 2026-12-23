@@ -12,7 +12,7 @@ def _rocm_profile():
     info = {"gfx": "", "arch_supported": None, "bf16": False, "bnb8": False,
             "budget_gb": device_state.memory_config.get("ram_gb")}
     try:
-        props = torch.cuda.get_device_properties(0)
+        props = torch.cuda.get_device_properties(accel._rocm_device_index())
         info["gfx"] = str(getattr(props, "gcnArchName", "") or "")
         archs = [str(a) for a in torch.cuda.get_arch_list()]
         gfx_base = info["gfx"].split(":")[0]

@@ -282,5 +282,166 @@ class ClientSourceContractTests(unittest.TestCase):
         self.assertIn("_cross_process_lock", SOURCE)
 
 
+class MultiGpuCalibrationSyncTests(unittest.TestCase):
+    def test_non_cohort_calibration_step_syncs_replicas_before_first_window(self):
+        from unittest import mock
+        from support.stub_client import client as stub_client
+
+        stop = threading.Event()
+        events = []
+        state = {"primary_ver": 0, "replica_ver": 0, "steps": 0}
+
+        class _FakeHB:
+            def __init__(self, *a, **kw):
+                self.tid = None
+
+            def start(self):
+                pass
+
+            def should_stop(self):
+                return False
+
+            def close(self):
+                return None
+
+        class _FakeTensor:
+            def __init__(self, n=32):
+                self._n = n
+
+            def numel(self):
+                return self._n
+
+        class _FakeDataset:
+            ci = 0; off = 0; sub_size = 64; chunk_size = 64; n = 8
+
+            def __init__(self, *a, **kw):
+                pass
+
+            def needs_new_subchunk(self, bs):
+                return False
+
+            def get_batch(self, bs, seed=None, step=None):
+                return _FakeTensor(32), _FakeTensor(32)
+
+        class _FakeOpt:
+            def __init__(self):
+                self.opts = [SimpleNamespace(param_groups=[{"lr": 1e-4}])]
+                self.lr = 1e-4
+
+            def zero_grad(self, set_to_none=True):
+                pass
+
+        class _FakeNFG:
+            def __init__(self, *a, **kw):
+                self.applied = 0
+                self.skipped = 0
+
+            def step(self, *a, **kw):
+                state["steps"] += 1
+                state["primary_ver"] += 1
+                self.applied += 1
+                events.append(("step", state["primary_ver"]))
+                return True
+
+        class _FakeUCK:
+            path = Path("uck.pt")
+
+            def load(self, *a, **kw):
+                return None
+
+            def maybe_save(self, *a, **kw):
+                pass
+
+            def clear(self):
+                pass
+
+        class _FakeRunner:
+            def __init__(self, *a, **kw):
+                self.active = True
+                state["replica_ver"] = state["primary_ver"]
+
+            def sync(self):
+                state["replica_ver"] = state["primary_ver"]
+                events.append(("sync", state["replica_ver"]))
+                if state["steps"] >= 2:
+                    stop.set()
+
+            def run_window(self, batches, *a, **kw):
+                events.append(("run_window", state["primary_ver"], state["replica_ver"]))
+                return [(batches[0][0], 1.0, 32, [], 1.0)]
+
+            def close(self):
+                self.active = False
+
+        fake_model = SimpleNamespace(
+            backend_name="CUDA",
+            main_device=SimpleNamespace(type="cuda", index=0),
+            blocks=[object()],
+            gpu_layer_set={0},
+            head_on_gpu=True,
+            gpu_layers=1,
+            engram_on_gpu=False,
+            engram=None,
+            paradigm_obj=None,
+            parameters=lambda: [],
+        )
+        md = {
+            "taskId": "round_1_cal_sync",
+            "globalStep": 5,
+            "currentRound": 1,
+            "modelSize": 16,
+            "engramParams": 0,
+            "weights": {"source": "huggingface"},
+        }
+        rs = {"current_round": 1, "max_round_hours": 2.0, "round_elapsed_hours": 0.0}
+
+        patches = [
+            mock.patch.object(stub_client.storage, "_MULTI_GPU_INDICES", [0, 1]),
+            mock.patch.object(stub_client.device_state, "train_backend", "CUDA"),
+            mock.patch.object(stub_client.device_state, "train_device", SimpleNamespace(type="cuda", index=0)),
+            mock.patch.object(stub_client.config, "USE_HF_WEIGHTS", True),
+            mock.patch.object(stub_client.config, "ENGRAM_ACTIVE", False),
+            mock.patch.object(stub_client.config, "CAL_MIN_MICRO", 1),
+            mock.patch.object(stub_client.config, "CAL_MAX_MICRO_HARD", 1),
+            mock.patch.object(stub_client.round_wait, "wait_for_round", return_value=rs),
+            mock.patch.object(stub_client.heartbeat, "HeartbeatManager", _FakeHB),
+            mock.patch.object(stub_client.task_fetch, "fetch_task_metadata", return_value=md),
+            mock.patch.object(stub_client.weights, "fetch_weights_from_hf", return_value=(_FakeTensor(16), None)),
+            mock.patch.object(stub_client.hf_cache, "prune_hf_cache"),
+            mock.patch.object(stub_client.hardware, "_check_arch_and_warn", return_value=True),
+            mock.patch.object(stub_client.round_autocast, "resolve", return_value=(True, "bf16", True)),
+            mock.patch.object(stub_client.dataset, "StreamingShardDataset", _FakeDataset),
+            mock.patch.object(stub_client.batch_sizing, "recommend_batch_size", return_value=1),
+            mock.patch.dict(stub_client.batch_sizing._BS_STATE, {"declared": 0, "declared_v17": 0, "downscales": 0}),
+            mock.patch.object(stub_client.offload_plan, "decide", return_value=False),
+            mock.patch.object(stub_client.offload_plan, "_available_training_ram", return_value=None),
+            mock.patch.object(stub_client.model_build, "build_with_oom_retry", return_value=(fake_model, 1)),
+            mock.patch.object(stub_client.adamw, "_build_optimizers", return_value=(_FakeOpt(), _FakeOpt())),
+            mock.patch.object(stub_client.unit_checkpoint.UnitCheckpoint, "from_env", return_value=_FakeUCK()),
+            mock.patch.object(stub_client.multigpu, "_MultiGpuMicrobatchRunner", _FakeRunner),
+            mock.patch.object(stub_client.guard, "_NonFiniteGuard", _FakeNFG),
+            mock.patch.object(stub_client.trainstep, "_train_step", return_value=(1.0, [])),
+            mock.patch.object(stub_client.trainstep, "_step_metrics", return_value=(1.0, 1.0)),
+            mock.patch.object(stub_client.gradients, "_rescale_partial_grads"),
+            mock.patch.object(stub_client.heap, "_trim_heap"),
+            mock.patch.object(stub_client.heap, "_rss_gb", return_value=0.0),
+        ]
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            stub_client.rounds.run_single_round_wrapper("https://coord.invalid", None, stop, lambda *a: None)
+
+        self.assertEqual(
+            events,
+            [
+                ("step", 1),
+                ("sync", 1),
+                ("run_window", 1, 1),
+                ("step", 2),
+                ("sync", 2),
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
