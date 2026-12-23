@@ -1042,7 +1042,7 @@ class CrowdV17(nn.Module):
         is_cpu = (device is None) or (device.type == "cpu")
 
         _u8 = u8_override if u8_override is not None else (
-            optim_capability.has_bitsandbytes() and device is not None and device.type in ("cuda",))
+            optim_capability._optimizer_8bit_available(bn) and device is not None and device.type in ("cuda", "mps"))
         if gpu_layers is None:
             head_gpu, gpu_layers, self.loss_chunk_hint = _v17_plan_placement(
                 cfg, device, bn, placement._placement_budget_gb(), bs=bs, sl=sl,

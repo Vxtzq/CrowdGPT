@@ -3,7 +3,7 @@ import torch
 
 from crowdgpt.client.device import device_state, optim_capability
 from crowdgpt.client.core import envvars
-from crowdgpt.client.training import offload_adamw, engram_adam
+from crowdgpt.client.training import offload_adamw, engram_adam, mps_adamw8bit
 
 
 class _MultiOpt:
@@ -80,6 +80,10 @@ def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
             try:
                 import bitsandbytes as bnb
                 o = bnb.optim.AdamW8bit(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
+            except Exception: o = None
+        elif dev_type == 'mps' and use_8bit:
+            try:
+                o = mps_adamw8bit.MpsAdamW8bit(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
             except Exception: o = None
         elif dev_type == 'cpu':
             o = offload_adamw._ram_adamw(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
