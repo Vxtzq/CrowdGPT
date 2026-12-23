@@ -65,8 +65,8 @@ def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None):
     param_bytes = total_core * (4 + 4 + (2 if u8 else 8))
     # Activations with checkpointing at sl=4096 (28 effective boundaries + 1 recomputed layer)
     act = n_eff * bs * sl * dim * 4 + bs * sl * (dim * 14 + d_ff * 3) * 4
-    # Chunked CE logits buffer is bounded by min(bs * sl, ce_chunk) tokens
-    loss = min(bs * sl, ce_chunk) * vocab * 4
+    # Chunked CE keeps fp32 logits + log_softmax buffers live simultaneously (matches _v17_plan_placement)
+    loss = min(bs * sl, ce_chunk) * vocab * 4 * 2
     workspace = int(config.ALLOCATOR_RESERVE_GB * 1024**3)
     return int(param_bytes + act + loss + workspace)
 
