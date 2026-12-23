@@ -1179,8 +1179,145 @@ def _normalize_mode(value) -> str:
     return "full"
 
 
+def _is_windows_store_alias(path: str) -> bool:
+    return "\\microsoft\\windowsapps\\" in ntpath.normcase(path.replace("/", "\\"))
+
+
+def _python_from_venv_cfg(venv_dir) -> str:
+    """Resolve the real base Python interpreter recorded in <venv_dir>/pyvenv.cfg."""
+    if not venv_dir:
+        return ""
+    venv_path = Path(venv_dir)
+    cfg = venv_path / "pyvenv.cfg"
+    if not cfg.is_file():
+        return ""
+    entries = {}
+    try:
+        for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            entries[k.strip().lower()] = v.strip()
+    except OSError:
+        return ""
+    try:
+        target = venv_path.resolve()
+    except OSError:
+        target = venv_path
+    try:
+        self_exe = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else None
+    except OSError:
+        self_exe = None
+
+    def _usable(cand: Path) -> str:
+        if not cand.is_file() or _is_windows_store_alias(str(cand)):
+            return ""
+        try:
+            resolved = cand.resolve()
+            if resolved == target or target in resolved.parents or target in cand.absolute().parents:
+                return ""
+            if self_exe is not None and resolved == self_exe:
+                return ""
+        except OSError:
+            return ""
+        return str(cand)
+
+    for key in ("base-executable", "executable"):
+        val = entries.get(key, "")
+        if val:
+            found = _usable(Path(val))
+            if found:
+                return found
+
+    home_dir = entries.get("home", "")
+    if home_dir:
+        home_path = Path(home_dir)
+        names = ("python.exe", "python3", "python") if os.name == "nt" else ("python3", "python", "python.exe")
+        for name in names:
+            found = _usable(home_path / name)
+            if found:
+                return found
+    return ""
+
+
+def _find_external_python(venv_dir=None) -> str:
+    """Find a standalone Python interpreter outside venv_dir when running inside a PyInstaller binary."""
+    try:
+        self_exe = Path(sys.executable).resolve()
+    except OSError:
+        self_exe = None
+    target = None
+    if venv_dir:
+        try:
+            target = Path(venv_dir).resolve()
+        except OSError:
+            target = Path(venv_dir)
+
+    def _ok(cand: str) -> str:
+        if not cand or _is_windows_store_alias(cand):
+            return ""
+        p = Path(cand)
+        if not p.is_file():
+            return ""
+        try:
+            resolved = p.resolve()
+            if self_exe is not None and resolved == self_exe:
+                return ""
+            if target is not None and (
+                resolved == target or target in resolved.parents or target in p.absolute().parents
+            ):
+                return ""
+        except OSError:
+            return ""
+        return str(p)
+
+    uv_name = "uv.exe" if os.name == "nt" else "uv"
+    uv_candidates = [
+        which("uv"),
+        _installer_cache_dir() / "uv" / uv_name,
+        Path.home() / ".local" / "bin" / uv_name,
+        Path.home() / ".cargo" / "bin" / uv_name,
+    ]
+    seen_uv = set()
+    clean_env = _child_launch_env()
+    for uv_bin in uv_candidates:
+        if not uv_bin:
+            continue
+        uv_path = Path(uv_bin)
+        if not uv_path.is_file():
+            continue
+        try:
+            uv_key = str(uv_path.resolve())
+        except OSError:
+            uv_key = str(uv_path)
+        if uv_key in seen_uv:
+            continue
+        seen_uv.add(uv_key)
+        for args in (["python", "find", "--no-project", "3.11"], ["python", "find", "--no-project"]):
+            rc, out = run_capture([str(uv_path), *args], env=clean_env)
+            if rc == 0:
+                for line in out.splitlines():
+                    found = _ok(line.strip())
+                    if found:
+                        return found
+
+    names = ("python", "python3") if os.name == "nt" else ("python3", "python")
+    for name in names:
+        found = _ok(which(name) or "")
+        if found:
+            return found
+    return ""
+
+
 def _venv_base_python(venv_dir: Path) -> str:
     """Pick an interpreter outside venv_dir so removing venv_dir cannot break the creator."""
+    if getattr(sys, "frozen", False):
+        found = _python_from_venv_cfg(venv_dir) or _find_external_python(venv_dir)
+        if found:
+            return found
+        raise RuntimeError(
+            "Could not find a Python interpreter outside the standalone installer to run uninstall.py"
+        )
     target = venv_dir.resolve()
     exe = Path(sys.executable)
     try:
@@ -1523,8 +1660,12 @@ def which(binary):
     return shutil.which(binary)
 
 
-def _windows_base_python() -> str:
-    """The interpreter this Python was made from: for uv's installer venv, uv's Python."""
+def _windows_base_python(venv_dir=None) -> str:
+    """The interpreter this Python was made from: for uv's installer venv or frozen installs, uv's Python."""
+    if getattr(sys, "frozen", False):
+        found = _python_from_venv_cfg(venv_dir) or _find_external_python(venv_dir)
+        if found:
+            return found
     return getattr(sys, "_base_executable", "") or sys.executable
 
 
@@ -2117,7 +2258,7 @@ class InstallerAPI:
         if not script.is_file():
             raise RuntimeError("uninstall.py not found")
         creator = _venv_base_python(app / ".venv")
-        self.run([creator, str(script), "--yes"])
+        self.run([creator, str(script), "--yes"], env=_child_launch_env())
         _end("uninstall")
 
         _begin("finalize")
@@ -3394,7 +3535,7 @@ StartupNotify=true
             b'"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n'
             b'exit /b %ERRORLEVEL%\r\n'
             b':no_venv\r\n' +
-            f'"{_windows_cmd_path(_windows_base_python())}" "%~dp0..\\uninstall.py" %*\r\n'.encode("ascii") +
+            f'"{_windows_cmd_path(_windows_base_python(venv_py.parent.parent))}" "%~dp0..\\uninstall.py" %*\r\n'.encode("ascii") +
             b'exit /b %ERRORLEVEL%\r\n')
         try:
             _add_windows_user_path(str(bin_dir))
@@ -3463,7 +3604,7 @@ StartupNotify=true
             # deletes that venv, so nothing here may depend on it surviving the run.
             # Use the interpreter that made the venv (pythonw next to it when there is
             # one): uv's Python outlives the venv and works when py/python are not on PATH.
-            base_pythonw = _windows_gui_python(_windows_base_python())
+            base_pythonw = _windows_gui_python(_windows_base_python(venv_py.parent.parent))
             quiet.write_bytes(
                 b'@echo off\r\n' +
                 f'start "" "{_windows_cmd_path(base_pythonw)}" "%~dp0uninstall.py" --yes\r\n'.encode("ascii") +
