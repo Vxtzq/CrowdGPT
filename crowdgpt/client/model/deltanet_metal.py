@@ -18,7 +18,9 @@ Exact fp32 counterpart of ``_v17_GatedDeltaNetAttention``'s chunkwise WY recurre
     with zero graph breaks (cutting cold compile time from ~26 s to ~1.6 s on M1 Max).
 
 Measured on M1 Max (bs=2, sl=4096, 16 heads, head_dim=96, fp32):
-  - Isolated DeltaNet op (fwd+bwd): ~23.8 ms cool / ~26.4 ms hot (vs ~57.2 ms in v2.2).
+  - Isolated DeltaNet op (fwd+bwd): ~19.7 ms (vs ~23.8 ms in v5, ~57.2 ms in v2.2), using
+    zero-spill direct-Morton state kernels plus fused ``qk_causal``, negated ``dw``, dual-K ``dA``,
+    and dual-output ``a_inv`` shaders.
   - Cuts saved activations per DeltaNet block by ~500 MiB (-6.0 GiB across 12 layers).
   - Full 661M audit vs pure-PyTorch DeltaNet: loss rel ~8.8e-8, 286/286 grads pass (max abs ~1.2e-7).
 
@@ -48,6 +50,33 @@ constant constexpr uint BV = 32;
 constant constexpr uint NV = D / BV;       // 3 slices of 32 cols
 constant constexpr uint CP = C + 4;        // 68 (padding avoids bank conflicts)
 constant constexpr uint BVP = BV + 4;      // 36
+
+inline M8 ld_m8(threadgroup const float* p) {
+    M8 m;
+    float2 v = *(threadgroup const float2*)p;
+    m.thread_elements()[0] = v.x;
+    m.thread_elements()[1] = v.y;
+    return m;
+}
+inline M8 ld_m8_t(threadgroup const float* p, uint ld) {
+    M8 m;
+    m.thread_elements()[0] = p[0];
+    m.thread_elements()[1] = p[ld];
+    return m;
+}
+inline void st_m8_tg(threadgroup float* p, M8 m) {
+    *(threadgroup float2*)p = float2(m.thread_elements()[0], m.thread_elements()[1]);
+}
+inline M8 ld_m8_dev(device const float* p) {
+    M8 m;
+    float2 v = *(device const float2*)p;
+    m.thread_elements()[0] = v.x;
+    m.thread_elements()[1] = v.y;
+    return m;
+}
+inline void st_m8_dev(device float* p, M8 m) {
+    *(device float2*)p = float2(m.thread_elements()[0], m.thread_elements()[1]);
+}
 
 [[max_total_threads_per_threadgroup(256)]]
 kernel void gdn_in_prep(
@@ -271,118 +300,118 @@ kernel void gdn_wy_inv_fast(
 }
 
 // 256 threads (8 sgs = 4 K-groups x 2 V-halves of 16 cols), exact 16,384 B SRAM -> 2 TGs/core.
+// Scalar M8 accumulators (S00..S21) eliminate LLVM stack spills; direct Morton float2 loads avoid sr58.
 [[max_total_threads_per_threadgroup(256)]]
 kernel void gdn_state_fwd(
     device const float* w_all, device const float* u_all, device const float* k_end_all,
     device const float* dec_all,
     device float* S_hist, device float* u_adj_all,
-    uint tg [[threadgroup_position_in_grid]], uint ltid [[thread_position_in_threadgroup]])
+    uint tg [[threadgroup_position_in_grid]],
+    uint ltid [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]],
+    ushort lane [[thread_index_in_simdgroup]])
 {
     threadgroup float SU_buf[C * BVP]; // 9,216 B (unions S_tile[24][36] & U_s[64][36])
-    threadgroup float WK_s[64][28];    // 7,168 B -> total = 16,384 B
+    threadgroup float WK_s[64 * 28];   // 7,168 B -> total = 16,384 B
 
     uint bh = tg / NV;
     uint vb = tg % NV;
     uint v0 = vb * BV;
-    uint sg = ltid / 32;
-    uint kg = sg / 2;
-    uint vg = sg % 2;
+    uint kg = sg >> 1;
+    uint vg = sg & 1;
     uint r_base = kg * 24;
     uint r_sg = sg * 8;
 
-    M8 S_reg[3][2];
-    for (uint ri = 0; ri < 3; ri++) {
-        S_reg[ri][0] = M8(0);
-        S_reg[ri][1] = M8(0);
-    }
+    ushort qid = lane >> 2;
+    ushort fr = (qid & 4) + ((lane >> 1) & 3);
+    ushort fc = ((qid & 2) << 1) + ((lane & 1) << 1);
+
+    threadgroup float* su_st_s = SU_buf + fr * BVP + vg * 16 + fc;
+    threadgroup const float* wk_ld = WK_s + (r_sg + fr) * 28 + fc;
+    threadgroup const float* su_ld = SU_buf + fr * BVP + fc;
+    threadgroup float* su_st_u = SU_buf + (r_sg + fr) * BVP + fc;
+    threadgroup const float* su_ld_v = SU_buf + fr * BVP + vg * 16 + fc;
+    threadgroup const float* k16_ld_t = WK_s + fc * 100 + (r_base + fr);
+
+    uint wr0 = ltid / 6, wc0 = ltid % 6;
+    uint wr1 = (ltid + 256) / 6, wc1 = (ltid + 256) % 6;
+    uint kr0 = ltid / 24, kc0 = ltid % 24;
+    uint kr1 = (ltid + 256) / 24, kc1 = (ltid + 256) % 24;
+
+    M8 S00(0), S01(0), S10(0), S11(0), S20(0), S21(0);
 
     for (uint c = 0; c < N; c++) {
         uint cd_off = ((bh * N + c) * C) * D;
         uint dd_off = ((bh * N + c) * D) * D;
 
-        for (uint ri = 0; ri < 3; ri++) {
-            uint r = r_base + ri * 8;
-            simdgroup_store(S_reg[ri][0], S_hist + dd_off + r * D + v0 + vg * 16, D);
-            simdgroup_store(S_reg[ri][1], S_hist + dd_off + r * D + v0 + vg * 16 + 8, D);
-        }
+        device float* sd = S_hist + dd_off + (r_base + fr) * D + v0 + vg * 16 + fc;
+        st_m8_dev(sd +  0 * D + 0, S00); st_m8_dev(sd +  0 * D + 8, S01);
+        st_m8_dev(sd +  8 * D + 0, S10); st_m8_dev(sd +  8 * D + 8, S11);
+        st_m8_dev(sd + 16 * D + 0, S20); st_m8_dev(sd + 16 * D + 8, S21);
 
         M8 WS0(0), WS1(0), WS2(0), WS3(0);
         for (uint k_blk = 0; k_blk < 4; k_blk++) {
             if (kg == k_blk) {
-                for (uint ri = 0; ri < 3; ri++) {
-                    simdgroup_store(S_reg[ri][0], SU_buf + (ri * 8) * BVP + vg * 16, BVP);
-                    simdgroup_store(S_reg[ri][1], SU_buf + (ri * 8) * BVP + vg * 16 + 8, BVP);
-                }
+                st_m8_tg(su_st_s +  0 * BVP + 0, S00); st_m8_tg(su_st_s +  0 * BVP + 8, S01);
+                st_m8_tg(su_st_s +  8 * BVP + 0, S10); st_m8_tg(su_st_s +  8 * BVP + 8, S11);
+                st_m8_tg(su_st_s + 16 * BVP + 0, S20); st_m8_tg(su_st_s + 16 * BVP + 8, S21);
             }
             uint k0 = k_blk * 24;
-            for (uint idx = ltid; idx < 64 * 6; idx += 256) {
-                uint r = idx / 6;
-                uint c4 = idx % 6;
-                ((threadgroup float4*)&WK_s[r][c4 * 4])[0] = ((device const float4*)(w_all + cd_off + r * D + k0))[c4];
-            }
+            ((threadgroup float4*)(WK_s + wr0 * 28 + wc0 * 4))[0] = ((device const float4*)(w_all + cd_off + wr0 * D + k0))[wc0];
+            if (ltid < 128)
+                ((threadgroup float4*)(WK_s + wr1 * 28 + wc1 * 4))[0] = ((device const float4*)(w_all + cd_off + wr1 * D + k0))[wc1];
             threadgroup_barrier(mem_flags::mem_threadgroup);
+
+            #pragma unroll
             for (uint kk = 0; kk < 24; kk += 8) {
-                M8 W8, S0, S1, S2, S3;
-                simdgroup_load(W8, &WK_s[r_sg][kk], 28);
-                simdgroup_load(S0, SU_buf + kk * BVP + 0,  BVP);
-                simdgroup_load(S1, SU_buf + kk * BVP + 8,  BVP);
-                simdgroup_load(S2, SU_buf + kk * BVP + 16, BVP);
-                simdgroup_load(S3, SU_buf + kk * BVP + 24, BVP);
-                simdgroup_multiply_accumulate(WS0, W8, S0, WS0);
-                simdgroup_multiply_accumulate(WS1, W8, S1, WS1);
-                simdgroup_multiply_accumulate(WS2, W8, S2, WS2);
-                simdgroup_multiply_accumulate(WS3, W8, S3, WS3);
+                M8 W8 = ld_m8(wk_ld + kk);
+                M8 T0 = ld_m8(su_ld + kk * BVP +  0);
+                M8 T1 = ld_m8(su_ld + kk * BVP +  8);
+                M8 T2 = ld_m8(su_ld + kk * BVP + 16);
+                M8 T3 = ld_m8(su_ld + kk * BVP + 24);
+                simdgroup_multiply_accumulate(WS0, W8, T0, WS0);
+                simdgroup_multiply_accumulate(WS1, W8, T1, WS1);
+                simdgroup_multiply_accumulate(WS2, W8, T2, WS2);
+                simdgroup_multiply_accumulate(WS3, W8, T3, WS3);
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
         }
 
-        M8 U0, U1, U2, U3;
-        simdgroup_load(U0, u_all + cd_off + r_sg * D + v0 + 0,  D);
-        simdgroup_load(U1, u_all + cd_off + r_sg * D + v0 + 8,  D);
-        simdgroup_load(U2, u_all + cd_off + r_sg * D + v0 + 16, D);
-        simdgroup_load(U3, u_all + cd_off + r_sg * D + v0 + 24, D);
-        {
-            thread auto& u0 = U0.thread_elements(); thread auto& w0 = WS0.thread_elements(); u0[0] -= w0[0]; u0[1] -= w0[1];
-            thread auto& u1 = U1.thread_elements(); thread auto& w1 = WS1.thread_elements(); u1[0] -= w1[0]; u1[1] -= w1[1];
-            thread auto& u2 = U2.thread_elements(); thread auto& w2 = WS2.thread_elements(); u2[0] -= w2[0]; u2[1] -= w2[1];
-            thread auto& u3 = U3.thread_elements(); thread auto& w3 = WS3.thread_elements(); u3[0] -= w3[0]; u3[1] -= w3[1];
-        }
-        simdgroup_store(U0, SU_buf + r_sg * BVP + 0,  BVP);
-        simdgroup_store(U1, SU_buf + r_sg * BVP + 8,  BVP);
-        simdgroup_store(U2, SU_buf + r_sg * BVP + 16, BVP);
-        simdgroup_store(U3, SU_buf + r_sg * BVP + 24, BVP);
-        simdgroup_store(U0, u_adj_all + cd_off + r_sg * D + v0 + 0,  D);
-        simdgroup_store(U1, u_adj_all + cd_off + r_sg * D + v0 + 8,  D);
-        simdgroup_store(U2, u_adj_all + cd_off + r_sg * D + v0 + 16, D);
-        simdgroup_store(U3, u_adj_all + cd_off + r_sg * D + v0 + 24, D);
+        device const float* up = u_all + cd_off + (r_sg + fr) * D + v0 + fc;
+        device float* uap      = u_adj_all + cd_off + (r_sg + fr) * D + v0 + fc;
+        M8 U0 = ld_m8_dev(up +  0), U1 = ld_m8_dev(up +  8), U2 = ld_m8_dev(up + 16), U3 = ld_m8_dev(up + 24);
+        U0.thread_elements()[0] -= WS0.thread_elements()[0]; U0.thread_elements()[1] -= WS0.thread_elements()[1];
+        U1.thread_elements()[0] -= WS1.thread_elements()[0]; U1.thread_elements()[1] -= WS1.thread_elements()[1];
+        U2.thread_elements()[0] -= WS2.thread_elements()[0]; U2.thread_elements()[1] -= WS2.thread_elements()[1];
+        U3.thread_elements()[0] -= WS3.thread_elements()[0]; U3.thread_elements()[1] -= WS3.thread_elements()[1];
+
+        st_m8_tg(su_st_u +  0, U0); st_m8_tg(su_st_u +  8, U1); st_m8_tg(su_st_u + 16, U2); st_m8_tg(su_st_u + 24, U3);
+        st_m8_dev(uap +  0, U0); st_m8_dev(uap +  8, U1); st_m8_dev(uap + 16, U2); st_m8_dev(uap + 24, U3);
 
         float dec = dec_all[bh * N + c];
-        for (uint ri = 0; ri < 3; ri++) {
-            thread auto& s0 = S_reg[ri][0].thread_elements();
-            thread auto& s1 = S_reg[ri][1].thread_elements();
-            s0[0] *= dec; s0[1] *= dec;
-            s1[0] *= dec; s1[1] *= dec;
-        }
+        S00.thread_elements()[0] *= dec; S00.thread_elements()[1] *= dec;
+        S01.thread_elements()[0] *= dec; S01.thread_elements()[1] *= dec;
+        S10.thread_elements()[0] *= dec; S10.thread_elements()[1] *= dec;
+        S11.thread_elements()[0] *= dec; S11.thread_elements()[1] *= dec;
+        S20.thread_elements()[0] *= dec; S20.thread_elements()[1] *= dec;
+        S21.thread_elements()[0] *= dec; S21.thread_elements()[1] *= dec;
 
-        threadgroup float* K16 = &WK_s[0][0];
         threadgroup_barrier(mem_flags::mem_threadgroup);
         for (uint m0 = 0; m0 < 64; m0 += 16) {
-            for (uint idx = ltid; idx < 16 * 24; idx += 256) {
-                uint r = idx / 24;
-                uint c4 = idx % 24;
-                ((threadgroup float4*)(K16 + r * 100 + c4 * 4))[0] = ((device const float4*)(k_end_all + cd_off + (m0 + r) * D))[c4];
-            }
+            ((threadgroup float4*)(WK_s + kr0 * 100 + kc0 * 4))[0] = ((device const float4*)(k_end_all + cd_off + (m0 + kr0) * D))[kc0];
+            if (ltid < 128)
+                ((threadgroup float4*)(WK_s + kr1 * 100 + kc1 * 4))[0] = ((device const float4*)(k_end_all + cd_off + (m0 + kr1) * D))[kc1];
             threadgroup_barrier(mem_flags::mem_threadgroup);
+            #pragma unroll
             for (uint m = 0; m < 16; m += 8) {
-                M8 Ua, Ub;
-                simdgroup_load(Ua, SU_buf + (m0 + m) * BVP + vg * 16, BVP);
-                simdgroup_load(Ub, SU_buf + (m0 + m) * BVP + vg * 16 + 8, BVP);
-                for (uint ri = 0; ri < 3; ri++) {
-                    M8 KT;
-                    simdgroup_load(KT, K16 + m * 100 + r_base + ri * 8, 100, ulong2(0, 0), true);
-                    simdgroup_multiply_accumulate(S_reg[ri][0], KT, Ua, S_reg[ri][0]);
-                    simdgroup_multiply_accumulate(S_reg[ri][1], KT, Ub, S_reg[ri][1]);
-                }
+                M8 Ua = ld_m8(su_ld_v + (m0 + m) * BVP + 0);
+                M8 Ub = ld_m8(su_ld_v + (m0 + m) * BVP + 8);
+                M8 KT0 = ld_m8_t(k16_ld_t + m * 100 +  0, 100);
+                M8 KT1 = ld_m8_t(k16_ld_t + m * 100 +  8, 100);
+                M8 KT2 = ld_m8_t(k16_ld_t + m * 100 + 16, 100);
+                simdgroup_multiply_accumulate(S00, KT0, Ua, S00); simdgroup_multiply_accumulate(S01, KT0, Ub, S01);
+                simdgroup_multiply_accumulate(S10, KT1, Ua, S10); simdgroup_multiply_accumulate(S11, KT1, Ub, S11);
+                simdgroup_multiply_accumulate(S20, KT2, Ua, S20); simdgroup_multiply_accumulate(S21, KT2, Ub, S21);
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
         }
@@ -394,135 +423,459 @@ kernel void gdn_state_bwd(
     device const float* w_all, device const float* k_end_all, device const float* dec_all,
     device const float* dS_from_o, device const float* du_from_o,
     device float* dS_hist, device float* du_adj_all,
-    uint tg [[threadgroup_position_in_grid]], uint ltid [[thread_position_in_threadgroup]])
+    uint tg [[threadgroup_position_in_grid]],
+    uint ltid [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]],
+    ushort lane [[thread_index_in_simdgroup]])
 {
     threadgroup float SU_buf[C * BVP];
-    threadgroup float WK_s[64][28];
+    threadgroup float WK_s[64 * 28];
 
     uint bh = tg / NV;
     uint vb = tg % NV;
     uint v0 = vb * BV;
-    uint sg = ltid / 32;
-    uint kg = sg / 2;
-    uint vg = sg % 2;
+    uint kg = sg >> 1;
+    uint vg = sg & 1;
     uint r_base = kg * 24;
     uint r_sg = sg * 8;
 
-    M8 dS_reg[3][2];
-    for (uint ri = 0; ri < 3; ri++) {
-        dS_reg[ri][0] = M8(0);
-        dS_reg[ri][1] = M8(0);
-    }
+    ushort qid = lane >> 2;
+    ushort fr = (qid & 4) + ((lane >> 1) & 3);
+    ushort fc = ((qid & 2) << 1) + ((lane & 1) << 1);
+
+    threadgroup float* su_st_s = SU_buf + fr * BVP + vg * 16 + fc;
+    threadgroup const float* wk_ld = WK_s + (r_sg + fr) * 28 + fc;
+    threadgroup const float* su_ld = SU_buf + fr * BVP + fc;
+    threadgroup float* su_st_u = SU_buf + (r_sg + fr) * BVP + fc;
+    threadgroup const float* su_ld_v = SU_buf + fr * BVP + vg * 16 + fc;
+    threadgroup const float* k16_ld_t = WK_s + fc * 100 + (r_base + fr);
+
+    uint wr0 = ltid / 6, wc0 = ltid % 6;
+    uint wr1 = (ltid + 256) / 6, wc1 = (ltid + 256) % 6;
+    uint kr0 = ltid / 24, kc0 = ltid % 24;
+    uint kr1 = (ltid + 256) / 24, kc1 = (ltid + 256) % 24;
+
+    M8 S00(0), S01(0), S10(0), S11(0), S20(0), S21(0);
 
     for (int ci = int(N) - 1; ci >= 0; ci--) {
         uint c = uint(ci);
         uint cd_off = ((bh * N + c) * C) * D;
         uint dd_off = ((bh * N + c) * D) * D;
 
-        for (uint ri = 0; ri < 3; ri++) {
-            uint r = r_base + ri * 8;
-            simdgroup_store(dS_reg[ri][0], dS_hist + dd_off + r * D + v0 + vg * 16, D);
-            simdgroup_store(dS_reg[ri][1], dS_hist + dd_off + r * D + v0 + vg * 16 + 8, D);
-        }
+        device float* sd = dS_hist + dd_off + (r_base + fr) * D + v0 + vg * 16 + fc;
+        st_m8_dev(sd +  0 * D + 0, S00); st_m8_dev(sd +  0 * D + 8, S01);
+        st_m8_dev(sd +  8 * D + 0, S10); st_m8_dev(sd +  8 * D + 8, S11);
+        st_m8_dev(sd + 16 * D + 0, S20); st_m8_dev(sd + 16 * D + 8, S21);
 
-        M8 KD0, KD1, KD2, KD3;
-        simdgroup_load(KD0, du_from_o + cd_off + r_sg * D + v0 + 0,  D);
-        simdgroup_load(KD1, du_from_o + cd_off + r_sg * D + v0 + 8,  D);
-        simdgroup_load(KD2, du_from_o + cd_off + r_sg * D + v0 + 16, D);
-        simdgroup_load(KD3, du_from_o + cd_off + r_sg * D + v0 + 24, D);
+        device const float* dup = du_from_o + cd_off + (r_sg + fr) * D + v0 + fc;
+        M8 KD0 = ld_m8_dev(dup +  0), KD1 = ld_m8_dev(dup +  8), KD2 = ld_m8_dev(dup + 16), KD3 = ld_m8_dev(dup + 24);
 
         for (uint k_blk = 0; k_blk < 4; k_blk++) {
             if (kg == k_blk) {
-                for (uint ri = 0; ri < 3; ri++) {
-                    simdgroup_store(dS_reg[ri][0], SU_buf + (ri * 8) * BVP + vg * 16, BVP);
-                    simdgroup_store(dS_reg[ri][1], SU_buf + (ri * 8) * BVP + vg * 16 + 8, BVP);
-                }
+                st_m8_tg(su_st_s +  0 * BVP + 0, S00); st_m8_tg(su_st_s +  0 * BVP + 8, S01);
+                st_m8_tg(su_st_s +  8 * BVP + 0, S10); st_m8_tg(su_st_s +  8 * BVP + 8, S11);
+                st_m8_tg(su_st_s + 16 * BVP + 0, S20); st_m8_tg(su_st_s + 16 * BVP + 8, S21);
             }
             uint k0 = k_blk * 24;
-            for (uint idx = ltid; idx < 64 * 6; idx += 256) {
-                uint r = idx / 6;
-                uint c4 = idx % 6;
-                ((threadgroup float4*)&WK_s[r][c4 * 4])[0] = ((device const float4*)(k_end_all + cd_off + r * D + k0))[c4];
-            }
+            ((threadgroup float4*)(WK_s + wr0 * 28 + wc0 * 4))[0] = ((device const float4*)(k_end_all + cd_off + wr0 * D + k0))[wc0];
+            if (ltid < 128)
+                ((threadgroup float4*)(WK_s + wr1 * 28 + wc1 * 4))[0] = ((device const float4*)(k_end_all + cd_off + wr1 * D + k0))[wc1];
             threadgroup_barrier(mem_flags::mem_threadgroup);
+
+            #pragma unroll
             for (uint kk = 0; kk < 24; kk += 8) {
-                M8 K8, S0, S1, S2, S3;
-                simdgroup_load(K8, &WK_s[r_sg][kk], 28);
-                simdgroup_load(S0, SU_buf + kk * BVP + 0,  BVP);
-                simdgroup_load(S1, SU_buf + kk * BVP + 8,  BVP);
-                simdgroup_load(S2, SU_buf + kk * BVP + 16, BVP);
-                simdgroup_load(S3, SU_buf + kk * BVP + 24, BVP);
-                simdgroup_multiply_accumulate(KD0, K8, S0, KD0);
-                simdgroup_multiply_accumulate(KD1, K8, S1, KD1);
-                simdgroup_multiply_accumulate(KD2, K8, S2, KD2);
-                simdgroup_multiply_accumulate(KD3, K8, S3, KD3);
+                M8 K8 = ld_m8(wk_ld + kk);
+                M8 T0 = ld_m8(su_ld + kk * BVP +  0);
+                M8 T1 = ld_m8(su_ld + kk * BVP +  8);
+                M8 T2 = ld_m8(su_ld + kk * BVP + 16);
+                M8 T3 = ld_m8(su_ld + kk * BVP + 24);
+                simdgroup_multiply_accumulate(KD0, K8, T0, KD0);
+                simdgroup_multiply_accumulate(KD1, K8, T1, KD1);
+                simdgroup_multiply_accumulate(KD2, K8, T2, KD2);
+                simdgroup_multiply_accumulate(KD3, K8, T3, KD3);
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
         }
-        simdgroup_store(KD0, SU_buf + r_sg * BVP + 0,  BVP);
-        simdgroup_store(KD1, SU_buf + r_sg * BVP + 8,  BVP);
-        simdgroup_store(KD2, SU_buf + r_sg * BVP + 16, BVP);
-        simdgroup_store(KD3, SU_buf + r_sg * BVP + 24, BVP);
-        simdgroup_store(KD0, du_adj_all + cd_off + r_sg * D + v0 + 0,  D);
-        simdgroup_store(KD1, du_adj_all + cd_off + r_sg * D + v0 + 8,  D);
-        simdgroup_store(KD2, du_adj_all + cd_off + r_sg * D + v0 + 16, D);
-        simdgroup_store(KD3, du_adj_all + cd_off + r_sg * D + v0 + 24, D);
+        device float* duap = du_adj_all + cd_off + (r_sg + fr) * D + v0 + fc;
+        st_m8_tg(su_st_u +  0, KD0); st_m8_tg(su_st_u +  8, KD1); st_m8_tg(su_st_u + 16, KD2); st_m8_tg(su_st_u + 24, KD3);
+        st_m8_dev(duap +  0, KD0); st_m8_dev(duap +  8, KD1); st_m8_dev(duap + 16, KD2); st_m8_dev(duap + 24, KD3);
 
         float dec = dec_all[bh * N + c];
-        for (uint ri = 0; ri < 3; ri++) {
-            uint r = r_base + ri * 8;
-            M8 O0, O1;
-            simdgroup_load(O0, dS_from_o + dd_off + r * D + v0 + vg * 16, D);
-            simdgroup_load(O1, dS_from_o + dd_off + r * D + v0 + vg * 16 + 8, D);
-            thread auto& s0 = dS_reg[ri][0].thread_elements();
-            thread auto& o0 = O0.thread_elements();
-            thread auto& s1 = dS_reg[ri][1].thread_elements();
-            thread auto& o1 = O1.thread_elements();
-            s0[0] = fma(s0[0], dec, o0[0]); s0[1] = fma(s0[1], dec, o0[1]);
-            s1[0] = fma(s1[0], dec, o1[0]); s1[1] = fma(s1[1], dec, o1[1]);
-        }
+        device const float* os = dS_from_o + dd_off + (r_base + fr) * D + v0 + vg * 16 + fc;
+        M8 O00 = ld_m8_dev(os +  0 * D + 0), O01 = ld_m8_dev(os +  0 * D + 8);
+        M8 O10 = ld_m8_dev(os +  8 * D + 0), O11 = ld_m8_dev(os +  8 * D + 8);
+        M8 O20 = ld_m8_dev(os + 16 * D + 0), O21 = ld_m8_dev(os + 16 * D + 8);
+        S00.thread_elements()[0] = fma(S00.thread_elements()[0], dec, O00.thread_elements()[0]);
+        S00.thread_elements()[1] = fma(S00.thread_elements()[1], dec, O00.thread_elements()[1]);
+        S01.thread_elements()[0] = fma(S01.thread_elements()[0], dec, O01.thread_elements()[0]);
+        S01.thread_elements()[1] = fma(S01.thread_elements()[1], dec, O01.thread_elements()[1]);
+        S10.thread_elements()[0] = fma(S10.thread_elements()[0], dec, O10.thread_elements()[0]);
+        S10.thread_elements()[1] = fma(S10.thread_elements()[1], dec, O10.thread_elements()[1]);
+        S11.thread_elements()[0] = fma(S11.thread_elements()[0], dec, O11.thread_elements()[0]);
+        S11.thread_elements()[1] = fma(S11.thread_elements()[1], dec, O11.thread_elements()[1]);
+        S20.thread_elements()[0] = fma(S20.thread_elements()[0], dec, O20.thread_elements()[0]);
+        S20.thread_elements()[1] = fma(S20.thread_elements()[1], dec, O20.thread_elements()[1]);
+        S21.thread_elements()[0] = fma(S21.thread_elements()[0], dec, O21.thread_elements()[0]);
+        S21.thread_elements()[1] = fma(S21.thread_elements()[1], dec, O21.thread_elements()[1]);
 
-        threadgroup float* W16 = &WK_s[0][0];
         threadgroup_barrier(mem_flags::mem_threadgroup);
         for (uint m0 = 0; m0 < 64; m0 += 16) {
-            for (uint idx = ltid; idx < 16 * 24; idx += 256) {
-                uint r = idx / 24;
-                uint c4 = idx % 24;
-                ((threadgroup float4*)(W16 + r * 100 + c4 * 4))[0] = ((device const float4*)(w_all + cd_off + (m0 + r) * D))[c4];
-            }
+            ((threadgroup float4*)(WK_s + kr0 * 100 + kc0 * 4))[0] = ((device const float4*)(w_all + cd_off + (m0 + kr0) * D))[kc0];
+            if (ltid < 128)
+                ((threadgroup float4*)(WK_s + kr1 * 100 + kc1 * 4))[0] = ((device const float4*)(w_all + cd_off + (m0 + kr1) * D))[kc1];
             threadgroup_barrier(mem_flags::mem_threadgroup);
+            #pragma unroll
             for (uint m = 0; m < 16; m += 8) {
-                M8 Ua, Ub;
-                simdgroup_load(Ua, SU_buf + (m0 + m) * BVP + vg * 16, BVP);
-                simdgroup_load(Ub, SU_buf + (m0 + m) * BVP + vg * 16 + 8, BVP);
-                thread auto& ua = Ua.thread_elements(); ua[0] = -ua[0]; ua[1] = -ua[1];
-                thread auto& ub = Ub.thread_elements(); ub[0] = -ub[0]; ub[1] = -ub[1];
-                for (uint ri = 0; ri < 3; ri++) {
-                    M8 WT;
-                    simdgroup_load(WT, W16 + m * 100 + r_base + ri * 8, 100, ulong2(0, 0), true);
-                    simdgroup_multiply_accumulate(dS_reg[ri][0], WT, Ua, dS_reg[ri][0]);
-                    simdgroup_multiply_accumulate(dS_reg[ri][1], WT, Ub, dS_reg[ri][1]);
-                }
+                M8 Ua = ld_m8(su_ld_v + (m0 + m) * BVP + 0);
+                M8 Ub = ld_m8(su_ld_v + (m0 + m) * BVP + 8);
+                Ua.thread_elements()[0] = -Ua.thread_elements()[0]; Ua.thread_elements()[1] = -Ua.thread_elements()[1];
+                Ub.thread_elements()[0] = -Ub.thread_elements()[0]; Ub.thread_elements()[1] = -Ub.thread_elements()[1];
+                M8 WT0 = ld_m8_t(k16_ld_t + m * 100 +  0, 100);
+                M8 WT1 = ld_m8_t(k16_ld_t + m * 100 +  8, 100);
+                M8 WT2 = ld_m8_t(k16_ld_t + m * 100 + 16, 100);
+                simdgroup_multiply_accumulate(S00, WT0, Ua, S00); simdgroup_multiply_accumulate(S01, WT0, Ub, S01);
+                simdgroup_multiply_accumulate(S10, WT1, Ua, S10); simdgroup_multiply_accumulate(S11, WT1, Ub, S11);
+                simdgroup_multiply_accumulate(S20, WT2, Ua, S20); simdgroup_multiply_accumulate(S21, WT2, Ub, S21);
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
         }
     }
 }
 
-[[max_total_threads_per_threadgroup(256)]]
-kernel void gdn_apply_causal_decay(
-    device float* qk, device const float* g_cum,
-    uint tg [[threadgroup_position_in_grid]], uint tid [[thread_position_in_threadgroup]])
+// Fused qk_causal = (q_n @ k_n^T) * causal_exp(g_cum) [BHN, 64, 64]
+[[max_total_threads_per_threadgroup(128)]]
+kernel void gdn_qk_causal_fused(
+    device const float* Q, device const float* K, device const float* g_cum, device float* Out,
+    uint bhn [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]],
+    ushort lane [[thread_index_in_simdgroup]])
 {
-    threadgroup float G[C];
-    if (tid < C) G[tid] = g_cum[tg * C + tid];
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    uint base = tg * C * C;
-    for (uint idx = tid; idx < C * C; idx += 256) {
-        uint i = idx / C;
-        uint j = idx % C;
-        qk[base + idx] = (j <= i) ? (qk[base + idx] * exp(clamp(G[i] - G[j], -20.0f, 20.0f))) : 0.0f;
+    constexpr uint S_LD = 20;
+    threadgroup float As[64 * S_LD];
+    threadgroup float Bs[64 * S_LD];
+    threadgroup float G[64];
+
+    if (tid < 64) G[tid] = g_cum[bhn * 64u + tid];
+
+    device const float* Ap = Q + bhn * (64u * 96u);
+    device const float* Bp = K + bhn * (64u * 96u);
+    device float*       Dp = Out + bhn * (64u * 64u);
+
+    ushort qid = lane >> 2;
+    ushort fr = (qid & 4) + ((lane >> 1) & 3);
+    ushort fc = ((qid & 2) << 1) + ((lane & 1) << 1);
+    uint sm = (sg >> 1) * 32, sn = (sg & 1) * 32;
+
+    threadgroup const float* a_sm = As + (sm + fr) * S_LD + fc;
+    threadgroup const float* b_sm = Bs + (sn + fc) * S_LD + fr;
+
+    uint r = tid >> 2, c4 = tid & 3;
+    device const float4* Ap0 = (device const float4*)(Ap + r * 96u) + c4;
+    device const float4* Bp0 = (device const float4*)(Bp + r * 96u) + c4;
+    threadgroup float4* as_p = (threadgroup float4*)(As + r * S_LD + c4 * 4);
+    threadgroup float4* bs_p = (threadgroup float4*)(Bs + r * S_LD + c4 * 4);
+
+    M8 C00(0), C01(0), C02(0), C03(0);
+    M8 C10(0), C11(0), C12(0), C13(0);
+    M8 C20(0), C21(0), C22(0), C23(0);
+    M8 C30(0), C31(0), C32(0), C33(0);
+
+    for (uint k = 0; k < 96; k += 16) {
+        as_p[0] = Ap0[0]; as_p[32 * (S_LD / 4)] = Ap0[32 * 24];
+        bs_p[0] = Bp0[0]; bs_p[32 * (S_LD / 4)] = Bp0[32 * 24];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        #pragma unroll
+        for (uint kk = 0; kk < 16; kk += 8) {
+            M8 Ma0 = ld_m8(a_sm +  0 * S_LD + kk), Ma1 = ld_m8(a_sm +  8 * S_LD + kk);
+            M8 Ma2 = ld_m8(a_sm + 16 * S_LD + kk), Ma3 = ld_m8(a_sm + 24 * S_LD + kk);
+            M8 Mb0 = ld_m8_t(b_sm +  0 * S_LD + kk, S_LD), Mb1 = ld_m8_t(b_sm +  8 * S_LD + kk, S_LD);
+            M8 Mb2 = ld_m8_t(b_sm + 16 * S_LD + kk, S_LD), Mb3 = ld_m8_t(b_sm + 24 * S_LD + kk, S_LD);
+            simdgroup_multiply_accumulate(C00, Ma0, Mb0, C00); simdgroup_multiply_accumulate(C01, Ma0, Mb1, C01);
+            simdgroup_multiply_accumulate(C02, Ma0, Mb2, C02); simdgroup_multiply_accumulate(C03, Ma0, Mb3, C03);
+            simdgroup_multiply_accumulate(C10, Ma1, Mb0, C10); simdgroup_multiply_accumulate(C11, Ma1, Mb1, C11);
+            simdgroup_multiply_accumulate(C12, Ma1, Mb2, C12); simdgroup_multiply_accumulate(C13, Ma1, Mb3, C13);
+            simdgroup_multiply_accumulate(C20, Ma2, Mb0, C20); simdgroup_multiply_accumulate(C21, Ma2, Mb1, C21);
+            simdgroup_multiply_accumulate(C22, Ma2, Mb2, C22); simdgroup_multiply_accumulate(C23, Ma2, Mb3, C23);
+            simdgroup_multiply_accumulate(C30, Ma3, Mb0, C30); simdgroup_multiply_accumulate(C31, Ma3, Mb1, C31);
+            simdgroup_multiply_accumulate(C32, Ma3, Mb2, C32); simdgroup_multiply_accumulate(C33, Ma3, Mb3, C33);
+        }
+        Ap0 += 4; Bp0 += 4;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
     }
+
+    device float* dp = Dp + (sm + fr) * 64u + sn + fc;
+    uint r0 = sm + fr, c0 = sn + fc;
+    #define ST_QK(C, ro, co) { \
+        uint rr = r0 + (ro), cc = c0 + (co); \
+        float gr = G[rr]; \
+        float2 v = float2(C.thread_elements()[0], C.thread_elements()[1]); \
+        v.x = (cc     <= rr) ? v.x * exp(clamp(gr - G[cc],     -20.0f, 20.0f)) : 0.0f; \
+        v.y = (cc + 1 <= rr) ? v.y * exp(clamp(gr - G[cc + 1], -20.0f, 20.0f)) : 0.0f; \
+        *(device float2*)(dp + (ro) * 64u + (co)) = v; \
+    }
+    ST_QK(C00,  0,  0); ST_QK(C01,  0,  8); ST_QK(C02,  0, 16); ST_QK(C03,  0, 24);
+    ST_QK(C10,  8,  0); ST_QK(C11,  8,  8); ST_QK(C12,  8, 16); ST_QK(C13,  8, 24);
+    ST_QK(C20, 16,  0); ST_QK(C21, 16,  8); ST_QK(C22, 16, 16); ST_QK(C23, 16, 24);
+    ST_QK(C30, 24,  0); ST_QK(C31, 24,  8); ST_QK(C32, 24, 16); ST_QK(C33, 24, 24);
+    #undef ST_QK
+}
+
+// Fused dual-K: dA_raw = drhs_w @ w_all^T + drhs_u @ u_all^T [BHN, 64, 64]
+[[max_total_threads_per_threadgroup(128)]]
+kernel void gdn_da_dual_k(
+    device const float* A1, device const float* B1,
+    device const float* A2, device const float* B2,
+    device float* Out,
+    uint bhn [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]],
+    ushort lane [[thread_index_in_simdgroup]])
+{
+    constexpr uint S_LD = 20;
+    threadgroup float As[64 * S_LD];
+    threadgroup float Bs[64 * S_LD];
+
+    ushort qid = lane >> 2;
+    ushort fr = (qid & 4) + ((lane >> 1) & 3);
+    ushort fc = ((qid & 2) << 1) + ((lane & 1) << 1);
+    uint sm = (sg >> 1) * 32, sn = (sg & 1) * 32;
+
+    threadgroup const float* a_sm = As + (sm + fr) * S_LD + fc;
+    threadgroup const float* b_sm = Bs + (sn + fc) * S_LD + fr;
+
+    uint r = tid >> 2, c4 = tid & 3;
+    threadgroup float4* as_p = (threadgroup float4*)(As + r * S_LD + c4 * 4);
+    threadgroup float4* bs_p = (threadgroup float4*)(Bs + r * S_LD + c4 * 4);
+
+    M8 C00(0), C01(0), C02(0), C03(0);
+    M8 C10(0), C11(0), C12(0), C13(0);
+    M8 C20(0), C21(0), C22(0), C23(0);
+    M8 C30(0), C31(0), C32(0), C33(0);
+
+    for (uint pass = 0; pass < 2; pass++) {
+        device const float* Ap = (pass == 0 ? A1 : A2) + bhn * (64u * 96u);
+        device const float* Bp = (pass == 0 ? B1 : B2) + bhn * (64u * 96u);
+        device const float4* Ap0 = (device const float4*)(Ap + r * 96u) + c4;
+        device const float4* Bp0 = (device const float4*)(Bp + r * 96u) + c4;
+        for (uint k = 0; k < 96; k += 16) {
+            as_p[0] = Ap0[0]; as_p[32 * (S_LD / 4)] = Ap0[32 * 24];
+            bs_p[0] = Bp0[0]; bs_p[32 * (S_LD / 4)] = Bp0[32 * 24];
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            #pragma unroll
+            for (uint kk = 0; kk < 16; kk += 8) {
+                M8 Ma0 = ld_m8(a_sm +  0 * S_LD + kk), Ma1 = ld_m8(a_sm +  8 * S_LD + kk);
+                M8 Ma2 = ld_m8(a_sm + 16 * S_LD + kk), Ma3 = ld_m8(a_sm + 24 * S_LD + kk);
+                M8 Mb0 = ld_m8_t(b_sm +  0 * S_LD + kk, S_LD), Mb1 = ld_m8_t(b_sm +  8 * S_LD + kk, S_LD);
+                M8 Mb2 = ld_m8_t(b_sm + 16 * S_LD + kk, S_LD), Mb3 = ld_m8_t(b_sm + 24 * S_LD + kk, S_LD);
+                simdgroup_multiply_accumulate(C00, Ma0, Mb0, C00); simdgroup_multiply_accumulate(C01, Ma0, Mb1, C01);
+                simdgroup_multiply_accumulate(C02, Ma0, Mb2, C02); simdgroup_multiply_accumulate(C03, Ma0, Mb3, C03);
+                simdgroup_multiply_accumulate(C10, Ma1, Mb0, C10); simdgroup_multiply_accumulate(C11, Ma1, Mb1, C11);
+                simdgroup_multiply_accumulate(C12, Ma1, Mb2, C12); simdgroup_multiply_accumulate(C13, Ma1, Mb3, C13);
+                simdgroup_multiply_accumulate(C20, Ma2, Mb0, C20); simdgroup_multiply_accumulate(C21, Ma2, Mb1, C21);
+                simdgroup_multiply_accumulate(C22, Ma2, Mb2, C22); simdgroup_multiply_accumulate(C23, Ma2, Mb3, C23);
+                simdgroup_multiply_accumulate(C30, Ma3, Mb0, C30); simdgroup_multiply_accumulate(C31, Ma3, Mb1, C31);
+                simdgroup_multiply_accumulate(C32, Ma3, Mb2, C32); simdgroup_multiply_accumulate(C33, Ma3, Mb3, C33);
+            }
+            Ap0 += 4; Bp0 += 4;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+
+    device float* dp = Out + bhn * (64u * 64u) + (sm + fr) * 64u + sn + fc;
+    st_m8_dev(dp +  0 * 64 +  0, C00); st_m8_dev(dp +  0 * 64 +  8, C01); st_m8_dev(dp +  0 * 64 + 16, C02); st_m8_dev(dp +  0 * 64 + 24, C03);
+    st_m8_dev(dp +  8 * 64 +  0, C10); st_m8_dev(dp +  8 * 64 +  8, C11); st_m8_dev(dp +  8 * 64 + 16, C12); st_m8_dev(dp +  8 * 64 + 24, C13);
+    st_m8_dev(dp + 16 * 64 +  0, C20); st_m8_dev(dp + 16 * 64 +  8, C21); st_m8_dev(dp + 16 * 64 + 16, C22); st_m8_dev(dp + 16 * 64 + 24, C23);
+    st_m8_dev(dp + 24 * 64 +  0, C30); st_m8_dev(dp + 24 * 64 +  8, C31); st_m8_dev(dp + 24 * 64 + 16, C32); st_m8_dev(dp + 24 * 64 + 24, C33);
+}
+
+// Fused negated NT GEMM: dw = -(du_adj @ S_f^T) [BHN, 64, 96]
+[[max_total_threads_per_threadgroup(128)]]
+kernel void gdn_neg_nt_64x48(
+    device const float* A, device const float* B, device float* Out,
+    uint2 tgp [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]],
+    ushort lane [[thread_index_in_simdgroup]])
+{
+    constexpr uint S_LD = 20;
+    threadgroup float As[64 * S_LD];
+    threadgroup float Bs[48 * S_LD];
+
+    uint n0 = tgp.x * 48u, bhn = tgp.y;
+    device const float* Ap = A + bhn * (64u * 96u);
+    device const float* Bp = B + bhn * (96u * 96u) + n0 * 96u;
+    device float*       Dp = Out + bhn * (64u * 96u) + n0;
+
+    ushort qid = lane >> 2;
+    ushort fr = (qid & 4) + ((lane >> 1) & 3);
+    ushort fc = ((qid & 2) << 1) + ((lane & 1) << 1);
+    uint sm = (sg >> 1) * 32, sn = (sg & 1) * 24;
+
+    threadgroup const float* a_sm = As + (sm + fr) * S_LD + fc;
+    threadgroup const float* b_sm = Bs + (sn + fc) * S_LD + fr;
+
+    uint r = tid >> 2, c4 = tid & 3;
+    device const float4* Ap0 = (device const float4*)(Ap + r * 96u) + c4;
+    device const float4* Bp0 = (device const float4*)(Bp + r * 96u) + c4;
+    threadgroup float4* as_p = (threadgroup float4*)(As + r * S_LD + c4 * 4);
+    threadgroup float4* bs_p = (threadgroup float4*)(Bs + r * S_LD + c4 * 4);
+
+    M8 C00(0), C01(0), C02(0);
+    M8 C10(0), C11(0), C12(0);
+    M8 C20(0), C21(0), C22(0);
+    M8 C30(0), C31(0), C32(0);
+
+    for (uint k = 0; k < 96; k += 16) {
+        as_p[0] = Ap0[0]; as_p[32 * (S_LD / 4)] = Ap0[32 * 24];
+        bs_p[0] = Bp0[0];
+        if (r < 16) bs_p[32 * (S_LD / 4)] = Bp0[32 * 24];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        #pragma unroll
+        for (uint kk = 0; kk < 16; kk += 8) {
+            M8 Ma0 = ld_m8(a_sm +  0 * S_LD + kk), Ma1 = ld_m8(a_sm +  8 * S_LD + kk);
+            M8 Ma2 = ld_m8(a_sm + 16 * S_LD + kk), Ma3 = ld_m8(a_sm + 24 * S_LD + kk);
+            M8 Mb0 = ld_m8_t(b_sm +  0 * S_LD + kk, S_LD);
+            M8 Mb1 = ld_m8_t(b_sm +  8 * S_LD + kk, S_LD);
+            M8 Mb2 = ld_m8_t(b_sm + 16 * S_LD + kk, S_LD);
+            simdgroup_multiply_accumulate(C00, Ma0, Mb0, C00); simdgroup_multiply_accumulate(C01, Ma0, Mb1, C01); simdgroup_multiply_accumulate(C02, Ma0, Mb2, C02);
+            simdgroup_multiply_accumulate(C10, Ma1, Mb0, C10); simdgroup_multiply_accumulate(C11, Ma1, Mb1, C11); simdgroup_multiply_accumulate(C12, Ma1, Mb2, C12);
+            simdgroup_multiply_accumulate(C20, Ma2, Mb0, C20); simdgroup_multiply_accumulate(C21, Ma2, Mb1, C21); simdgroup_multiply_accumulate(C22, Ma2, Mb2, C22);
+            simdgroup_multiply_accumulate(C30, Ma3, Mb0, C30); simdgroup_multiply_accumulate(C31, Ma3, Mb1, C31); simdgroup_multiply_accumulate(C32, Ma3, Mb2, C32);
+        }
+        Ap0 += 4; Bp0 += 4;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    device float* dp = Dp + (sm + fr) * 96u + sn + fc;
+    #define ST_NEG(C, ro, co) *(device float2*)(dp + (ro) * 96u + (co)) = -float2(C.thread_elements()[0], C.thread_elements()[1])
+    ST_NEG(C00,  0,  0); ST_NEG(C01,  0,  8); ST_NEG(C02,  0, 16);
+    ST_NEG(C10,  8,  0); ST_NEG(C11,  8,  8); ST_NEG(C12,  8, 16);
+    ST_NEG(C20, 16,  0); ST_NEG(C21, 16,  8); ST_NEG(C22, 16, 16);
+    ST_NEG(C30, 24,  0); ST_NEG(C31, 24,  8); ST_NEG(C32, 24, 16);
+    #undef ST_NEG
+}
+
+// Fused dual-output GEMM: (O1, O2) = op(A) @ (B1, B2), reading A [BHN, 64, 64] once.
+template<bool TA>
+inline void gdn_dual_out_impl(
+    device const float* A, device const float* B1, device const float* B2,
+    device float* O1, device float* O2,
+    threadgroup float* As, threadgroup float* B1s, threadgroup float* B2s,
+    uint2 tgp, uint tid, ushort sg, ushort lane)
+{
+    constexpr uint AS_LD = 20, BS_LD = 52;
+
+    uint n0 = tgp.x * 48u, bhn = tgp.y;
+    device const float* Ap  = A  + bhn * (64u * 64u);
+    device const float* B1p = B1 + bhn * (64u * 96u) + n0;
+    device const float* B2p = B2 + bhn * (64u * 96u) + n0;
+    device float*       O1p = O1 + bhn * (64u * 96u) + n0;
+    device float*       O2p = O2 + bhn * (64u * 96u) + n0;
+
+    ushort qid = lane >> 2;
+    ushort fr = (qid & 4) + ((lane >> 1) & 3);
+    ushort fc = ((qid & 2) << 1) + ((lane & 1) << 1);
+    uint sm = (sg >> 1) * 32, sn = (sg & 1) * 24;
+
+    threadgroup const float* a_sm  = As  + (sm + fr) * AS_LD + fc;
+    threadgroup const float* b1_sm = B1s + fr * BS_LD + (sn + fc);
+    threadgroup const float* b2_sm = B2s + fr * BS_LD + (sn + fc);
+
+    uint br = tid >> 3, bc4 = tid & 7;
+    device const float4* B1p0 = (device const float4*)(B1p + br * 96u) + bc4;
+    device const float4* B2p0 = (device const float4*)(B2p + br * 96u) + bc4;
+    threadgroup float4* b1_st0 = (threadgroup float4*)(B1s + br * BS_LD + bc4 * 4);
+    threadgroup float4* b1_st1 = (threadgroup float4*)(B1s + br * BS_LD + (bc4 + 8) * 4);
+    threadgroup float4* b2_st0 = (threadgroup float4*)(B2s + br * BS_LD + bc4 * 4);
+    threadgroup float4* b2_st1 = (threadgroup float4*)(B2s + br * BS_LD + (bc4 + 8) * 4);
+
+    M8 C1_00(0), C1_01(0), C1_02(0), C1_10(0), C1_11(0), C1_12(0);
+    M8 C1_20(0), C1_21(0), C1_22(0), C1_30(0), C1_31(0), C1_32(0);
+    M8 C2_00(0), C2_01(0), C2_02(0), C2_10(0), C2_11(0), C2_12(0);
+    M8 C2_20(0), C2_21(0), C2_22(0), C2_30(0), C2_31(0), C2_32(0);
+
+    for (uint k = 0; k < 64; k += 16) {
+        if (!TA) {
+            uint ar = tid >> 2, ac4 = tid & 3;
+            device const float4* Ap0 = (device const float4*)(Ap + ar * 64u + k) + ac4;
+            ((threadgroup float4*)(As + (ar +  0) * AS_LD + ac4 * 4))[0] = Ap0[0];
+            ((threadgroup float4*)(As + (ar + 32) * AS_LD + ac4 * 4))[0] = Ap0[32 * 16];
+        } else {
+            uint ar = tid >> 3, ac4 = tid & 7;
+            device const float4* Ap0 = (device const float4*)(Ap + (k + ar) * 64u) + ac4;
+            float4 a0 = Ap0[0], a1 = Ap0[8];
+            uint off0 = (ac4 * 4) * AS_LD + ar;
+            uint off1 = ((ac4 + 8) * 4) * AS_LD + ar;
+            As[off0 + 0 * AS_LD] = a0.x; As[off0 + 1 * AS_LD] = a0.y; As[off0 + 2 * AS_LD] = a0.z; As[off0 + 3 * AS_LD] = a0.w;
+            As[off1 + 0 * AS_LD] = a1.x; As[off1 + 1 * AS_LD] = a1.y; As[off1 + 2 * AS_LD] = a1.z; As[off1 + 3 * AS_LD] = a1.w;
+        }
+        *b1_st0 = B1p0[0]; *b2_st0 = B2p0[0];
+        if (bc4 < 4) { *b1_st1 = B1p0[8]; *b2_st1 = B2p0[8]; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        #pragma unroll
+        for (uint kk = 0; kk < 16; kk += 8) {
+            M8 Ma0 = ld_m8(a_sm +  0 * AS_LD + kk);
+            M8 Ma1 = ld_m8(a_sm +  8 * AS_LD + kk);
+            M8 Ma2 = ld_m8(a_sm + 16 * AS_LD + kk);
+            M8 Ma3 = ld_m8(a_sm + 24 * AS_LD + kk);
+            {
+                M8 Mb0 = ld_m8(b1_sm + kk * BS_LD + 0), Mb1 = ld_m8(b1_sm + kk * BS_LD + 8), Mb2 = ld_m8(b1_sm + kk * BS_LD + 16);
+                simdgroup_multiply_accumulate(C1_00, Ma0, Mb0, C1_00); simdgroup_multiply_accumulate(C1_01, Ma0, Mb1, C1_01); simdgroup_multiply_accumulate(C1_02, Ma0, Mb2, C1_02);
+                simdgroup_multiply_accumulate(C1_10, Ma1, Mb0, C1_10); simdgroup_multiply_accumulate(C1_11, Ma1, Mb1, C1_11); simdgroup_multiply_accumulate(C1_12, Ma1, Mb2, C1_12);
+                simdgroup_multiply_accumulate(C1_20, Ma2, Mb0, C1_20); simdgroup_multiply_accumulate(C1_21, Ma2, Mb1, C1_21); simdgroup_multiply_accumulate(C1_22, Ma2, Mb2, C1_22);
+                simdgroup_multiply_accumulate(C1_30, Ma3, Mb0, C1_30); simdgroup_multiply_accumulate(C1_31, Ma3, Mb1, C1_31); simdgroup_multiply_accumulate(C1_32, Ma3, Mb2, C1_32);
+            }
+            {
+                M8 Mb0 = ld_m8(b2_sm + kk * BS_LD + 0), Mb1 = ld_m8(b2_sm + kk * BS_LD + 8), Mb2 = ld_m8(b2_sm + kk * BS_LD + 16);
+                simdgroup_multiply_accumulate(C2_00, Ma0, Mb0, C2_00); simdgroup_multiply_accumulate(C2_01, Ma0, Mb1, C2_01); simdgroup_multiply_accumulate(C2_02, Ma0, Mb2, C2_02);
+                simdgroup_multiply_accumulate(C2_10, Ma1, Mb0, C2_10); simdgroup_multiply_accumulate(C2_11, Ma1, Mb1, C2_11); simdgroup_multiply_accumulate(C2_12, Ma1, Mb2, C2_12);
+                simdgroup_multiply_accumulate(C2_20, Ma2, Mb0, C2_20); simdgroup_multiply_accumulate(C2_21, Ma2, Mb1, C2_21); simdgroup_multiply_accumulate(C2_22, Ma2, Mb2, C2_22);
+                simdgroup_multiply_accumulate(C2_30, Ma3, Mb0, C2_30); simdgroup_multiply_accumulate(C2_31, Ma3, Mb1, C2_31); simdgroup_multiply_accumulate(C2_32, Ma3, Mb2, C2_32);
+            }
+        }
+        B1p0 += 16 * 24;
+        B2p0 += 16 * 24;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    device float* d1 = O1p + (sm + fr) * 96u + sn + fc;
+    device float* d2 = O2p + (sm + fr) * 96u + sn + fc;
+    st_m8_dev(d1 +  0 * 96 + 0, C1_00); st_m8_dev(d1 +  0 * 96 + 8, C1_01); st_m8_dev(d1 +  0 * 96 + 16, C1_02);
+    st_m8_dev(d1 +  8 * 96 + 0, C1_10); st_m8_dev(d1 +  8 * 96 + 8, C1_11); st_m8_dev(d1 +  8 * 96 + 16, C1_12);
+    st_m8_dev(d1 + 16 * 96 + 0, C1_20); st_m8_dev(d1 + 16 * 96 + 8, C1_21); st_m8_dev(d1 + 16 * 96 + 16, C1_22);
+    st_m8_dev(d1 + 24 * 96 + 0, C1_30); st_m8_dev(d1 + 24 * 96 + 8, C1_31); st_m8_dev(d1 + 24 * 96 + 16, C1_32);
+    st_m8_dev(d2 +  0 * 96 + 0, C2_00); st_m8_dev(d2 +  0 * 96 + 8, C2_01); st_m8_dev(d2 +  0 * 96 + 16, C2_02);
+    st_m8_dev(d2 +  8 * 96 + 0, C2_10); st_m8_dev(d2 +  8 * 96 + 8, C2_11); st_m8_dev(d2 +  8 * 96 + 16, C2_12);
+    st_m8_dev(d2 + 16 * 96 + 0, C2_20); st_m8_dev(d2 + 16 * 96 + 8, C2_21); st_m8_dev(d2 + 16 * 96 + 16, C2_22);
+    st_m8_dev(d2 + 24 * 96 + 0, C2_30); st_m8_dev(d2 + 24 * 96 + 8, C2_31); st_m8_dev(d2 + 24 * 96 + 16, C2_32);
+}
+
+[[max_total_threads_per_threadgroup(128)]]
+kernel void gdn_dual_out_nn(
+    device const float* A, device const float* B1, device const float* B2,
+    device float* O1, device float* O2,
+    uint2 tgp [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]], ushort lane [[thread_index_in_simdgroup]])
+{
+    threadgroup float As[64 * 20];
+    threadgroup float B1s[16 * 52];
+    threadgroup float B2s[16 * 52];
+    gdn_dual_out_impl<false>(A, B1, B2, O1, O2, As, B1s, B2s, tgp, tid, sg, lane);
+}
+
+[[max_total_threads_per_threadgroup(128)]]
+kernel void gdn_dual_out_tn(
+    device const float* A, device const float* B1, device const float* B2,
+    device float* O1, device float* O2,
+    uint2 tgp [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]], ushort lane [[thread_index_in_simdgroup]])
+{
+    threadgroup float As[64 * 20];
+    threadgroup float B1s[16 * 52];
+    threadgroup float B2s[16 * 52];
+    gdn_dual_out_impl<true>(A, B1, B2, O1, O2, As, B1s, B2s, tgp, tid, sg, lane);
 }
 
 [[max_total_threads_per_threadgroup(256)]]
@@ -934,8 +1287,7 @@ def _gdn_fwd_impl(qkvg, ab, o_norm_w, cs, nh, hd):
 
     w_all = torch.empty((BHN, cs, hd), dtype=torch.float32, device=dev)
     u_all = torch.empty((BHN, cs, hd), dtype=torch.float32, device=dev)
-    _steel_bmm(a_inv, rhs_w, w_all, cs, hd, cs, False, False, cs, hd, (64, 32, 16, 2, 2), BHN, cc_str, cd_str)
-    _steel_bmm(a_inv, rhs_u, u_all, cs, hd, cs, False, False, cs, hd, (64, 32, 16, 2, 2), BHN, cc_str, cd_str)
+    lib.gdn_dual_out_nn(a_inv, rhs_w, rhs_u, w_all, u_all, threads=(2 * 128, BHN), group_size=(128, 1))
     del rhs_w, rhs_u
 
     S_hist = torch.empty((BH, N, hd, hd), dtype=torch.float32, device=dev)
@@ -951,8 +1303,7 @@ def _gdn_fwd_impl(qkvg, ab, o_norm_w, cs, nh, hd):
     del q_sc
 
     qk = torch.empty((BHN, cs, cs), dtype=torch.float32, device=dev)
-    _steel_bmm(q_n, k_n, qk, cs, cs, hd, False, True, hd, hd, (64, 64, 16, 2, 2), BHN, cd_str, cd_str)
-    lib.gdn_apply_causal_decay(qk, g_cum, threads=BHN * 256, group_size=256)
+    lib.gdn_qk_causal_fused(q_n, k_n, g_cum, qk, threads=BHN * 128, group_size=128)
     o_local = torch.empty((BHN, cs, hd), dtype=torch.float32, device=dev)
     _steel_bmm(qk, u_adj, o_local, cs, hd, cs, False, False, cs, hd, (64, 32, 16, 2, 2), BHN, cc_str, cd_str)
     del qk
@@ -1041,19 +1392,16 @@ def _gdn_bwd_impl(
     d_dec = torch.empty((BHN,), dtype=torch.float32, device=dev)
     lib.gdn_ddec_dot(dS_f, S_f, d_dec, threads=BHN * 256, group_size=256)
     dw = torch.empty((BHN, cs, hd), dtype=torch.float32, device=dev)
-    _steel_bmm(du_adj, S_f, dw, cs, hd, hd, False, True, hd, hd, (64, 32, 16, 2, 2), BHN, cd_str, dd_str)
-    dw.neg_()
+    lib.gdn_neg_nt_64x48(du_adj, S_f, dw, threads=(2 * 128, BHN), group_size=(128, 1))
     del dS_hist, dS_f
 
     drhs_w = torch.empty((BHN, cs, hd), dtype=torch.float32, device=dev)
     drhs_u = torch.empty((BHN, cs, hd), dtype=torch.float32, device=dev)
-    _steel_bmm(a_inv, dw, drhs_w, cs, hd, cs, True, False, cs, hd, (64, 32, 16, 2, 2), BHN, cc_str, cd_str)
-    _steel_bmm(a_inv, du_adj, drhs_u, cs, hd, cs, True, False, cs, hd, (64, 32, 16, 2, 2), BHN, cc_str, cd_str)
+    lib.gdn_dual_out_tn(a_inv, dw, du_adj, drhs_w, drhs_u, threads=(2 * 128, BHN), group_size=(128, 1))
     del dw, du_adj
 
     dA_raw = torch.empty((BHN, cs, cs), dtype=torch.float32, device=dev)
-    _steel_bmm(drhs_w, w_all, dA_raw, cs, cs, hd, False, True, hd, hd, (64, 64, 16, 2, 2), BHN, cd_str, cd_str)
-    _steel_bmm(drhs_u, u_all, dA_raw, cs, cs, hd, False, True, hd, hd, (64, 64, 16, 2, 2), BHN, cd_str, cd_str, add_out=True)
+    lib.gdn_da_dual_k(drhs_w, w_all, drhs_u, u_all, dA_raw, threads=BHN * 128, group_size=128)
     kk = torch.empty((BHN, cs, cs), dtype=torch.float32, device=dev)
     _steel_bmm(k_n, k_n, kk, cs, cs, hd, False, True, hd, hd, (64, 64, 16, 2, 2), BHN, cd_str, cd_str)
     dkk_sym = torch.empty_like(dA_raw)
