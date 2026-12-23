@@ -33,17 +33,19 @@ using namespace metal;
 constant constexpr uint S = __S__u;
 constant constexpr uint KS = __KS__u;
 constant constexpr uint KS4 = KS / 4;
+constant constexpr float LOG2E = 1.4426950408889634f;
+constant constexpr float LN2   = 0.6931471805599453f;
 
-inline void merge_online(thread float& m, thread float& s, float om, float os) {
-    float nm = max(m, om);
+inline void merge_online2(thread float& m2, thread float& s, float om2, float os) {
+    float nm = max(m2, om2);
     if (nm == -INFINITY) {
-        m = -INFINITY;
+        m2 = -INFINITY;
         s = 0.0f;
         return;
     }
-    s = ((m == -INFINITY) ? 0.0f : s * exp(m - nm))
-      + ((om == -INFINITY) ? 0.0f : os * exp(om - nm));
-    m = nm;
+    s = ((m2 == -INFINITY) ? 0.0f : s * exp2(m2 - nm))
+      + ((om2 == -INFINITY) ? 0.0f : os * exp2(om2 - nm));
+    m2 = nm;
 }
 
 [[max_total_threads_per_threadgroup(256)]]
@@ -81,30 +83,50 @@ kernel void v17_bmm_ce_z_grad(
         return;
     }
 
-    float local_m = -INFINITY;
+    float local_m2 = -INFINITY;
     float local_s = 0.0f;
     for (uint s = 0; s < S; s++) {
         device const float4* p4 = (device const float4*)(logits + s * s_stride + row * KS);
-        for (uint i = tid; i < KS4; i += 256) {
-            float4 v = p4[i];
-            float m4 = max(max(v.x, v.y), max(v.z, v.w));
-            if (m4 > local_m) {
-                local_s = (local_m == -INFINITY) ? 0.0f : (local_s * exp(local_m - m4));
-                local_m = m4;
+        if ((KS4 % 512u) == 0u) {
+            for (uint i = tid; i < KS4; i += 512u) {
+                float4 v0 = p4[i];
+                float4 v1 = p4[i + 256u];
+                float m8 = max(max(max(v0.x, v0.y), max(v0.z, v0.w)),
+                               max(max(v1.x, v1.y), max(v1.z, v1.w))) * LOG2E;
+                if (m8 > local_m2) {
+                    local_s = (local_m2 == -INFINITY) ? 0.0f : (local_s * exp2(local_m2 - m8));
+                    local_m2 = m8;
+                }
+                float neg_m = -local_m2;
+                local_s += exp2(fma(v0.x, LOG2E, neg_m)) + exp2(fma(v0.y, LOG2E, neg_m))
+                         + exp2(fma(v0.z, LOG2E, neg_m)) + exp2(fma(v0.w, LOG2E, neg_m))
+                         + exp2(fma(v1.x, LOG2E, neg_m)) + exp2(fma(v1.y, LOG2E, neg_m))
+                         + exp2(fma(v1.z, LOG2E, neg_m)) + exp2(fma(v1.w, LOG2E, neg_m));
             }
-            local_s += exp(v.x - local_m) + exp(v.y - local_m) + exp(v.z - local_m) + exp(v.w - local_m);
+        } else {
+            for (uint i = tid; i < KS4; i += 256u) {
+                float4 v = p4[i];
+                float m4 = max(max(v.x, v.y), max(v.z, v.w)) * LOG2E;
+                if (m4 > local_m2) {
+                    local_s = (local_m2 == -INFINITY) ? 0.0f : (local_s * exp2(local_m2 - m4));
+                    local_m2 = m4;
+                }
+                float neg_m = -local_m2;
+                local_s += exp2(fma(v.x, LOG2E, neg_m)) + exp2(fma(v.y, LOG2E, neg_m))
+                         + exp2(fma(v.z, LOG2E, neg_m)) + exp2(fma(v.w, LOG2E, neg_m));
+            }
         }
     }
 
     for (ushort off = 16; off > 0; off >>= 1) {
-        float om = simd_shuffle_down(local_m, off);
+        float om = simd_shuffle_down(local_m2, off);
         float os = simd_shuffle_down(local_s, off);
-        merge_online(local_m, local_s, om, os);
+        merge_online2(local_m2, local_s, om, os);
     }
     uint sg = tid / 32;
     uint lane = tid % 32;
     if (lane == 0) {
-        sm_max[sg] = local_m;
+        sm_max[sg] = local_m2;
         sm_sum[sg] = local_s;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -115,11 +137,13 @@ kernel void v17_bmm_ce_z_grad(
         for (ushort off = 4; off > 0; off >>= 1) {
             float om = simd_shuffle_down(m, off);
             float os = simd_shuffle_down(s, off);
-            merge_online(m, s, om, os);
+            merge_online2(m, s, om, os);
         }
         if (lane == 0) {
-            float lse = m + log(s);
-            sm_max[0] = lse;
+            float lse2 = m + log2(s);
+            float lse = lse2 * LN2;
+            sm_max[0] = lse2;
+            sm_sum[0] = lse;
             uint ts = uint(tgt) / KS;
             uint tk = uint(tgt) % KS;
             float s_tgt = logits[ts * s_stride + row * KS + tk];
@@ -130,13 +154,22 @@ kernel void v17_bmm_ce_z_grad(
     if (!need_grad) return;
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    float lse = sm_max[0];
-    float mult = (1.0f + 2.0f * z_w * lse) * g_scale;
+    float neg_lse2 = -sm_max[0];
+    float mult = (1.0f + 2.0f * z_w * sm_sum[0]) * g_scale;
 
     for (uint s = 0; s < S; s++) {
         device float4* p4 = (device float4*)(logits + s * s_stride + row * KS);
-        for (uint i = tid; i < KS4; i += 256) {
-            p4[i] = exp(p4[i] - lse) * mult;
+        if ((KS4 % 512u) == 0u) {
+            for (uint i = tid; i < KS4; i += 512u) {
+                float4 v0 = p4[i];
+                float4 v1 = p4[i + 256u];
+                p4[i]        = exp2(fma(v0, LOG2E, neg_lse2)) * mult;
+                p4[i + 256u] = exp2(fma(v1, LOG2E, neg_lse2)) * mult;
+            }
+        } else {
+            for (uint i = tid; i < KS4; i += 256u) {
+                p4[i] = exp2(fma(p4[i], LOG2E, neg_lse2)) * mult;
+            }
         }
     }
     threadgroup_barrier(mem_flags::mem_device);

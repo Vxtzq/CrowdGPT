@@ -157,6 +157,25 @@ class VocabHeadMetalMpsTest(unittest.TestCase):
         self.assertLess(_rel(xe2.grad.cpu(), ref_gx), 1e-5)
         self.assertLess(_rel(w2.grad.cpu(), ref_gw), 1e-5)
 
+    def test_small_ks_non_unrolled_path_parity(self):
+        torch.manual_seed(13)
+        V, D = 2048, 64
+        xe = (torch.randn(1, 32, D, device=MPS) * 0.4).requires_grad_(True)
+        w = (torch.randn(V, D, device=MPS) * 0.1).requires_grad_(True)
+        y = torch.randint(0, V, (1, 32), device=MPS)
+        ref_lo, ref_ce, ref_gx, _, ref_gw = self._ref_head(xe, None, w, y, None, 1e-4, 0.0, 32)
+        xe2 = xe.detach().clone().requires_grad_(True)
+        w2 = w.detach().clone().requires_grad_(True)
+        lo, ce = vocab_head_metal.fused_v17_head_loss(
+            xe2, None, w2, y, None, z_weight=1e-4, mtp_weight=0.0, chunk_tokens=32, ks=1024,
+        )
+        (lo * 0.25).backward()
+        torch.mps.synchronize()
+        self.assertLess(abs(float(lo.item()) - ref_lo) / abs(ref_lo), 1e-6)
+        self.assertLess(abs(float(ce.item()) - ref_ce) / abs(ref_ce), 1e-6)
+        self.assertLess(_rel(xe2.grad.cpu(), ref_gx), 1e-5)
+        self.assertLess(_rel(w2.grad.cpu(), ref_gw), 1e-5)
+
     def test_crowd_v17_forward_loss_wiring_matches_pytorch_fallback(self):
         torch.manual_seed(17)
         cfg = {
