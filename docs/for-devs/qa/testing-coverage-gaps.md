@@ -8,6 +8,7 @@ into **unit-covered off-path code (`7,683 stmts`, 32.6%)** and **truly untested 
 Related:
 - [Testing Strategy](testing-strategy.md)
 - [Golden-Path Tests & Coverage](golden-path-tests-coverage.md)
+- [Hardware & OS QA Handoff (for Contributors & Agents)](../../for-agents/hardware-qa-handoff.md)
 
 ---
 

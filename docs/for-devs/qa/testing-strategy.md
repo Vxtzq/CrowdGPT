@@ -6,6 +6,7 @@ coverage from **off-path unit** suites, minimizes mocks, and produces auditable 
 Related:
 - [Golden-Path Tests & Coverage](golden-path-tests-coverage.md)
 - [Testing Coverage Gaps & Non-Golden-Path Map](testing-coverage-gaps.md)
+- [Hardware & OS QA Handoff (for Contributors & Agents)](../../for-agents/hardware-qa-handoff.md)
 - [Manual QA Guide: Reproducing the Contributor Golden Paths](../../guides/manual-qa-golden-paths.md)
 - [CD-030: Coverage Configuration](../../for-agents/decision-records/CD-030-coverage-config-follows-the-package.md)
 

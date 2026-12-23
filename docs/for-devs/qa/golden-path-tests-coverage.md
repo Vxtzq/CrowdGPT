@@ -7,6 +7,7 @@ maintainer hardware/platform gates.
 Related:
 - [Testing Strategy](testing-strategy.md)
 - [Testing Coverage Gaps & Non-Golden-Path Map](testing-coverage-gaps.md)
+- [Hardware & OS QA Handoff (for Contributors & Agents)](../../for-agents/hardware-qa-handoff.md)
 - [Manual QA Guide](../../guides/manual-qa-golden-paths.md)
 
 ---
