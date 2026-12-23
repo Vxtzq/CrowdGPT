@@ -3416,10 +3416,11 @@ StartupNotify=true
             return "'" + str(value).replace("'", "''") + "'"
 
         def _ps_shortcut(path):
+            launcher_arg = f'"{launcher}"'
             ps = (
                 f"$s = (New-Object -COM WScript.Shell).CreateShortcut({_ps_quote(path)})\n"
                 f"$s.TargetPath = {_ps_quote(venv_pyw)}\n"
-                f"$s.Arguments = {_ps_quote(f'\"{launcher}\"')}\n"
+                f"$s.Arguments = {_ps_quote(launcher_arg)}\n"
                 f"$s.WorkingDirectory = {_ps_quote(app_dir)}\n"
                 '$s.Description = "CrowdGPT - Decentralized AI Training Client"\n'
                 '$s.WindowStyle = 1\n'
