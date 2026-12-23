@@ -130,7 +130,15 @@ def build_tiny_artifacts(work_dir: Path, steps: int = FAST_STEPS, seed: int = 12
 
 
 def make_task_and_files(
-    cfg, weights, shard, geometry, *, steps: int = FAST_STEPS, seed: int = 1234, codec: str = "sparse"
+    cfg,
+    weights,
+    shard,
+    geometry,
+    *,
+    steps: int = FAST_STEPS,
+    seed: int = 1234,
+    codec: str = "sparse",
+    autocast: str = "fp32",
 ):
     files = {f"/datasets/{offline_round.SHARD_REPO}/resolve/main/chunks/chunk_0000.bin": shard}
     weight_files = {}
@@ -163,7 +171,7 @@ def make_task_and_files(
             "targetLocalSteps": steps,
             "targetBatchSize": 2,
             "targetAccumSteps": 4,
-            "targetAutocast": "fp32",
+            "targetAutocast": autocast,
             "targetOptimizer": "adamw_fp32",
             "targetLr": 1e-4,
             "targetWarmupSteps": 2,
@@ -193,8 +201,21 @@ def make_task_and_files(
     return task, files, weight_files
 
 
-def start_coordinator(cfg, weights, shard, geometry, *, scenario="ok", steps=FAST_STEPS, auth=None):
-    task, files, weight_files = make_task_and_files(cfg, weights, shard, geometry, steps=steps)
+def start_coordinator(
+    cfg,
+    weights,
+    shard,
+    geometry,
+    *,
+    scenario="ok",
+    steps=FAST_STEPS,
+    auth=None,
+    codec: str = "sparse",
+    autocast: str = "fp32",
+):
+    task, files, weight_files = make_task_and_files(
+        cfg, weights, shard, geometry, steps=steps, codec=codec, autocast=autocast
+    )
     coord = fake_coordinator.FakeCoordinator(
         task, files, geometry, scenario=scenario, revision=offline_round.REVISION, auth=auth
     )

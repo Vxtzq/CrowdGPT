@@ -97,6 +97,21 @@ class QaAuditRecorderTests(unittest.TestCase):
                 self.assertTrue(entry.get("what"), f"{sid} mock entry missing 'what'")
                 self.assertTrue(entry.get("why"), f"{sid} mock entry missing 'why'")
 
+    def test_every_qa_scenario_has_valid_mock_timeline_svg_and_png(self):
+        self.assertEqual(set(self.qa.SCENARIO_TIMELINES.keys()), set(self.qa.SCENARIO_MOCKS.keys()))
+        for sid in self.qa.SCENARIO_TIMELINES:
+            svg = self.qa.render_mock_timeline_svg(sid, duration_s=20.0)
+            self.assertIn("<svg ", svg)
+            self.assertIn("Mock Impact Timeline", svg)
+            self.assertIn("20.0s", svg)
+            self.assertIn("Visual impact:", svg)
+
+        if shutil.which("rsvg-convert"):
+            with tempfile.TemporaryDirectory(prefix="crowdgpt-qa-tl-") as d:
+                png = self.qa.export_mock_timeline_png("gp8_desktop_gui", Path(d) / "gp8_timeline.png", duration_s=60.4)
+                self.assertTrue(png.is_file())
+                self.assertGreater(png.stat().st_size, 5000)
+
 
 if __name__ == "__main__":
     unittest.main()

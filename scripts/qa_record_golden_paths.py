@@ -110,6 +110,391 @@ SCENARIO_MOCKS: dict[str, list[dict[str, str]]] = {
     ],
 }
 
+# ── Per-Video Mock Impact Timeline Renderer (SVG -> rsvg-convert -> PNG) ───────────────────────────
+
+TIMELINE_LANES: tuple[tuple[str, str], ...] = (
+    ("1. UI & Viewport", "Browser / TUI / Chrome"),
+    ("2. App Process", "client.py / client.html"),
+    ("3. Bridge & Hardware", "CPU / GPU / pywebview"),
+    ("4. Model & Weights", "Training / SPK2 delta"),
+    ("5. Coordinator / Net", "HTTP / SSE / HF files"),
+)
+
+# Normalized phase & span fractions (0.0..1.0) scale cleanly to each video's exact probed duration.
+SCENARIO_TIMELINES: dict[str, dict[str, object]] = {
+    "gp1_install_uninstall": {
+        "title": "GP-1 · Install, Verify & Uninstall",
+        "default_dur": 16.7,
+        "summary": "Real installer.py, client.py --version/--doctor & uninstall.py inside an isolated temp HOME.",
+        "impact": "On-screen paths show /tmp/crowdgpt-qa-gp1-*/home/.local and terminal chrome is SVG; all CLI output & 35 doctor checks are real.",
+        "phases": [(0.0, 0.36, "Fresh install"), (0.36, 0.66, "--version / --doctor"), (0.66, 1.0, "Clean uninstall")],
+        "spans": [
+            (0, 0.0, 1.0, "part", "SVG terminal chrome around real stdout/stderr"),
+            (1, 0.0, 1.0, "real", "Real installer.py -> client.py -> uninstall.py (temp HOME)"),
+            (2, 0.36, 0.66, "real", "Real --doctor --json (35 live host checks)"),
+            (3, 0.0, 1.0, "real", "No training round (install lifecycle only)"),
+            (4, 0.0, 1.0, "real", "Local repo source copy (no network)"),
+        ],
+    },
+    "gp2_account_onboarding": {
+        "title": "GP-2 · Account Registration, Login & Error Handling",
+        "default_dur": 16.5,
+        "summary": "Real --register & --login CLI commands hitting local FakeCoordinator 200 / 409 / 401 auth flows.",
+        "impact": "Server URL is 127.0.0.1 & terminal chrome is SVG; exit codes (0, 1, 1, 0), error messages & auth_token.json are real.",
+        "phases": [
+            (0.0, 0.27, "Register 200"),
+            (0.27, 0.52, "Duplicate 409"),
+            (0.52, 0.76, "Bad pass 401"),
+            (0.76, 1.0, "Login + persist"),
+        ],
+        "spans": [
+            (0, 0.0, 1.0, "part", "SVG terminal chrome around real CLI output"),
+            (1, 0.0, 1.0, "real", "Real account_cli.py + auth_token.json persistence"),
+            (2, 0.0, 1.0, "real", "No hardware mock (pure auth flow)"),
+            (3, 0.0, 1.0, "real", "No model mock (pure auth flow)"),
+            (4, 0.0, 1.0, "part", "FakeCoordinator /auth/register & /auth/login (200 / 409 / 401)"),
+        ],
+    },
+    "gp3_anonymous_contribution": {
+        "title": "GP-3 · Anonymous Contribution (Happy + HTTP 422)",
+        "default_dur": 11.5,
+        "summary": "Real --anon CPU PyTorch round (accepted) followed by FakeCoordinator submit-422 rejection.",
+        "impact": "2-layer tiny weights finish both rounds in 11.5s and step 2 triggers scripted HTTP 422; CPU training, SPK2 & error handling are real.",
+        "phases": [(0.0, 0.56, "Happy --anon CPU round"), (0.56, 1.0, "Unhappy HTTP 422 rejection")],
+        "spans": [
+            (0, 0.0, 1.0, "part", "SVG terminal chrome around real stdout"),
+            (1, 0.0, 1.0, "real", "Real client.py --headless --no-tui --anon (rc=0 on 422)"),
+            (2, 0.0, 1.0, "real", "Real CPU PyTorch execution"),
+            (3, 0.0, 1.0, "part", "TINY_OVERRIDES 2-layer weights (real SPK2 delta)"),
+            (4, 0.0, 1.0, "part", "FakeCoordinator (ok -> submit-422)"),
+        ],
+    },
+    "gp4_logged_in_and_logging": {
+        "title": "GP-4 · Logged-In Contribution & Secret Redaction",
+        "default_dur": 10.1,
+        "summary": "Real authenticated CPU round with CROWDGPT_LOG_FILE=1 auditing Bearer headers & log redaction.",
+        "impact": "Synthetic test token & 2-layer tiny model finish in 10.1s; Bearer headers, client.log write & secret redaction check are real.",
+        "phases": [(0.0, 0.64, "Authenticated round + filelog"), (0.64, 1.0, "Bearer & redaction audit")],
+        "spans": [
+            (0, 0.0, 1.0, "part", "SVG terminal chrome around real logs"),
+            (1, 0.0, 1.0, "real", "Real client.py --token + real client.log secret redaction"),
+            (2, 0.0, 1.0, "real", "Real CPU PyTorch execution"),
+            (3, 0.0, 1.0, "part", "TINY_OVERRIDES 2-layer weights (real SPK2 delta)"),
+            (4, 0.0, 1.0, "part", "FakeCoordinator (require_auth=True, Bearer audit)"),
+        ],
+    },
+    "gp5_shutdown_and_recovery": {
+        "title": "GP-5 · Graceful SIGTERM & Hard SIGKILL Recovery",
+        "default_dur": 15.3,
+        "summary": "Real POSIX SIGTERM & SIGKILL (-9) on live installed client processes; FakeCoordinator holds upload open.",
+        "impact": "slow-submit gate holds /fl/submit open so signals land deterministically mid-upload; OS signals, drain (rc=0) & recovery are real.",
+        "phases": [
+            (0.0, 0.49, "SIGTERM drain (rc=0)"),
+            (0.49, 0.75, "SIGKILL (-9)"),
+            (0.75, 1.0, "Clean restart recovery"),
+        ],
+        "spans": [
+            (0, 0.0, 1.0, "part", "SVG terminal chrome around real stdout/stderr"),
+            (1, 0.0, 1.0, "real", "Real POSIX kill -TERM, kill -KILL (-9) & clean restart"),
+            (2, 0.0, 1.0, "real", "Real CPU PyTorch training & SPK2 upload"),
+            (3, 0.0, 1.0, "part", "TINY_OVERRIDES 2-layer weights (fast rounds)"),
+            (4, 0.0, 0.75, "part", "FakeCoordinator (slow-submit gate)"),
+            (4, 0.75, 1.0, "part", "FakeCoord (ok)"),
+        ],
+    },
+    "gp6_web_ui_live": {
+        "title": "GP-6 · Web UI Live (--web --web-auth token)",
+        "default_dur": 45.8,
+        "summary": "Real --web FastAPI server + real Chromium + real AMD RX 9070 XT ROCm round.",
+        "impact": "Zero mocked GPUs: real browser, cookie gate, SSE & AMD ROCm training; only FakeCoordinator & 2-layer weights are substituted.",
+        "phases": [
+            (0.0, 0.15, "Token gate"),
+            (0.15, 0.37, "Login alice"),
+            (0.37, 0.50, "Settings"),
+            (0.50, 0.82, "Live ROCm Round"),
+            (0.82, 1.0, "Logout"),
+        ],
+        "spans": [
+            (0, 0.0, 1.0, "real", "Real Headless Chromium CDP (cursor dot + step HUD overlay)"),
+            (1, 0.0, 0.15, "real", "401 -> 303 cookie"),
+            (1, 0.15, 1.0, "real", "Real client.html + --web FastAPI + SSE /events"),
+            (2, 0.50, 0.82, "real", "Real AMD RX 9070 XT ROCm (15.9 GB)"),
+            (3, 0.50, 0.82, "part", "TINY_OVERRIDES 2L (real SPK2)"),
+            (4, 0.15, 1.0, "part", "FakeCoordinator (alice, /fl/*, /api/stats, /api/loss_history)"),
+        ],
+    },
+    "gp7_docker_managed_ui": {
+        "title": "GP-7 · Docker Managed Web UI (--web --no-update)",
+        "default_dur": 20.3,
+        "summary": "Real --web --no-update server + real Chromium exercising managed-container UI & /api/repair refusal.",
+        "impact": "Runs outside Docker daemon (docker-entrypoint.sh tested separately in pytest); browser UI, SSE & /api/repair refusal are real.",
+        "phases": [(0.0, 0.30, "Anon login"), (0.30, 0.69, "5 dashboard screens"), (0.69, 1.0, "Managed /api/repair")],
+        "spans": [
+            (0, 0.0, 1.0, "real", "Real Headless Chromium CDP rendering managed client.html"),
+            (1, 0.0, 1.0, "real", "Real client.py --web --no-update + real /api/repair refusal"),
+            (2, 0.0, 1.0, "part", "Direct local process (no Docker daemon; entrypoint tested in pytest)"),
+            (3, 0.0, 1.0, "real", "No training round (managed UI & navigation focus)"),
+            (4, 0.0, 1.0, "part", "FakeCoordinator (/api/stats, /api/loss_history)"),
+        ],
+    },
+    "gp8_desktop_gui": {
+        "title": "GP-8 · Desktop GUI (Real jsapi.Api + AMD ROCm)",
+        "default_dur": 60.4,
+        "summary": "Real Desktop client.html + real jsapi.Api() + real AMD RX 9070 XT ROCm training.",
+        "impact": "Zero mocked GPUs: real hwprobe, AMD ROCm GPU & jsapi.Api(); only OS pywebview window uses HTTP/SSE bridge + FakeCoord/2L weights.",
+        "phases": [
+            (0.0, 0.20, "Auth 401/200"),
+            (0.20, 0.36, "5 screens"),
+            (0.36, 0.50, "ROCm + 4 GB"),
+            (0.50, 0.83, "Real AMD ROCm Round"),
+            (0.83, 1.0, "Policy / Logout"),
+        ],
+        "spans": [
+            (0, 0.0, 1.0, "real", "Real Chromium rendering webpage.render_gui_html() (Desktop mode)"),
+            (1, 0.0, 1.0, "part", "Real jsapi.Api() via thin localhost HTTP/SSE pywebview transport bridge"),
+            (2, 0.0, 1.0, "real", "Real AMD Radeon RX 9070 XT (ROCm 7.2 · gfx1201 · 15.9 GB) — ZERO mocked GPUs"),
+            (3, 0.50, 0.83, "part", "TINY_OVERRIDES 2L (real ROCm+SPK2)"),
+            (4, 0.0, 1.0, "part", "FakeCoordinator (alice 401/200, /fl/*, /api/*)"),
+        ],
+    },
+    "gp9_tui_rich_live": {
+        "title": "GP-9 · Rich Full-Screen TUI (--headless --tui)",
+        "default_dur": 18.7,
+        "summary": "Real TerminalDashboard + real AMD RX 9070 XT ROCm round rendered natively via Rich Console.export_svg().",
+        "impact": "Keys 's'/'x' are injected into _handle_key() for timing (real PTY keys tested in pytest); Rich TUI & ROCm training are real.",
+        "phases": [
+            (0.0, 0.21, "Start / Wait"),
+            (0.21, 0.59, "ROCm Train + s/x keys"),
+            (0.59, 0.76, "Upload"),
+            (0.76, 1.0, "Summary"),
+        ],
+        "spans": [
+            (0, 0.0, 1.0, "real", "Native Rich Console(record=True).export_svg() frames"),
+            (1, 0.0, 1.0, "part", "Real TerminalDashboard + HeadlessRunControl ('s'/'x' key calls hooked)"),
+            (2, 0.21, 0.76, "real", "Real AMD Radeon RX 9070 XT ROCm GPU execution"),
+            (3, 0.21, 0.76, "part", "TINY_OVERRIDES 2-layer weights (real SPK2 delta)"),
+            (4, 0.0, 1.0, "part", "FakeCoordinator (alice Bearer auth & upload)"),
+        ],
+    },
+    "gp10_headless_cli": {
+        "title": "GP-10 · Headless Plain-Log UI (--headless --no-tui)",
+        "default_dur": 18.1,
+        "summary": "Real --headless --no-tui workflow: missing-auth exit 2, bad-password exit 2, --dry-run, and inline login round.",
+        "impact": "2-layer tiny weights & local FakeCoordinator finish the 4-step workflow in 18.1s; exit codes, logs & CPU training are real.",
+        "phases": [
+            (0.0, 0.25, "No auth (rc=2)"),
+            (0.25, 0.50, "Bad pass (rc=2)"),
+            (0.50, 0.72, "--dry-run (rc=0)"),
+            (0.72, 1.0, "Inline login round"),
+        ],
+        "spans": [
+            (0, 0.0, 1.0, "part", "SVG terminal chrome around real plain logs"),
+            (1, 0.0, 1.0, "real", "Real headless.py --no-tui exit codes (2, 2, 0, 0) & --dry-run"),
+            (2, 0.72, 1.0, "real", "Real CPU PyTorch"),
+            (3, 0.72, 1.0, "part", "TINY_OVERRIDES 2L"),
+            (4, 0.0, 1.0, "part", "FakeCoordinator (require_auth=True, dry-run & upload)"),
+        ],
+    },
+}
+
+
+def probe_video_duration(mp4_path: Path) -> float | None:
+    """Return video duration in seconds via ffprobe, or None if unavailable."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe or not mp4_path.is_file():
+        return None
+    r = subprocess.run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(mp4_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if r.returncode != 0:
+        return None
+    try:
+        val = float(r.stdout.strip())
+    except ValueError:
+        return None
+    return val if val > 0 else None
+
+
+def _trunc_label(text: str, max_chars: int) -> str:
+    if max_chars <= 2:
+        return ""
+    return text if len(text) <= max_chars else text[: max_chars - 1] + "…"
+
+
+def render_mock_timeline_svg(scenario_id: str, duration_s: float | None = None) -> str:
+    """Render a crisp 5-swimlane mock-impact timeline SVG for a single QA video."""
+    spec = SCENARIO_TIMELINES[scenario_id]
+    dur = float(duration_s if duration_s and duration_s > 0 else spec["default_dur"])  # type: ignore[arg-type]
+    w, h = 1120, 380
+    left, right, top, bottom = 212, 22, 96, 62
+    plot_w = w - left - right
+    lane_h = (h - top - bottom) / len(TIMELINE_LANES)
+
+    def x_at(frac: float) -> float:
+        return left + max(0.0, min(1.0, frac)) * plot_w
+
+    styles = {
+        "real": ("#132e22", "#22c55e", "#dcfce7"),
+        "part": ("#33250c", "#f59e0b", "#fef3c7"),
+        "mock": ("#3b151a", "#ef4444", "#fee2e2"),
+    }
+
+    title_text = _trunc_label(f"{spec['title']} ({dur:.1f}s) — Mock Impact Timeline", 82)
+    summary_text = _trunc_label(str(spec["summary"]), 108)
+    parts: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">',
+        f'<rect width="{w}" height="{h}" fill="#0b1120"/>',
+        f'<rect x="10" y="10" width="{w - 20}" height="{h - 20}" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="2"/>',
+        # Header band
+        f'<rect x="10" y="10" width="{w - 20}" height="56" rx="12" fill="#162033"/>',
+        f'<rect x="10" y="48" width="{w - 20}" height="18" fill="#162033"/>',
+        (
+            f'<text x="26" y="34" fill="#f8fafc" font-family="DejaVu Sans, Noto Sans, sans-serif" font-size="14" font-weight="700">'
+            f"{html.escape(title_text)}</text>"
+        ),
+        (
+            f'<text x="26" y="54" fill="#94a3b8" font-family="DejaVu Sans, Noto Sans, sans-serif" font-size="11.2">'
+            f"{html.escape(summary_text)}</text>"
+        ),
+        # Legend pills (top-right)
+        '<rect x="752" y="21" width="102" height="24" rx="5" fill="#132e22" stroke="#22c55e" stroke-width="1.2"/>',
+        '<circle cx="766" cy="33" r="4.5" fill="#22c55e"/>',
+        '<text x="777" y="37" fill="#dcfce7" font-family="DejaVu Sans, Noto Sans, sans-serif" font-size="11" font-weight="600">Real Code</text>',
+        '<rect x="862" y="21" width="124" height="24" rx="5" fill="#33250c" stroke="#f59e0b" stroke-width="1.2"/>',
+        '<circle cx="876" cy="33" r="4.5" fill="#f59e0b"/>',
+        '<text x="887" y="37" fill="#fef3c7" font-family="DejaVu Sans, Noto Sans, sans-serif" font-size="11" font-weight="600">Test Double</text>',
+        '<rect x="994" y="21" width="104" height="24" rx="5" fill="#3b151a" stroke="#ef4444" stroke-width="1.2"/>',
+        '<circle cx="1008" cy="33" r="4.5" fill="#ef4444"/>',
+        '<text x="1019" y="37" fill="#fee2e2" font-family="DejaVu Sans, Noto Sans, sans-serif" font-size="11" font-weight="600">Full Mock</text>',
+    ]
+
+    # Alternating swimlane backgrounds & lane labels
+    for idx, (lbl, sub) in enumerate(TIMELINE_LANES):
+        y = top + idx * lane_h
+        if idx % 2 == 0:
+            parts.append(
+                f'<rect x="18" y="{y + 1:.1f}" width="{w - 36}" height="{lane_h - 2:.1f}" rx="6" fill="#131d31"/>'
+            )
+        parts.append(
+            f'<text x="26" y="{y + lane_h / 2 - 2:.1f}" fill="#e2e8f0" '
+            f'font-family="DejaVu Sans, Noto Sans, sans-serif" font-size="12" font-weight="700">{html.escape(lbl)}</text>'
+        )
+        parts.append(
+            f'<text x="26" y="{y + lane_h / 2 + 13:.1f}" fill="#64748b" '
+            f'font-family="DejaVu Sans, Noto Sans, sans-serif" font-size="10.2">{html.escape(sub)}</text>'
+        )
+
+    # Phase vertical gridlines & headers
+    phases: list[tuple[float, float, str]] = spec["phases"]  # type: ignore[assignment]
+    for f0, f1, plbl in phases:
+        x0, x1 = x_at(f0), x_at(f1)
+        pw = x1 - x0
+        parts.append(
+            f'<line x1="{x0:.1f}" x2="{x0:.1f}" y1="{top - 18}" y2="{h - bottom}" '
+            f'stroke="#334155" stroke-width="1" stroke-dasharray="3 3"/>'
+        )
+        if pw >= 44:
+            pl = _trunc_label(plbl, max(6, int(pw / 7.2)))
+            parts.append(
+                f'<text x="{(x0 + x1) / 2:.1f}" y="{top - 7}" text-anchor="middle" fill="#94a3b8" '
+                f'font-family="DejaVu Sans, Noto Sans, sans-serif" font-size="10.5" font-weight="600">{html.escape(pl)}</text>'
+            )
+    parts.append(
+        f'<line x1="{x_at(1.0):.1f}" x2="{x_at(1.0):.1f}" y1="{top - 18}" y2="{h - bottom}" '
+        f'stroke="#334155" stroke-width="1" stroke-dasharray="3 3"/>'
+    )
+
+    # Time axis ticks
+    n_ticks = 5
+    for i in range(n_ticks + 1):
+        frac = i / n_ticks
+        anchor = "start" if i == 0 else ("end" if i == n_ticks else "middle")
+        parts.append(
+            f'<text x="{x_at(frac):.1f}" y="{h - bottom + 15}" text-anchor="{anchor}" fill="#94a3b8" '
+            f'font-family="Noto Sans Mono, DejaVu Sans Mono, monospace" font-size="10.5">{dur * frac:.1f}s</text>'
+        )
+
+    # Colored swimlane bars
+    spans: list[tuple[int, float, float, str, str]] = spec["spans"]  # type: ignore[assignment]
+    for lane_idx, f0, f1, kind, lbl in spans:
+        fill, stroke, fg = styles[kind]
+        y = top + lane_idx * lane_h + 7
+        bh = lane_h - 14
+        x = x_at(f0) + 2
+        bw = max(10.0, x_at(f1) - x_at(f0) - 4)
+        parts.append(
+            f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="5" '
+            f'fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>'
+        )
+        txt = _trunc_label(lbl, int((bw - 18) / 7.5))
+        if txt:
+            parts.append(
+                f'<text x="{x + 8:.1f}" y="{y + bh / 2 + 4:.1f}" fill="{fg}" '
+                f'font-family="DejaVu Sans, Noto Sans, sans-serif" font-size="11" font-weight="600">'
+                f"{html.escape(txt)}</text>"
+            )
+
+    # Footer visual impact summary bar
+    parts.append(f'<rect x="18" y="{h - 38}" width="{w - 36}" height="22" rx="5" fill="#162033"/>')
+    impact_txt = _trunc_label(f"Visual impact: {spec['impact']}", 168)
+    parts.append(
+        f'<text x="28" y="{h - 23}" fill="#cbd5e1" font-family="DejaVu Sans, Noto Sans, sans-serif" font-size="10.8">'
+        f"{html.escape(impact_txt)}</text>"
+    )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def export_mock_timeline_png(scenario_id: str, out_png: Path, duration_s: float | None = None) -> Path:
+    """Render a scenario's mock-impact timeline SVG and rasterize it to PNG via rsvg-convert."""
+    rsvg = shutil.which("rsvg-convert")
+    if not rsvg:
+        raise RuntimeError("Need rsvg-convert on PATH to export mock timeline PNGs")
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    svg = render_mock_timeline_svg(scenario_id, duration_s=duration_s)
+    with tempfile.NamedTemporaryFile("w", suffix=".svg", encoding="utf-8", delete=False) as tf:
+        tf.write(svg)
+        tmp_svg = Path(tf.name)
+    try:
+        subprocess.run([rsvg, "-o", str(out_png), str(tmp_svg)], check=True)
+    finally:
+        tmp_svg.unlink(missing_ok=True)
+    return out_png
+
+
+def render_all_mock_timelines(out_dir: Path) -> dict[str, str]:
+    """Generate `<scenario_id>_timeline.png` for all 10 QA videos in `out_dir`, probing MP4 durations when present."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: dict[str, str] = {}
+    for sid in SCENARIO_TIMELINES:
+        mp4 = out_dir / f"{sid}.mp4"
+        dur = probe_video_duration(mp4)
+        png = export_mock_timeline_png(sid, out_dir / f"{sid}_timeline.png", duration_s=dur)
+        written[sid] = str(png)
+    manifest_path = out_dir / "qa_manifest.json"
+    if manifest_path.is_file():
+        with contextlib.suppress(OSError, json.JSONDecodeError):
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            for sc in manifest.get("scenarios", []):
+                if sc.get("id") in written:
+                    sc["timeline_image"] = written[sc["id"]]
+            manifest["timelines"] = written
+            manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return written
+
+
 # ── Terminal Frame Renderer (SVG -> rsvg-convert -> ffmpeg MP4) ────────────────────────────────────
 
 TERM_W = 1120
@@ -1372,10 +1757,21 @@ def main() -> int:
         choices=("gp1", "gp2", "gp3", "gp4", "gp5", "gp9", "gp10"),
         help="Run only specific terminal/TUI QA scenarios",
     )
+    parser.add_argument(
+        "--render-timelines",
+        action="store_true",
+        help="Render per-video mock-impact timeline PNGs for all 10 QA scenarios in --out-dir",
+    )
     args = parser.parse_args()
 
     if args.serve_visual_qa:
         serve_visual_qa(args.info_file)
+        return 0
+
+    if args.render_timelines:
+        written = render_all_mock_timelines(args.out_dir)
+        for sid, path in written.items():
+            print(f"[QA] Timeline -> {sid}: {path}", flush=True)
         return 0
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -1395,6 +1791,10 @@ def main() -> int:
             continue
         print(f"[QA] Running {key}...", flush=True)
         res = fn(args.out_dir)
+        if shutil.which("rsvg-convert"):
+            dur = probe_video_duration(Path(res["video"]))
+            tl_png = export_mock_timeline_png(res["id"], args.out_dir / f"{res['id']}_timeline.png", duration_s=dur)
+            res["timeline_image"] = str(tl_png)
         results.append(res)
         print(f"[QA] {res['id']}: {'PASS' if res['ok'] else 'FAIL'} -> {res['video']}", flush=True)
 
