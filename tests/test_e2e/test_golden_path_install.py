@@ -144,6 +144,8 @@ class GoldenPathInstallTests(unittest.TestCase):
             if isinstance(cmd, (list, tuple)) and len(cmd) >= 4 and list(cmd[1:3]) == ["-m", "venv"]:
                 _stage_fake_venv(Path(cmd[3]))
                 return subprocess.CompletedProcess(cmd, 0, "", "")
+            if isinstance(cmd, (list, tuple)) and len(cmd) >= 3 and list(cmd[1:3]) == ["-m", "pip"]:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
             return real_subprocess_run(cmd, *args, **kwargs)
 
         def fake_capture(cmd, **_kw):

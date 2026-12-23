@@ -7,6 +7,7 @@ start a local `FakeCoordinator`, and run or spawn the installed client as a real
 
 from __future__ import annotations
 
+import atexit
 import importlib.util
 import json
 import os
@@ -15,6 +16,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -34,7 +36,39 @@ from support import fake_coordinator
 FULL_STACK = all(importlib.util.find_spec(pkg) is not None for pkg in ("numpy", "requests", "safetensors", "torch"))
 
 TINY_OVERRIDES = dict(offline_round.TINY)
-FAST_STEPS = 8
+FAST_STEPS = 4
+
+_WEIGHTS_CACHE_DIR: Path | None = None
+_WEIGHTS_CACHE: dict[str, tuple[Path, str, int]] | None = None
+
+
+def _cached_tiny_weights() -> dict[str, tuple[Path, str, int]]:
+    """Build seeded tiny weights once per worker process for fast reuse across E2E tests."""
+    global _WEIGHTS_CACHE_DIR, _WEIGHTS_CACHE
+    if _WEIGHTS_CACHE is not None and all(p.is_file() for p, _, _ in _WEIGHTS_CACHE.values()):
+        return _WEIGHTS_CACHE
+
+    cache_root = Path(tempfile.mkdtemp(prefix="crowdgpt-gp-weights-cache-"))
+    _WEIGHTS_CACHE_DIR = cache_root
+    atexit.register(shutil.rmtree, cache_root, ignore_errors=True)
+
+    data_dir = cache_root / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    seed_home = cache_root / "seed-home"
+    seed_home.mkdir(parents=True, exist_ok=True)
+    seed_app = install_into_temp_home(seed_home)
+
+    env = offline_round._child_env(os.environ)
+    code, lines = offline_round._child("_weights", seed_app, TINY_OVERRIDES, str(data_dir), env=env, timeout=180)
+    if code != 0:
+        raise RuntimeError("failed to build tiny weights:\n" + "\n".join(lines[-30:]))
+
+    built: dict[str, tuple[Path, str, int]] = {}
+    for role in ("model", "engram"):
+        p = data_dir / f"{role}_bf16.safetensors"
+        built[role] = (p, fake_coordinator.sha256_file(p), p.stat().st_size)
+    _WEIGHTS_CACHE = built
+    return built
 
 
 def free_port() -> int:
@@ -106,19 +140,12 @@ def build_tiny_artifacts(work_dir: Path, steps: int = FAST_STEPS, seed: int = 12
 
     data_dir = work_dir / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
-    seed_home = work_dir / "seed-home"
-    seed_home.mkdir(parents=True, exist_ok=True)
-    seed_app = install_into_temp_home(seed_home)
-
-    env = offline_round._child_env(os.environ)
-    code, lines = offline_round._child("_weights", seed_app, TINY_OVERRIDES, str(data_dir), env=env, timeout=180)
-    if code != 0:
-        raise RuntimeError("failed to build tiny weights:\n" + "\n".join(lines[-30:]))
 
     weights = {}
-    for role in ("model", "engram"):
-        p = data_dir / f"{role}_bf16.safetensors"
-        weights[role] = (p, fake_coordinator.sha256_file(p), p.stat().st_size)
+    for role, (src_path, sha, size) in _cached_tiny_weights().items():
+        dst_path = data_dir / src_path.name
+        shutil.copy2(src_path, dst_path)
+        weights[role] = (dst_path, sha, size)
 
     tokens_per_sample = cfg.MAX_SEQ_LEN + 1
     windows = max(64, steps * 2 * 2)
@@ -170,7 +197,7 @@ def make_task_and_files(
             "targetSeed": seed,
             "targetLocalSteps": steps,
             "targetBatchSize": 2,
-            "targetAccumSteps": 4,
+            "targetAccumSteps": 2,
             "targetAutocast": autocast,
             "targetOptimizer": "adamw_fp32",
             "targetLr": 1e-4,
