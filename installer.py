@@ -43,12 +43,12 @@ import tarfile
 import tempfile
 import threading
 import time
-from typing import ClassVar
 import traceback
 import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import ClassVar
 
 GITHUB_REPO_URL = "https://github.com/Vxtzq/CrowdGPT"
 GITHUB_SOURCE_URL = (
