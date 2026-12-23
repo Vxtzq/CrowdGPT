@@ -1669,6 +1669,8 @@ class InstallerAPI:
         self._window = None
         self.cancelled = False
         self.finished = False
+        self.ok = False
+        self._worker = None
         self._proc = None
         self._proc_lock = threading.Lock()
 
@@ -1845,14 +1847,17 @@ class InstallerAPI:
 
     def finish(self, ok, title, body="", can_relaunch=False):
         self._flush_logs()
-        self.finished = True
-        if self.headless:
-            print(f"\n{'[DONE]' if ok else '[FAILED]'} {title}", flush=True)
-            if body:
-                print(body, flush=True)
-            return
-        self._js(f"window.onFinish({str(ok).lower()}, "
-                 f"{json.dumps(title)}, {json.dumps(body)}, {str(can_relaunch).lower()})")
+        self.ok = bool(ok)
+        try:
+            if self.headless:
+                print(f"\n{'[DONE]' if ok else '[FAILED]'} {title}", flush=True)
+                if body:
+                    print(body, flush=True)
+                return
+            self._js(f"window.onFinish({str(ok).lower()}, "
+                     f"{json.dumps(title)}, {json.dumps(body)}, {str(can_relaunch).lower()})")
+        finally:
+            self.finished = True
 
     # ---------- Process runner ----------
     def run(self, cmd, cwd=None, env=None, check=True, kind=""):
@@ -1902,10 +1907,13 @@ class InstallerAPI:
             self.set_language(lang)
         self.cancelled = False
         self.finished = False
-        if not self._log_flusher_started:
+        self.ok = False
+        if not self._log_flusher_started and not getattr(self, "headless", False):
             self._log_flusher_started = True
             threading.Thread(target=self._log_flusher_loop, daemon=True).start()
-        threading.Thread(target=self._run_install, daemon=True).start()
+        worker = threading.Thread(target=self._run_install, daemon=True)
+        self._worker = worker
+        worker.start()
 
     def resize_window(self, width, height):
         if self.headless or not self._window:
@@ -1920,10 +1928,13 @@ class InstallerAPI:
             self.set_language(lang)
         self.cancelled = False
         self.finished = False
-        if not self._log_flusher_started:
+        self.ok = False
+        if not self._log_flusher_started and not getattr(self, "headless", False):
             self._log_flusher_started = True
             threading.Thread(target=self._log_flusher_loop, daemon=True).start()
-        threading.Thread(target=self._run_uninstall, daemon=True).start()
+        worker = threading.Thread(target=self._run_uninstall, daemon=True)
+        self._worker = worker
+        worker.start()
 
     def cancel_install(self):
         self.cancelled = True
@@ -1938,7 +1949,8 @@ class InstallerAPI:
         return _copy_text_to_clipboard(text)
 
     def close_window(self):
-        self.cancelled = True
+        if not getattr(self, "finished", False):
+            self.cancel_install()
         if self._window:
             try:
                 self._window.destroy()
@@ -3633,11 +3645,31 @@ StartupNotify=true
 # Headless
 # ============================================================
 
+def _join_worker(api, timeout=5.0):
+    worker = getattr(api, "_worker", None)
+    if worker is not None and worker.is_alive():
+        try:
+            worker.join(timeout=timeout)
+        except KeyboardInterrupt:
+            pass
+
+
+def _wait_headless(api):
+    try:
+        while not api.finished and not api.cancelled:
+            time.sleep(0.2)
+    except KeyboardInterrupt:
+        api.cancel_install()
+        _join_worker(api)
+        return 130
+    _join_worker(api)
+    return 0 if (getattr(api, "ok", False) and not api.cancelled) else 1
+
+
 def run_headless(api):
     print("\n=== CrowdGPT installer (text mode) ===\n")
     api.start_install()
-    while not api.finished and not api.cancelled:
-        time.sleep(0.2)
+    return _wait_headless(api)
 
 
 # ============================================================
@@ -3729,8 +3761,7 @@ def main():
     )
 
     if headless:
-        run_headless(api)
-        return 0
+        return run_headless(api)
 
     logo_light_uri = _logo_data_uri(args.logo) or _svg_data_uri(DEFAULT_LOGO_SVG)
     logo_dark_uri  = _logo_data_uri(args.logo_dark)
@@ -3775,7 +3806,13 @@ def main():
         js_api=api,
     )
     api._window = window
-    window.events.closing += lambda: (setattr(api, "cancelled", True), True)[1]
+
+    def _on_closing():
+        if not api.finished:
+            api.cancel_install()
+        return True
+
+    window.events.closing += _on_closing
     if win_ico:
         threading.Thread(target=_apply_windows_window_icon, args=("CrowdGPT Installer", win_ico),
                          daemon=True).start()
@@ -3783,6 +3820,7 @@ def main():
     # Hide the console only after the GUI window has been created. Keep the
     # process alive and restore the same console when the user closes the GUI.
     console_hidden = _set_windows_console_visible(False)
+    rc = 0
     try:
         webview.start(debug=False, gui=_window_toolkit())
     except Exception as e:
@@ -3790,15 +3828,27 @@ def main():
             _set_windows_console_visible(True)
             console_hidden = False
         print(f"\n[installer] GUI failed to start: {e}", file=sys.stderr)
-        print("[installer] Falling back to headless mode...\n", file=sys.stderr)
         api.headless = True
         api._window = None
-        if not api.finished:
-            run_headless(api)
+        worker = getattr(api, "_worker", None)
+        if api.finished:
+            rc = 0 if (getattr(api, "ok", False) and not api.cancelled) else 1
+        elif api.cancelled:
+            _join_worker(api)
+            rc = 1
+        elif worker is not None:
+            if worker.is_alive():
+                print("[installer] Continuing install in headless mode...\n", file=sys.stderr)
+                rc = _wait_headless(api)
+            else:
+                rc = 0 if (getattr(api, "ok", False) and not api.cancelled) else 1
+        else:
+            print("[installer] Falling back to headless mode...\n", file=sys.stderr)
+            rc = run_headless(api)
     finally:
         if console_hidden:
             _set_windows_console_visible(True)
-    return 0
+    return rc
 
 
 if __name__ == "__main__":
