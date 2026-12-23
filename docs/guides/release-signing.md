@@ -60,6 +60,8 @@ file crowdgpt/client/training/trainstep.py: 7b1b540a7cc4cb6abd6a965c254d3bf844d6
 | `sha256_clientpy`, `sha256_clienthtml` | The two files the updater installs. Every client ever released reads these two keys. |
 | `root: <folder>/` | A folder the release owns whole. See below. |
 | `file <path>: <sha256>` | Every other file of the release, one line each, inside a root folder or not. This list is the whole release: the client fetches exactly these files and judges release or development build by them. |
+| `crowdgpt-rs: <tree>` | The git tree of `crowdgpt_rs/` whose binaries this release uses. The CI publishes one binary per tree and platform in the `crowdgpt-rs` prerelease, named `crowdgpt-rs-<first 12 of the tree>-<platform>`. |
+| `crowdgpt-rs <platform>: <sha256>` | The hash of that binary for `linux-x86_64` and `macos-aarch64`, computed by the signing script from the published file. A client on that platform downloads it next to `client.py` and keeps it only with this hash (`crowdgpt/client/device/rs_release.py`). |
 | `expires` | Only in releases signed before this branch. Clients no longer read it: an old release cannot be installed anyway, since only a newer version is, and a date would stop updates, first installs and `--repair` whenever no release is signed for a while. |
 
 Every hash is the SHA-256 of the file as the repository stores it, which is what a client downloads
@@ -97,7 +99,8 @@ whole manifest when a `file` or `root` line breaks this, a `root` is not a folde
 `/`), a path is named twice, or a hash is malformed. A signed manifest is already trusted; this check means even a
 signing mistake cannot make a client write outside its folder.
 
-Clients from before the `file` lines read them as keys they do not know, and ignore them.
+Clients from before the `file` lines read them as keys they do not know, and ignore them. The same
+goes for the `crowdgpt-rs` lines in clients from before them.
 
 Code: `_signed_path` at [L220](../../client.py#L220) and `_signed_files_on_disk` at
 [L229](../../client.py#L229) in client.py; `_parse_manifest` at
@@ -125,10 +128,15 @@ The key defaults to `~/release.pem` (`--key` to change it). The script then:
    it also stops if git would store a file with CRLF line ends, before asking for the key;
 3. hashes `client.py`, `client.html` and every listed file, and writes one `root:` line per folder
    of `ROOTS` and one `file` line per file, sorted;
-4. asks for the key's passphrase once, and stops if the key's public half is not in
+4. takes the tree of `crowdgpt_rs/` at HEAD, downloads the binary of each platform the CI built from
+   it and hashes it, for the `crowdgpt-rs` lines. It stops, before asking for the key, when
+   `crowdgpt_rs/` has changes that are not committed or a binary of that tree is not published yet
+   (push `main` and wait for the crowdgpt-rs workflow). `--without-crowdgpt-rs` signs without these
+   lines, and every client then keeps the crowdgpt-rs it has;
+5. asks for the key's passphrase once, and stops if the key's public half is not in
    `UPDATE_PUBKEYS` in `client.py`: clients would reject the release;
-5. writes `docs/version.txt` and `docs/version.txt.sig`;
-6. runs step 3 on what it just wrote.
+6. writes `docs/version.txt` and `docs/version.txt.sig`;
+7. runs step 3 on what it just wrote.
 
 It commits and pushes nothing: the files and the manifest are committed together in step 4.
 
@@ -172,6 +180,8 @@ It checks the files as they are now against the signed manifest, with the client
 | The files in the manifest's root folders, plus its other `file` lines, are exactly its `file` lines | `FAIL: the manifest and the folder list different files (...)` |
 | Each file has its signed hash | ``FAIL: <path> changed after signing (hash mismatch). Run `release` again.`` |
 | The manifest's version is `CLIENT_VERSION` | `FAIL: version.txt and CLIENT_VERSION disagree.` |
+| With `crowdgpt-rs` lines, each platform has a valid hash | ``FAIL: the manifest names a crowdgpt-rs tree without a valid hash for every platform. Run `release` again.`` |
+| The `crowdgpt-rs` tree is HEAD's `crowdgpt_rs/` | ``FAIL: the manifest names crowdgpt-rs tree <tree>, but HEAD's crowdgpt_rs/ is <tree>. Run `release` again.`` |
 
 It reads the root folders and single files from the manifest, as a client does, and prints a `NOTE`
 when they differ from `ROOTS` and `FILES` in the script. It also stops, as signing does, when git and
