@@ -3558,9 +3558,9 @@ StartupNotify=true
         entry = self._entry_script()
         launcher.write_text(
             "import runpy, sys, os\n"
-            f"os.chdir(r'{app_dir}')\n"
-            f"sys.argv = [r'{entry}'] + sys.argv[1:]\n"
-            f"runpy.run_path(r'{entry}', run_name='__main__')\n",
+            f"os.chdir({str(app_dir)!r})\n"
+            f"sys.argv = [{str(entry)!r}] + sys.argv[1:]\n"
+            f"runpy.run_path({str(entry)!r}, run_name='__main__')\n",
             encoding="utf-8",
         )
 
@@ -3599,23 +3599,27 @@ StartupNotify=true
         if ico_src is None:
             self.log("No .ico icon available — shortcut will use the default icon.", "warn")
 
+        def _ps_quote(value) -> str:
+            return "'" + str(value).replace("'", "''") + "'"
+
         def _ps_shortcut(path):
+            launcher_arg = f'"{launcher}"'
             ps = (
-                f'$s = (New-Object -COM WScript.Shell).CreateShortcut("{path}")\n'
-                f'$s.TargetPath = "{venv_pyw}"\n'
-                f"$s.Arguments = '\"{launcher}\"'\n"
-                f'$s.WorkingDirectory = "{app_dir}"\n'
-                f'$s.Description = "CrowdGPT - Decentralized AI Training Client"\n'
-                f'$s.WindowStyle = 1\n'
+                f"$s = (New-Object -COM WScript.Shell).CreateShortcut({_ps_quote(path)})\n"
+                f"$s.TargetPath = {_ps_quote(venv_pyw)}\n"
+                f"$s.Arguments = {_ps_quote(launcher_arg)}\n"
+                f"$s.WorkingDirectory = {_ps_quote(app_dir)}\n"
+                '$s.Description = "CrowdGPT - Decentralized AI Training Client"\n'
+                '$s.WindowStyle = 1\n'
             )
             if ico_src:
-                ps += f'$s.IconLocation = "{ico_src},0"\n'
+                ps += f"$s.IconLocation = {_ps_quote(f'{ico_src},0')}\n"
             ps += '$s.Save()\n'
             # client.py calls SetCurrentProcessExplicitAppUserModelID(WINDOWS_APP_ID).
             # Without the same ID on the shortcut Windows can't match the running
             # window to it: the taskbar button gets its own group and pinning it
             # pins pythonw.exe (Python icon / blank icon after relaunch).
-            ps += _PS_SET_LNK_APPID + f'[CrowdLnk]::SetAppId("{path}", "{WINDOWS_APP_ID}")\n'
+            ps += _PS_SET_LNK_APPID + f"[CrowdLnk]::SetAppId({_ps_quote(path)}, {_ps_quote(WINDOWS_APP_ID)})\n"
             return run_capture(["powershell", "-NoProfile", "-ExecutionPolicy",
                                 "Bypass", "-Command", ps])
 
