@@ -62,7 +62,7 @@ class ManagedTest(unittest.TestCase):
                   mock.patch.object(gpu.platform, "machine", return_value="x86_64"),
                   mock.patch.object(gpu.importlib.metadata, "version", return_value="2.14.1+cu130"),
                   mock.patch.dict(os.environ, CROWDGPT_AUTO_FLA="1", CROWD_V1_7_DISABLE_FLA="0",
-                                  PIP_NO_INDEX="0", PIP_INDEX_URL="")):
+                                  PIP_NO_INDEX="0", PIP_INDEX_URL="", PIP_EXTRA_INDEX_URL="")):
             p.start()
             self.addCleanup(p.stop)
 
@@ -93,10 +93,47 @@ class ManagedTest(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][0], "-c")
 
     def test_offline_and_private_index_settings_skip_the_download(self):
-        for key, value in (("PIP_NO_INDEX", "1"), ("PIP_INDEX_URL", "https://example.test/simple")):
+        for key, value in (("PIP_NO_INDEX", "1"), ("PIP_INDEX_URL", "https://example.test/simple"),
+                           ("PIP_EXTRA_INDEX_URL", "https://example.test/simple")):
             with mock.patch.dict(os.environ, {key: value}), mock.patch.object(gpu, "_run") as run:
                 gpu.provision(self.base, self.fail, self.fail)
                 run.assert_not_called()
+
+    def test_startup_backoff_covers_failure_interrupt_and_same_process_handoff(self):
+        with mock.patch.object(gpu.importlib.util, "find_spec", return_value=None), \
+                mock.patch.object(gpu, "_run", side_effect=subprocess.TimeoutExpired("probe", 30)) as run:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                gpu.provision(self.base, self.fail, self.fail)
+            gpu.provision(self.base, self.fail, self.fail, startup=True)
+            gpu.provision(self.base, self.fail, self.fail)
+            self.assertEqual(run.call_count, 1)
+            stamp = gpu._target(self.base).with_suffix(".attempt")
+            now = float(stamp.read_bytes())
+            with mock.patch.object(gpu.time, "time", return_value=now + 3600):
+                gpu.provision(self.base, self.fail, self.fail, startup=True)
+            self.assertEqual(run.call_count, 1)
+            with mock.patch.object(gpu.time, "time", return_value=now + 86401), self.assertRaises(subprocess.TimeoutExpired):
+                gpu.provision(self.base, self.fail, self.fail, startup=True)
+            self.assertEqual(run.call_count, 2)
+
+    def test_only_one_start_claims_a_new_target(self):
+        from concurrent.futures import ThreadPoolExecutor
+        target = gpu._target(self.base)
+        with ThreadPoolExecutor(4) as executor:
+            results = list(executor.map(lambda _: gpu._claim_attempt(target, True), range(12)))
+            self.assertEqual(sum(results), 1)
+            target.with_suffix(".attempt").write_bytes(b"0")
+            repeated = list(executor.map(lambda _: gpu._claim_attempt(target, True), range(12)))
+            self.assertEqual(sum(repeated), 1)
+
+    def test_startup_gives_a_reason_for_unsupported_wheels_without_installing(self):
+        say = mock.Mock()
+        with mock.patch.object(gpu.importlib.util, "find_spec", return_value=None), \
+                mock.patch.object(gpu, "_run") as run:
+            run.return_value.stdout = b'["2.14.1+cu130",false,[12],["fla"],"3.5.0"]'
+            gpu.provision(self.base, self.fail, say, startup=True)
+            run.assert_called_once()
+            self.assertIn("no compatible", say.call_args.args[0])
 
     def test_pip_has_no_inherited_extra_requirements(self):
         with mock.patch.dict(os.environ, PIP_REQUIREMENT="elsewhere.txt"), mock.patch.object(

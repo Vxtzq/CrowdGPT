@@ -1041,15 +1041,24 @@ def _install_package_locked(base, fetched, release, backup):
         _finish_gpu_update(base)
     _package_progress("done", count=len(fetched))
 
-def _finish_gpu_update(base):
-    """Best effort, only after the new signed package has been saved."""
+def _finish_gpu_update(base, *, startup=False):
+    """Best effort, only for a verified release. Startup also requires consent."""
     try:
-        if (_DOCTOR_ONLY or "-h" in sys.argv[1:] or _cli_option("--help", 5) is not None
+        if (_DOCTOR_ONLY or "-h" in sys.argv[1:]
+                or any(_cli_option(n, k) is not None for n, k in
+                       (("--help", 5), ("--version", 4), ("--doctor", 4), ("--repair", 5),
+                        ("--register", 5), ("--login", 3), ("--dry-run", 4)))
                 or _cli_option("--backend", 4) not in (None, "auto", "cuda", "rocm")
-                or _updates_turned_off(base) or not _is_release_install(base)):
+                or _updates_turned_off(base)):
+            return
+        if startup and not (_early_update_policy(base) in ("c", "auto", "yes", "1")
+                            or os.getenv("CROWDGPT_AUTO_FLA", "").strip().lower() in ("1", "yes", "true", "on")):
             return
         import crowdgpt.client.core.gpu_extras as gpu_extras
-        gpu_extras.provision(base, _package_progress, _update_say)
+        if startup and not gpu_extras.needs_setup(base):
+            return
+        if _is_release_install(base):
+            gpu_extras.provision(base, _package_progress, _update_say, startup=startup)
     except Exception as exc:
         _update_say(f"Optional GPU setup failed ({type(exc).__name__}). Keeping the existing training environment.")
 
@@ -1178,18 +1187,19 @@ def _fault_in_package(error, base):
         tb = tb.tb_next
     return False
 
-def _updates_turned_off(base):
-    """True when the user or the launcher turned updates off, read the way `update_policy._update_mode` and the
-    command line read it, but without the package: --no-update, CROWDGPT_NO_UPDATE=1, CROWDGPT_UPDATE_POLICY (a/off/never/no/0),
-    else the saved choice in checkpoints/update_policy.json."""
-    if "--no-update" in sys.argv[1:] or os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1": return True
-    off, others = {"a", "off", "never", "no", "0"}, {"b", "ask", "c", "auto", "yes", "1"}
+def _early_update_policy(base):
+    """Read the explicit choice before importing the package. Unset is not consent."""
     env = os.environ.get("CROWDGPT_UPDATE_POLICY", "").strip().lower()
-    if env in off | others: return env in off              # the environment wins over the saved choice
+    if env in ("a", "off", "never", "no", "0", "b", "ask", "c", "auto", "yes", "1"):
+        return env
     try:
         import json
-        return str(json.loads((base / "checkpoints" / "update_policy.json").read_text(encoding="utf-8")).get("mode", "")).lower() in off
-    except Exception: return False
+        return str(json.loads((base / "checkpoints" / "update_policy.json").read_text(encoding="utf-8")).get("mode", "")).lower()
+    except Exception: return ""
+
+def _updates_turned_off(base):
+    if "--no-update" in sys.argv[1:] or os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1": return True
+    return _early_update_policy(base) in ("a", "off", "never", "no", "0")
 
 def _fix_broken_package(error):
     """The package this release came with does not import (`error`): look for a newer signed release and, if
@@ -1235,6 +1245,7 @@ try:
     _launcher.bind(globals())
     from crowdgpt.client.core import gpu_extras
     if __name__ == "__main__" and not _DOCTOR_ONLY:
+        _finish_gpu_update(CLIENT_FILE.resolve().parent, startup=True)
         try:
             gpu_extras.activate(CLIENT_FILE.resolve().parent)
         except Exception as exc:

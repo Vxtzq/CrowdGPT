@@ -21,12 +21,32 @@ SUPPORTED_MODEL_VERSIONS = ("v1.6", "v1.7")
 
 _HAS_FLA_DELTANET = False
 _FLA_DELTANET_FAILED = False
+_FLA_IMPORT_REASON = "fla-core import failed"
+_FLA_FAILURE_REASON = "FLA kernel failed earlier in this process"
 _fla_chunk_gated_delta_rule = None
 try:
     from fla.ops.gated_delta_rule import chunk_gated_delta_rule as _fla_chunk_gated_delta_rule  # type: ignore
-    _HAS_FLA_DELTANET = True
+    _HAS_FLA_DELTANET = callable(_fla_chunk_gated_delta_rule)
+except ModuleNotFoundError as exc:
+    # Never include paths or arbitrary exception text in the activity stream.
+    _FLA_IMPORT_REASON = {"triton": "Triton missing", "fla": "fla-core missing",
+                          "einops": "einops missing", "packaging": "packaging missing"}.get(
+                              exc.name, "fla-core dependency missing")
 except Exception:
     _HAS_FLA_DELTANET = False
+
+
+def _fla_diagnostic():
+    """Local explanation for a Torch advertisement. Never sent to the server."""
+    if os.environ.get("CROWD_V1_7_DISABLE_FLA", "0").strip().lower() in ("1", "true", "yes"):
+        return "FLA disabled by CROWD_V1_7_DISABLE_FLA"
+    if getattr(device_state.train_device, "type", None) != "cuda":
+        return "FLA requires a CUDA or ROCm device"
+    if not _HAS_FLA_DELTANET:
+        return _FLA_IMPORT_REASON
+    if _FLA_DELTANET_FAILED:
+        return _FLA_FAILURE_REASON
+    return "FLA unavailable for this device"
 
 
 def _v17_parse_version_tuple(ver):
@@ -60,7 +80,7 @@ def _v17_fla_compatible_for_device(device=None):
     Triton < 3.7.1 raises illegal memory access inside ``chunk_gated_delta_rule``;
     those setups automatically stay on pure-PyTorch.
     """
-    global _FLA_DELTANET_FAILED
+    global _FLA_DELTANET_FAILED, _FLA_FAILURE_REASON
     dev = device_state.train_device if device is None else device
     if not _HAS_FLA_DELTANET or _FLA_DELTANET_FAILED or dev is None or getattr(dev, "type", None) != "cuda":
         return False
@@ -70,14 +90,17 @@ def _v17_fla_compatible_for_device(device=None):
         import triton  # type: ignore
         triton_ver = getattr(triton, "__version__", "0.0.0")
         if not _v17_version_at_least(triton_ver, (3, 3, 0)):
+            _FLA_FAILURE_REASON = "FLA requires Triton 3.3.0 or newer"
             _FLA_DELTANET_FAILED = True
             return False
         if getattr(torch.version, "hip", None) is None:
             cc_major, _ = torch.cuda.get_device_capability(dev)
             if cc_major >= 10 and not _v17_version_at_least(triton_ver, (3, 7, 1)):
+                _FLA_FAILURE_REASON = "Blackwell requires Triton 3.7.1 or newer"
                 _FLA_DELTANET_FAILED = True
                 return False
     except Exception:
+        _FLA_FAILURE_REASON = "Triton or GPU capability check failed"
         _FLA_DELTANET_FAILED = True
         return False
     return True

@@ -1,7 +1,7 @@
 """Optional v1.7 GPU wheels for the installer's private environment.
 
-Only the signed update handoff runs provision(). Ordinary starts just add a
-previously checked directory after site-packages, before importing torch.
+The signed handoff and opted-in startups can provision missing wheels.
+Only a verified directory is added after site-packages, before importing torch.
 """
 import hashlib
 import importlib
@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 
 # Release-reviewed PyPI wheel hashes. Pin the optional dependencies too.
@@ -137,21 +138,68 @@ def _stage(target, packages):
         stage.rename(target)
 
 
-def provision(base, progress, say):
+def needs_setup(base):
+    """Cheap negative check before hashing a complete release on an ordinary start."""
     target = _target(base)
-    if target is None or target.exists() or os.getenv("PIP_NO_INDEX", "").strip().lower() in ("true", "yes", "1", "on"):
+    return (target is not None and not target.exists() and not target.is_symlink()
+            and any(importlib.util.find_spec(k) is None for k in ("triton", "fla", "einops", "packaging")))
+
+
+def _claim_attempt(target, startup):
+    """Serialize just the timestamp check across simultaneous GPU workers.
+
+    The launcher has not bound core.storage yet during signed handoff.
+    Never wait on another install or let a stale worker own a permanent lock.
+    """
+    stamp = target.with_suffix(".attempt")
+    if stamp.is_symlink():
+        return False
+    with os.fdopen(os.open(stamp, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600), "r+b") as f:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        try:
+            now = time.time()
+            try:
+                age = now - float(f.read(32))
+            except ValueError:
+                age = float("inf")
+            if -1 <= age < (86400 if startup else 300):
+                return False
+            f.seek(0)
+            f.write(str(now).encode("ascii"))
+            f.truncate()
+            f.flush()
+            return True
+        finally:
+            if os.name == "nt":
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def provision(base, progress, say, *, startup=False):
+    if (os.getenv("PIP_NO_INDEX", "").strip().lower() in ("true", "yes", "1", "on")
+            or os.getenv("PIP_INDEX_URL", "").rstrip("/") not in ("", "https://pypi.org/simple")
+            or os.getenv("PIP_EXTRA_INDEX_URL", "").strip() or not needs_setup(base)):
         return
-    # Do not silently route a private mirror user to public PyPI.
-    if os.getenv("PIP_INDEX_URL", "").rstrip("/") not in ("", "https://pypi.org/simple"):
-        return
-    if all(importlib.util.find_spec(k) is not None for k in ("triton", "fla", "einops", "packaging")):
+    target = _target(base)
+    if target is None or not _claim_attempt(target, startup):
         return
     probe = _run(["-c", _PROBE], 30).stdout.strip()
     if not probe:
         return
-    packages = _requirements(sys.platform, *json.loads(probe.splitlines()[-1]))
+    info = json.loads(probe.splitlines()[-1])
+    packages = _requirements(sys.platform, *info)
     if packages:
         progress("accelerators")
         say("Adding optional GPU packages: " + ", ".join(p.split()[0] for p in packages))
         _stage(target, packages)
         say("Optional GPU packages passed their import check.")
+    elif info[3]:
+        say("FLA setup skipped: no compatible pinned wheels for this GPU, PyTorch and Triton combination.")
