@@ -141,7 +141,9 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
 
 def _idle_busy(api):
     """Something that an update must not interrupt (or whose files it must not swap): an upload, a repair, a round."""
-    return upload._upload_active() or _REPAIR_RUNNING.locked() or (api.thread is not None and api.thread.is_alive())
+    return (upload._upload_active() or _REPAIR_RUNNING.locked() or
+            bool(getattr(api, "_lab", None) and api._lab.busy()) or
+            (api.thread is not None and api.thread.is_alive()))
 
 def _idle_install(api):
     """'Auto' while the window is idle: download the newer release, look at the guards again (the download took

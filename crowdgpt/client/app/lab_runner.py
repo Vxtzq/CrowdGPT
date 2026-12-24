@@ -1,0 +1,202 @@
+"""Run the reviewed SENECA package as a separate desktop child. No coordinator configuration."""
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+import zipfile
+
+# Roll this pin only through the usual signed CrowdGPT release process.
+URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.2/SENECA-Lab.zip"
+DIGEST = "7741e6c9e4a5138a172cccfdab135b47ba2f63a95c991fce4b06daa4815ba051"
+MAXIMUM = 8 * 1024**2
+MODES = ("speed", "controls", "reference", "all", "pilot")
+EVENTS = ("setup", "download", "stage", "progress", "result", "exchange", "upload",
+          "incomplete", "saved", "done", "cancelled", "unavailable", "failed")
+
+
+def environment(vram_gb=0):
+    """Pass only the local machine configuration needed by Python, CUDA and ROCm."""
+    allowed = {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE",
+               "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+               "HOME", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LD_LIBRARY_PATH",
+               "ROCM_PATH", "HIP_PATH", "CUDA_PATH", "CUDA_HOME", "VIRTUAL_ENV",
+               "CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"}
+    env = {k:v for k,v in os.environ.items() if k.upper() in allowed}
+    if vram_gb:
+        limit = float(vram_gb)
+        if not math.isfinite(limit) or limit < 0:
+            raise ValueError("Invalid memory limit")
+        env["SENECA_DESKTOP_CAP"] = str(limit)
+    return env
+
+
+def unpack(folder, payload):
+    if len(payload) > MAXIMUM or hashlib.sha256(payload).hexdigest() != DIGEST:
+        raise ValueError("Unexpected SENECA package")
+    import io
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        if sum(e.file_size for e in archive.infolist()) > 40 * 1024**2:
+            raise ValueError("Unexpected package size")
+        for entry in archive.infolist():
+            parts = entry.filename.split("/")
+            if parts[0] != "SENECA-Lab" or any(
+                p in ("", ".", "..") or "\\" in p or ":" in p for p in parts
+            ):
+                raise ValueError("Invalid archive path")
+            target = folder.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as f:
+                f.write(archive.read(entry))
+    return folder / "SENECA-Lab" / "start.py"
+
+
+def package(folder, cache, check):
+    path = cache / (DIGEST + ".zip")
+    if path.is_file() and path.stat().st_size <= MAXIMUM:
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() == DIGEST:
+            return unpack(folder, data)
+    data = bytearray()
+    with urllib.request.urlopen(URL, timeout=20) as reply:
+        if not reply.geturl().startswith("https://"):
+            raise ValueError("Expected HTTPS")
+        while len(data) <= MAXIMUM:
+            check()
+            chunk = reply.read(128*1024)
+            if not chunk:
+                break
+            data.extend(chunk)
+    entry = unpack(folder, data)
+    part = folder / "package.zip"
+    part.write_bytes(data)
+    part.replace(path)
+    return entry
+
+
+def message(line):
+    if not line.startswith(b"LAB ") or len(line) > 1024:
+        return None
+    data = json.loads(line[4:])
+    if not isinstance(data, dict) or data.get("event") not in EVENTS:
+        return None
+    clean = {"event": data["event"]}
+    for key in ("speed","reserved","loss","steps","total","lag","weight"):
+        value = data.get(key)
+        if type(value) in (float,int) and math.isfinite(value) and 0 <= value <= 1e9:
+            clean[key] = value
+    for key in ("case","phase"):
+        value = data.get(key)
+        if isinstance(value,str) and len(value)<=32 and value.replace("-","").replace("_","").isalnum():
+            clean[key] = value
+    return clean
+
+
+class Budget:
+    """Reserve time before launch. A crash can only reduce the remaining allowance."""
+    def __init__(self, path):
+        self.path = path
+
+    def change(self, month, cap, refund=0):
+        db = sqlite3.connect(self.path,timeout=5)
+        try:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("CREATE TABLE IF NOT EXISTS usage(month TEXT PRIMARY KEY, seconds INTEGER)")
+                row = db.execute("SELECT seconds FROM usage WHERE month=?",(month,)).fetchone()
+                used = row[0] if row else 0
+                amount = -refund if refund else max(0,cap-used)
+                db.execute("INSERT OR REPLACE INTO usage VALUES(?,?)",(month,max(0,used+amount)))
+                return amount
+        finally:
+            db.close()
+
+
+def terminate(proc):
+    if proc.poll() is not None:
+        return
+    try:
+        proc.stdin.close()  # runner cancels its worker and waits for it
+        proc.wait(timeout=6)
+    except (OSError, subprocess.TimeoutExpired):
+        if proc.poll() is None:
+            if os.name == "nt":
+                subprocess.run([str(Path(os.environ["SystemRoot"])/"System32"/"taskkill.exe"),
+                                "/PID",str(proc.pid),"/T","/F"], capture_output=True,
+                               creationflags=subprocess.CREATE_NO_WINDOW, timeout=12)
+            else:
+                os.killpg(proc.pid,signal.SIGKILL)
+            proc.wait(timeout=10)
+
+
+def run(mode, install, minutes, cancel, notify, vram_gb=0):
+    if mode not in MODES or type(minutes) is not int or not 1 <= minutes <= 1440:
+        raise ValueError("Invalid lab request")
+    cache = Path.home()/".cache"/"crowdgpt-lab"
+    cache.mkdir(mode=0o700,parents=True,exist_ok=True)
+    month = time.strftime("%Y-%m", time.gmtime())
+    budget = Budget(cache/"usage.sqlite3")
+    allowed = budget.change(month, minutes*60)
+    if not allowed:
+        return "limit"
+    start = time.monotonic()
+
+    def expired():
+        return time.monotonic()-start >= allowed or month != time.strftime("%Y-%m", time.gmtime())
+
+    def check():
+        if cancel.is_set() or expired():
+            raise InterruptedError
+
+    try:
+        with tempfile.TemporaryDirectory(dir=cache, ignore_cleanup_errors=True) as tmp:
+            check()
+            entry = package(Path(tmp),cache,check)
+            check()
+            cmd = [sys.executable,"-I","-B","-u","-X","utf8",str(entry),"--desktop",
+                   mode,"install" if install else "existing","consent-v1"]
+            with subprocess.Popen(cmd,cwd=entry.parent,env=environment(vram_gb),stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                                  start_new_session=os.name!="nt",
+                                  creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
+                last = []
+
+                def read():
+                    for line in iter(proc.stdout.readline,b""):
+                        try:
+                            record = message(line)
+                        except (ValueError,TypeError,OverflowError):
+                            continue
+                        if record:
+                            last[:] = [record["event"]]
+                            notify(record)
+
+                reader = threading.Thread(target=read,daemon=True)
+                reader.start()
+                try:
+                    while proc.poll() is None:
+                        check()
+                        cancel.wait(.25)
+                finally:
+                    terminate(proc)
+                    reader.join(timeout=3)
+                check()
+                if last and last[0] in ("unavailable","incomplete","cancelled"):
+                    return last[0]
+                if proc.returncode==0 and last and last[0] in ("done","saved"):
+                    return last[0]
+                return "failed"
+    except InterruptedError:
+        return "cancelled" if cancel.is_set() else "limit"
+    finally:
+        refund = allowed - math.ceil(time.monotonic()-start)
+        if refund > 0:
+            budget.change(month,0,refund)
