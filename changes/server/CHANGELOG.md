@@ -4,6 +4,11 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.20 - 2026-12-23
+
+### Changed
+- A browser that trains Crowd-v1.7 with the desktop client's recipe, which it says with `X-Client-Train-Recipe: desktop`, may pair with an fp32 pool of another backend, such as CPU or MPS, once the fallback wait is over. Browsers are too few to find each other, so one used to wait forever. A bf16 pool is never pulled down to fp32 for it, and browser builds without the header keep pooling only with each other.
+
 ## 3.19 - 2026-12-23
 
 ### Changed
