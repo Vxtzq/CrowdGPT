@@ -536,6 +536,19 @@ def evaluate_round(payload: Any, eval_fn: EvalFn | None) -> tuple[int, dict[str,
     }
 
 
+async def _read_bounded_body(request: Any, max_bytes: int) -> bytes | None:
+    """Read a request body stream up to ``max_bytes``; return ``None`` as soon as it exceeds the limit."""
+    declared = (request.headers.get("content-length") or "").strip()
+    if declared.isascii() and declared.isdigit() and int(declared) > max_bytes:
+        return None
+    chunks = bytearray()
+    async for chunk in request.stream():
+        if len(chunks) + len(chunk) > max_bytes:
+            return None
+        chunks.extend(chunk)
+    return bytes(chunks)
+
+
 def create_router(config: ServiceConfig, loader: JobLoader | None = None, *, coordinator: lcs.LossCheckCoordinator | None = None,
                   eval_fn: EvalFn | None = None, gate_scorer: Callable[[dict[str, Any]], Any] | None = None,
                   **overrides: Any) -> Any:
@@ -562,24 +575,19 @@ def create_router(config: ServiceConfig, loader: JobLoader | None = None, *, coo
     async def post_receipt(request: Request) -> Response:
         from starlette.concurrency import run_in_threadpool
 
-        declared = request.headers.get("content-length", "")
-        if declared.isdigit() and int(declared) > lcs.MAX_RECEIPT_BYTES:
+        raw = await _read_bounded_body(request, lcs.MAX_RECEIPT_BYTES)
+        if raw is None:
             return JSONResponse({"error": "receipt too large"}, status_code=413)
-        chunks = bytearray()
-        async for chunk in request.stream():
-            chunks.extend(chunk)
-            if len(chunks) > lcs.MAX_RECEIPT_BYTES:
-                return JSONResponse({"error": "receipt too large"}, status_code=413)
         # Verification loads weights and recomputes losses; keep it off the event loop.
-        status, body = await run_in_threadpool(coord.handle_post_receipt, bytes(chunks))
+        status, body = await run_in_threadpool(coord.handle_post_receipt, raw)
         return JSONResponse(body, status_code=status)
 
     @router.post("/eval")
     async def post_eval(request: Request) -> Response:
         from starlette.concurrency import run_in_threadpool
 
-        raw = await request.body()
-        if len(raw) > MAX_EVAL_BODY_BYTES:
+        raw = await _read_bounded_body(request, MAX_EVAL_BODY_BYTES)
+        if raw is None:
             return JSONResponse({"error": "eval request too large"}, status_code=413)
         try:
             payload = json.loads(raw.decode("utf-8") or "null")
@@ -592,8 +600,8 @@ def create_router(config: ServiceConfig, loader: JobLoader | None = None, *, coo
     async def post_gate(request: Request) -> Response:
         from starlette.concurrency import run_in_threadpool
 
-        raw = await request.body()
-        if len(raw) > MAX_GATE_BODY_BYTES:
+        raw = await _read_bounded_body(request, MAX_GATE_BODY_BYTES)
+        if raw is None:
             return JSONResponse({"error": "gate request too large"}, status_code=413)
         try:
             payload = json.loads(raw.decode("utf-8") or "null")

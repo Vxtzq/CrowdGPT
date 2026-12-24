@@ -501,6 +501,38 @@ class TestCoordinatorEval(unittest.TestCase):
         self.assertNotIn("secret-token-and-path", json.dumps(body))
 
 
+class TestBoundedBodyRead(unittest.TestCase):
+    def test_stops_streaming_as_soon_as_limit_is_exceeded(self) -> None:
+        import asyncio
+
+        class _FakeRequest:
+            def __init__(self, chunks: list[bytes], content_length: str = "") -> None:
+                self.headers = {"content-length": content_length} if content_length else {}
+                self._chunks = chunks
+                self.consumed = 0
+
+            async def stream(self):
+                for c in self._chunks:
+                    self.consumed += 1
+                    yield c
+
+        ok_req = _FakeRequest([b"ab", b"cd"])
+        self.assertEqual(asyncio.run(hes._read_bounded_body(ok_req, 4)), b"abcd")
+        self.assertEqual(ok_req.consumed, 2)
+
+        hdr_req = _FakeRequest([b"ab", b"cd"], content_length=" 100 ")
+        self.assertIsNone(asyncio.run(hes._read_bounded_body(hdr_req, 4)))
+        self.assertEqual(hdr_req.consumed, 0)
+
+        non_ascii_hdr_req = _FakeRequest([b"ab", b"cd"], content_length="\xb2")
+        self.assertEqual(asyncio.run(hes._read_bounded_body(non_ascii_hdr_req, 4)), b"abcd")
+        self.assertEqual(non_ascii_hdr_req.consumed, 2)
+
+        stream_req = _FakeRequest([b"123", b"456", b"789", b"000"])
+        self.assertIsNone(asyncio.run(hes._read_bounded_body(stream_req, 4)))
+        self.assertEqual(stream_req.consumed, 2)
+
+
 @unittest.skipUnless(HAVE_FASTAPI, "fastapi/httpx not installed")
 class TestRouter(unittest.TestCase):
     def test_router_creation_and_http_handlers(self) -> None:
@@ -583,6 +615,16 @@ class TestRouter(unittest.TestCase):
                                                    eval_fn=lambda p: {"loss": 9.0}))
             response = overridden.post(f"{config.route_prefix}/eval", json=request)
             self.assertEqual(response.json()["loss"], 9.0)
+
+    def test_eval_and_gate_reject_oversized_bodies(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            config = config_for(Path(td) / "state.json")
+            coord = make_coordinator(Path(td), RecordingLoader())
+            client = TestClient(hes.create_app(config, coordinator=coord, eval_fn=lambda p: {"loss": 1.0}))
+            r_eval = client.post(f"{config.route_prefix}/eval", content=b"x" * (hes.MAX_EVAL_BODY_BYTES + 1))
+            self.assertEqual(r_eval.status_code, 413)
+            r_gate = client.post(f"{config.route_prefix}/gate", content=b"x" * (hes.MAX_GATE_BODY_BYTES + 1))
+            self.assertEqual(r_gate.status_code, 413)
 
 
 if __name__ == "__main__":  # pragma: no cover
