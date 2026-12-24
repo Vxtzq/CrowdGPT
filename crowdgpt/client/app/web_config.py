@@ -7,6 +7,16 @@ WEB_AUTH_MODES = ("auto", "token", "none")
 
 WEB_TOKEN_MIN_LEN = 16
 
+
+def validate_web_token_chars(token):
+    """Raise ValueError if token contains control, whitespace, cookie-delimiter, or non-ASCII characters."""
+    if (not isinstance(token, str) or not token or not token.isascii()
+            or any(ord(c) <= 0x20 or ord(c) >= 0x7F or c in ';,"\\' for c in token)):
+        raise ValueError(
+            "web token must contain only printable ASCII characters without spaces, semicolons, quotes, or backslashes"
+        )
+    return token
+
 class WebConfig(NamedTuple):
     host: str
     port: int
@@ -54,8 +64,10 @@ def resolve_web_config(args, env):
     if auth not in WEB_AUTH_MODES:
         raise ValueError(f"web auth mode must be one of {', '.join(WEB_AUTH_MODES)}, got {auth!r}")
     token = pick("web_token", "CROWDGPT_WEB_TOKEN") or None
-    if token is not None and len(token) < WEB_TOKEN_MIN_LEN:
-        raise ValueError(f"web token must be at least {WEB_TOKEN_MIN_LEN} characters")
+    if token is not None:
+        if len(token) < WEB_TOKEN_MIN_LEN:
+            raise ValueError(f"web token must be at least {WEB_TOKEN_MIN_LEN} characters")
+        validate_web_token_chars(token)
     hosts = _web_allowed_hosts(env.get("CROWDGPT_WEB_ALLOWED_HOSTS"))
     autostart = _web_autostart(pick("web_autostart", "CROWDGPT_WEB_AUTOSTART"), getattr(args, "headless", False))
     return WebConfig(host, port, auth, token, hosts, "*" in hosts, autostart)

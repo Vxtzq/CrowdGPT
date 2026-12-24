@@ -111,6 +111,25 @@ class ResolveWebConfig(unittest.TestCase):
     def test_token_of_16_accepted(self):
         self.assertEqual(web_config.resolve_web_config(_args(web_token="x" * 16), {}).token, "x" * 16)
 
+    def test_token_with_header_or_cookie_unsafe_chars_rejected(self):
+        bad_tokens = (
+            "a" * 8 + "\r\n" + "b" * 8,
+            "a" * 8 + "\n" + "b" * 8,
+            "a" * 16 + ";Domain=evil",
+            "a" * 16 + ' "quoted"',
+            "a" * 16 + "\\slash",
+            "a" * 8 + " " + "b" * 8,
+            "a" * 16 + "ä",
+        )
+        for bad in bad_tokens:
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    web_config.resolve_web_config(_args(web_token=bad), {})
+                with self.assertRaises(ValueError):
+                    web_config.resolve_web_config(_args(), {"CROWDGPT_WEB_TOKEN": bad})
+        with self.assertRaises(ValueError):
+            web_config.resolve_web_config(_args(web_token="a" * 16 + "\n"), {})
+
     def test_allowed_hosts_parsed(self):
         env = {"CROWDGPT_WEB_ALLOWED_HOSTS": " Crowd.Example.com , ,box.lan,crowd.example.com "}
         cfg = web_config.resolve_web_config(_args(), env)
@@ -181,8 +200,51 @@ class ResolveWebToken(unittest.TestCase):
         self.assertTrue(token)
         self.assertEqual(self.path.read_text().strip(), token)
 
+    def test_unsafe_saved_file_or_override_rejected(self):
+        with self.assertRaises(ValueError):
+            web_auth.resolve_web_token("override;Path=/", self.path)
+        self.path.write_text("line1\nline2\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            web_auth.resolve_web_token(None, self.path)
+        self.path.write_text("saved;Domain=evil\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            web_auth.resolve_web_token(None, self.path)
+
     def test_default_path_is_checkpoint_web_token(self):
         self.assertEqual(client.storage.WEB_TOKEN_FILE, client.storage.CHECKPOINT_DIR / "web_token")
+
+
+class TokenGateValidation(unittest.TestCase):
+    def test_query_token_redirect_normalizes_unsafe_paths_to_root(self):
+        tok = "t" * 20
+
+        async def _call(path):
+            sent = []
+            async def dummy_app(scope, receive, send): pass
+            async def receive(): return {"type": "http.request", "body": b""}
+            async def send(msg): sent.append(msg)
+            gate = web_auth._TokenGate(dummy_app, tok)
+            scope = {"type": "http", "method": "GET", "path": path,
+                     "query_string": f"token={tok}".encode("ascii"), "headers": []}
+            await gate(scope, receive, send)
+            return sent[0]
+
+        for bad_path in ("//evil.example", "///evil.example/path", "/\\evil.example",
+                         "/foo\r\nX-Test: 1", "/path with space", "evil.example", "/über"):
+            with self.subTest(path=bad_path):
+                start = asyncio.run(_call(bad_path))
+                headers = dict(start["headers"])
+                self.assertEqual(start["status"], 303)
+                self.assertEqual(headers[b"location"], b"/")
+        ok_start = asyncio.run(_call("/events"))
+        self.assertEqual(dict(ok_start["headers"])[b"location"], b"/events")
+
+    def test_token_gate_rejects_unsafe_token(self):
+        async def dummy_app(scope, receive, send): pass
+        for bad in ("", "tok\r\nSet-Cookie: a=b", "tok;Path=/", "tok with space"):
+            with self.subTest(token=bad):
+                with self.assertRaises(ValueError):
+                    web_auth._TokenGate(dummy_app, bad)
 
 
 HOSTS = {  # host -> loopback?
