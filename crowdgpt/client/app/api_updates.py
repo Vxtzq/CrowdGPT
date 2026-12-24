@@ -40,9 +40,19 @@ class UpdateActions:
                 for _ in range(600):                      # never restart over an in-flight upload
                     if not upload._upload_active(): break
                     time.sleep(1)
+                if update_policy._REPAIR_RUNNING.locked():
+                    self.emit('log', "Update refused: a repair is running.")
+                    return
+                if self.thread is not None and self.thread.is_alive():
+                    update_policy._UPDATE_APPROVED.set()
+                    self.emit('log', "Update approved: it installs when the current round ends.")
+                    return
                 if launcher.check_for_update():
                     self.emit('log', "🔄 Updated to a new version, restarting..."); time.sleep(1.5)
-                    if update_policy._repair_blocks_restart() or upload._upload_active(): return    # began meanwhile: the next start finishes the update
+                    if (update_policy._repair_blocks_restart()
+                            or upload._upload_active()
+                            or (self.thread is not None and self.thread.is_alive())):
+                        return    # began meanwhile: the next start finishes the update
                     launcher._restart_self(resume_training=False)
                 else: self.emit('log', update_policy._no_update_text())
             except Exception as e: self.emit('log', f"Update failed: {e}")
@@ -82,7 +92,11 @@ class UpdateActions:
                 self.emit('overlay_hide', {}); self.emit('repair_result', {"ok": False, "code": "failed"})
                 self.emit('log', f"The repair was not done: {e}.")
             finally: update_policy._REPAIR_RUNNING.release()
-        threading.Thread(target=_run, daemon=True, name="repair").start()
+        try:
+            threading.Thread(target=_run, daemon=True, name="repair").start()
+        except Exception:
+            update_policy._REPAIR_RUNNING.release()
+            raise
 
     def open_github(self, url=None):
         import webbrowser

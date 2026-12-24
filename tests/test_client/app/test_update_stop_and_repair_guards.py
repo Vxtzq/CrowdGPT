@@ -93,6 +93,123 @@ class RepairBeginsBeforeTheRestart(unittest.TestCase):
             api.update_now()
         restart.assert_called_once_with(resume_training=False)
 
+    def test_update_now_defers_if_training_starts_during_upload_wait(self):
+        api = client.jsapi.Api.__new__(client.jsapi.Api)
+        api.emit = lambda ev, data=None: None; api.no_update = False; api.thread = None
+        client.update_policy._UPDATE_APPROVED.clear()
+        self.addCleanup(client.update_policy._UPDATE_APPROVED.clear)
+        polls = []
+
+        def active():
+            polls.append(1)
+            if len(polls) == 1:
+                api.thread = SimpleNamespace(is_alive=lambda: True)
+                return True
+            return False
+
+        now = lambda target, **kw: SimpleNamespace(start=target)
+        with mock.patch.object(client.api_updates, "threading", SimpleNamespace(Thread=now)), \
+             mock.patch.object(client.api_updates, "time", SimpleNamespace(sleep=lambda s: None)), \
+             mock.patch.object(client.upload, "_upload_active", side_effect=active), \
+             mock.patch.object(client, "check_for_update") as check, \
+             mock.patch.object(client, "_restart_self") as restart:
+            api.update_now()
+        check.assert_not_called()
+        restart.assert_not_called()
+        self.assertTrue(client.update_policy._UPDATE_APPROVED.is_set())
+
+    def test_update_now_does_not_restart_if_training_starts_during_install(self):
+        api = client.jsapi.Api.__new__(client.jsapi.Api)
+        api.emit = lambda ev, data=None: None; api.no_update = False; api.thread = None
+
+        def training_starts():
+            api.thread = SimpleNamespace(is_alive=lambda: True)
+            return True
+
+        now = lambda target, **kw: SimpleNamespace(start=target)
+        with mock.patch.object(client.api_updates, "threading", SimpleNamespace(Thread=now)), \
+             mock.patch.object(client.api_updates, "time", SimpleNamespace(sleep=lambda s: None)), \
+             mock.patch.object(client.upload, "_upload_active", lambda: False), \
+             mock.patch.object(client, "check_for_update", side_effect=training_starts), \
+             mock.patch.object(client, "_restart_self") as restart:
+            api.update_now()
+        restart.assert_not_called()
+
+    def test_repair_releases_lock_if_thread_start_fails(self):
+        api = client.jsapi.Api.__new__(client.jsapi.Api)
+        api.emit = lambda ev, data=None: None; api.no_update = False; api.thread = None
+
+        class _BrokenThread:
+            def __init__(self, *a, **kw): pass
+            def start(self): raise RuntimeError("can't start new thread")
+
+        with mock.patch.object(client.api_updates, "threading", SimpleNamespace(Thread=_BrokenThread)):
+            with self.assertRaises(RuntimeError):
+                api.repair()
+        self.assertFalse(client.update_policy._REPAIR_RUNNING.locked())
+
+    def test_update_now_refuses_if_repair_starts_during_upload_wait(self):
+        api = client.jsapi.Api.__new__(client.jsapi.Api)
+        logs = []
+        api.emit = lambda ev, data=None: logs.append((ev, data)); api.no_update = False; api.thread = None
+        polls = []
+
+        def active():
+            polls.append(1)
+            if len(polls) == 1:
+                self.lock.acquire(blocking=False)
+                return True
+            return False
+
+        now = lambda target, **kw: SimpleNamespace(start=target)
+        with mock.patch.object(client.api_updates, "threading", SimpleNamespace(Thread=now)), \
+             mock.patch.object(client.api_updates, "time", SimpleNamespace(sleep=lambda s: None)), \
+             mock.patch.object(client.upload, "_upload_active", side_effect=active), \
+             mock.patch.object(client, "check_for_update") as check, \
+             mock.patch.object(client, "_restart_self") as restart:
+            api.update_now()
+        check.assert_not_called()
+        restart.assert_not_called()
+        self.assertTrue(any("repair is running" in str(d) for ev, d in logs if ev == "log"))
+
+    def test_stop_cancels_pending_training_restart(self):
+        import threading
+        api = client.jsapi.Api.__new__(client.jsapi.Api)
+        api.emit = lambda ev, data=None: None
+        api.stop_event = threading.Event()
+        api.stop_after_current_event = threading.Event()
+        release = threading.Event()
+        worker = threading.Thread(target=lambda: release.wait(5.0), daemon=True)
+        worker.start()
+        api.thread = worker
+        started = []
+        api.start = lambda: started.append("start")
+
+        relaunch_threads = []
+        real_thread = threading.Thread
+
+        def capture_thread(*args, **kwargs):
+            th = real_thread(*args, **kwargs)
+            if kwargs.get("name") == "restart-training":
+                relaunch_threads.append(th)
+            return th
+
+        fake_threading = SimpleNamespace(**{**vars(threading), "Thread": capture_thread})
+
+        try:
+            with mock.patch.object(client.api_training, "threading", fake_threading):
+                api._restart_training()
+                api.stop()
+        finally:
+            release.set()
+            worker.join(5.0)
+            for th in relaunch_threads:
+                th.join(5.0)
+
+        self.assertEqual(len(relaunch_threads), 1)
+        self.assertEqual(started, [])
+        self.assertFalse(getattr(api, "_restart_pending", False))
+
 
 if __name__ == "__main__":
     unittest.main()
