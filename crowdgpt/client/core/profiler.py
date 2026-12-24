@@ -39,7 +39,11 @@ def section(name):
 def note(**facts):
     """Record facts about the round (placement, precision, budget) for the report."""
     p = _ACTIVE
-    if p is not None: p.facts.update({k: v for k, v in facts.items() if v is not None})
+    if p is not None:
+        clean = {k: v for k, v in facts.items() if v is not None}
+        if clean:
+            with p._lock:
+                p.facts.update(clean)
 
 def active(): return _ACTIVE is not None
 
@@ -48,11 +52,14 @@ class _Section:
     __slots__ = ("p", "name", "t0")
     def __init__(self, p, name): self.p = p; self.name = name
     def __enter__(self):
-        self.p._sync(); self.p._stack.append(self.name); self.t0 = time.perf_counter(); return self
+        self.p._sync()
+        with self.p._lock:
+            self.p._stack.append(self.name)
+        self.t0 = time.perf_counter()
+        return self
     def __exit__(self, *exc):
         self.p._sync(); dt = time.perf_counter() - self.t0
-        if self.p._stack and self.p._stack[-1] == self.name: self.p._stack.pop()
-        self.p._add(self.name, dt); return False
+        self.p._exit(self.name, dt); return False
 
 
 class Profiler:
@@ -70,13 +77,22 @@ class Profiler:
             try: self.sync()
             except Exception: pass
 
+    def _add_locked(self, name, seconds):
+        s = self.sections.get(name)
+        if s is None: s = self.sections[name] = [0, 0.0, 0.0]
+        s[0] += 1; s[1] += seconds
+        if seconds > s[2]: s[2] = seconds
+        if name == self.STEP and len(self.steps) < self.MAX_STEPS: self.steps.append(seconds)
+
     def _add(self, name, seconds):
         with self._lock:
-            s = self.sections.get(name)
-            if s is None: s = self.sections[name] = [0, 0.0, 0.0]
-            s[0] += 1; s[1] += seconds
-            if seconds > s[2]: s[2] = seconds
-            if name == self.STEP and len(self.steps) < self.MAX_STEPS: self.steps.append(seconds)
+            self._add_locked(name, seconds)
+
+    def _exit(self, name, seconds):
+        with self._lock:
+            if self._stack and self._stack[-1] == name:
+                self._stack.pop()
+            self._add_locked(name, seconds)
 
     def _write(self, row):
         try:
@@ -109,7 +125,9 @@ class Profiler:
         self._write({"kind": "start", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
         if self.memory is not None:
             def run():
-                while not self._stop.wait(self.interval): self.sample()
+                while not self._stop.wait(self.interval):
+                    try: self.sample()
+                    except Exception: pass
             self.sample()
             self._thread = threading.Thread(target=run, daemon=True, name="crowdgpt-profiler"); self._thread.start()
         return self
