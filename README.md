@@ -36,7 +36,7 @@ CrowdGPT trains a language model on computers lent by volunteers. This repositor
 
 The client asks the coordinator for a task and joins a pool with another volunteer whose hardware matches. Both download the current weights of [Crowd-v1.7](https://huggingface.co/CrowdGPT/Crowd-v1.7) from Hugging Face, train on the same slice of the dataset with the same seed and step count, and upload their weight delta in chunks. The coordinator compares the two deltas, applies them to the global model and publishes the new weights for the next tasks.
 
-The client never runs code sent by the coordinator. It receives weights and data only, and new code reaches it as a client release signed with the maintainer's key (see [Updates](#updates)).
+The client never runs code sent by the coordinator. It receives weights and data only, and new code reaches it as a client release signed with a maintainer's key (see [Updates](#updates)).
 
 Crowd-v1.7 has about 1.01B parameters: a 661M-parameter core and a 350M-parameter lookup table (the engram). The core has 20 blocks. The 8 in the middle run twice and mostly use Gated DeltaNet, and the first and last 6 use full attention, so the model works as 28 layers. It has its own tokenizer of 65,536 tokens and reads 4,096 tokens at a time. Crowd-v1.6, the previous model, had 658M parameters, 24 layers and the Qwen3 tokenizer. Details are on [The model](https://crowdgpt.net/docs/the-model/) and in [ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 
@@ -178,7 +178,7 @@ community model or publish the results.
 
 ### Updates
 
-The client checks for a release at start and between tasks. It installs one only when `docs/version.txt` carries a valid signature from the maintainer's key and every file matches its hash, so a compromised repository or account cannot push code to clients. The app asks first; headless and web runs update on their own unless `CROWDGPT_UPDATE_POLICY=off` is set. See [Updates](https://crowdgpt.net/docs/updates/) and [SECURITY.md](./SECURITY.md).
+The client checks for a release at start and between tasks. It installs one only when `docs/version.txt` carries a valid signature from a maintainer's key and every file matches its hash, so a compromised repository or account cannot push code to clients. The app asks first; headless and web runs update on their own unless `CROWDGPT_UPDATE_POLICY=off` is set. See [Updates](https://crowdgpt.net/docs/updates/) and [SECURITY.md](./SECURITY.md).
 
 Pull requests go to `main`, so a checkout of `main` is usually a development build. The `release` branch holds signed releases only; the installers, the updates and the release images use it. Clients up to 4.36 still update from `main`.
 

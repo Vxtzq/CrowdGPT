@@ -2,13 +2,13 @@
 
 CrowdGPT clients update themselves from this repository. To make sure nobody (a hijacked GitHub account, a
 bad merge, a stolen token) can push code that runs on your machine, **updates are cryptographically signed**.
-A client only installs an update that was signed by the maintainer's private key.
+A client only installs an update that was signed by one of the maintainers' private keys.
 
 ## The idea in 30 seconds
 
 | Piece | What it is | Where it lives |
 |---|---|---|
-| **Private key** | The maintainer's secret. Only it can create valid signatures. | Maintainer's computer only, passphrase-protected. Never on GitHub. |
+| **Private key** | A maintainer's secret. Only a listed key can create valid signatures. | That maintainer's computer only, passphrase-protected. Never on GitHub. |
 | **Public key** | Can *check* a signature but not make one. | Built into `client.py` (`UPDATE_PUBKEYS`). |
 | **`docs/version.txt`** | The release manifest: version, SHA-256 of `client.py` and `client.html`, a `file <path>: <sha256>` line for every other file of the client (everything under `crowdgpt/client/`, plus `crowdgpt/__init__.py` and `crowdgpt/__main__.py`). That list is the whole release. | This repo |
 | **`docs/version.txt.sig`** | The signature of `version.txt`. | This repo |
@@ -44,11 +44,18 @@ To pass both they would need the private key.
 Hashes in the same repo as the code protect against corrupted downloads, not attackers: whoever can change the code
 can change the hash too. The signature is the part an attacker cannot forge.
 
-## Two keys
+## The keys
 
-`UPDATE_PUBKEYS` lists a **main** key and a **recovery** key. A client accepts a release signed by either.
-The recovery key stays offline and is only used if the main key is lost or stolen (a release signed with it can
-drop the compromised key from the list). Keys must be in clients *before* they are needed.
+`UPDATE_PUBKEYS` lists a **main** key, a **recovery** key and a second maintainer's **release** key. A client
+accepts a release signed by any of them. The recovery key stays offline and is only used if the main key is lost or
+stolen (a release signed with it can drop the compromised key from the list). Keys must be in clients *before* they
+are needed. Until 1 January 2027 the list also holds a temporary release key, which clients ignore after the time
+set for it in `UPDATE_PUBKEY_EXPIRES`.
+
+Every key on the list can sign any release, including one that drops the other keys, so a key is only added for
+someone trusted as much as the maintainer. A new maintainer runs `gen-key` on their own computer and sends only the
+printed public key line. It goes into `UPDATE_PUBKEYS` in a release signed with a key clients already trust, and
+releases signed with the new key install on clients from that release on.
 
 ## For the maintainer: releasing
 
@@ -105,7 +112,7 @@ After fixing the checks, go to **Actions → xpu-cuda-cpu-images → Run workflo
 Protects against: a compromised GitHub account/token, a malicious or mistaken commit to `main` or `release`, tampering of the
 download in transit. Pushing to the repo is no longer enough to deliver an in-app update.
 
-Does **not** protect against: theft of the private key *and* its passphrase; a malicious change that the
+Does **not** protect against: theft of a listed private key *and* its passphrase; a malicious change that a
 maintainer reviews carelessly and then signs; clients older than the first signed release (they still trust `main`
 until they update once); other code paths such as `install.sh` / `install.bat`.
 

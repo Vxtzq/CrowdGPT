@@ -151,6 +151,7 @@ VERSION_SIG_URL = VERSION_URL + ".sig"
 UPDATE_PUBKEYS = [
     "rVmzV5syTbiv3okEACObqUyZDNa1S5iWZHKpTJJs8kc=",
     "ZF5A5Wt9+Gwib8hlPYH0Uqxk+gdhmMadETKy+60NT5A=",
+    "Pzwy7vtJetOdHzJTejKQUjeI6PQd+2axbJUI0VD78fA=",
     "gkFAgImPNQ8FZqzsZKaPncdUpfmmsmxEpeaip9pThus=",
 ]
 
