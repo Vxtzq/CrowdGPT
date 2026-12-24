@@ -88,6 +88,7 @@ def _close_after_upload(api, window):
         if closing.is_set() or not upload._upload_active():
             return True
         closing.set()
+        log.info("[ui] Window close requested while upload is active; draining upload")
         threading.Thread(target=drain, daemon=True, name="close-after-upload").start()
         return False
     return on_closing
@@ -173,6 +174,14 @@ def run_gui(args):
             icon_kwargs = {}
     try: window.events.closing += _close_after_upload(api, window)
     except AttributeError: pass                # a pywebview without the event closes at once, as before
-    try: webviewlib.webview.start(debug=False, **icon_kwargs)
-    finally: dash_glue._dash_stop(api)            # the window is gone: stop both the overview dash and GPU box
+    exited_cleanly = False
+    try:
+        webviewlib.webview.start(debug=False, **icon_kwargs)
+        exited_cleanly = True
+    finally:
+        dash_glue._dash_stop(api)            # the window is gone: stop both the overview dash and GPU box
+        if exited_cleanly:
+            log.info("[ui] Desktop window closed normally")
+        else:
+            log.warning("[ui] Desktop window exited with an error")
     return 0
