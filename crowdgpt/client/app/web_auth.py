@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from crowdgpt.client.app import web_asgi
+from crowdgpt.client.app import web_asgi, web_config
 
 
 def _write_private(path, text):
@@ -45,10 +45,10 @@ def resolve_web_token(override, path):
     """The web UI token: the override, else the saved file, else a new one saved with mode 0600.
 
     An empty file counts as missing. Read errors other than a missing file propagate."""
-    if override: return override
+    if override: return web_config.validate_web_token_chars(override)
     try: saved = Path(path).read_text(encoding="utf-8").strip()
     except FileNotFoundError: saved = ""
-    if saved: return saved
+    if saved: return web_config.validate_web_token_chars(saved)
     token = secrets.token_urlsafe(32)
     _write_private(path, token + "\n")
     return token
@@ -76,11 +76,19 @@ def _cookie_value(raw, name):
         if k == name: return v
     return None
 
+def _safe_redirect_path(path):
+    """Local single-slash ASCII redirect target; falls back to '/' for unsafe paths."""
+    if (not isinstance(path, str) or not path.startswith("/") or path.startswith("//")
+            or "\\" in path or not path.isascii()
+            or any(ord(c) <= 0x20 or ord(c) >= 0x7F for c in path)):
+        return "/"
+    return path
+
 class _TokenGate:
     """ASGI middleware: every HTTP request but /healthz needs the token as a Bearer header, the cookie
     or ?token= (which sets the cookie and redirects). Others get the token page on / or a 401."""
     def __init__(self, app, token):
-        self.app, self.token = app, token
+        self.app, self.token = app, web_config.validate_web_token_chars(token)
 
     def _authorized(self, headers):
         """A matching Bearer header or cookie."""
@@ -95,7 +103,8 @@ class _TokenGate:
         if scope["method"] == "GET" and _token_matches((query.get("token") or [""])[0], self.token):
             # before the cookie check, so the token leaves the address bar even when the cookie is already set
             cookie = f"{WEB_AUTH_COOKIE}={self.token}; HttpOnly; SameSite=Strict; Path=/"
-            return await web_asgi._respond(send, 303, [(b"location", scope["path"].encode()), (b"set-cookie", cookie.encode())])
+            location = _safe_redirect_path(scope["path"])
+            return await web_asgi._respond(send, 303, [(b"location", location.encode("ascii")), (b"set-cookie", cookie.encode("ascii"))])
         if self._authorized({k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}):
             return await self.app(scope, receive, send)
         if scope["path"] == "/":
