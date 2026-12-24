@@ -61,7 +61,6 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 and (md.get("crossCheck") or {}).get("targetDeltaNetKernel") == "fla"):
             raise errors.CohortKernelAbort(f"Task {tid} still requires FLA after a kernel failure. Requesting a Torch task.")
         hb.tid = tid; iw = ie = None
-        sparse_delta._sparse_reset_feedback()
 
         # Fail fast if selected GPU has no matching kernels in installed PyTorch
         if device_state.train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
@@ -440,10 +439,18 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             "oomDownscales": int(batch_sizing._BS_STATE["downscales"]),
             **report_stats,
         }
+        _cc_cohort_size = (md.get("crossCheck") or {}).get("cohortSize")
+        _is_solo_task = (int(_cc_cohort_size) == 1) if _cc_cohort_size is not None else (not cohort_mode)
+        _ef_ctx = {
+            "is_solo": _is_solo_task,
+            "global_step": gs,
+            "model_version": str(md.get("modelVersion") or ""),
+        }
         try:
             with profiler.section("encode"):
                 delta_path, delta_size, meta = delta_encode.encode(
-                    model, iw, iew, {"taskId": tid, "loss": report_loss, "localSteps": micro_step, "tokensProcessed": tt}, submit_extra, emit)
+                    model, iw, iew, {"taskId": tid, "loss": report_loss, "localSteps": micro_step, "tokensProcessed": tt}, submit_extra, emit,
+                    error_feedback_ctx=_ef_ctx)
         finally: iw = None; model = None; iew = None; accel._clear_accel_cache(device_state.train_device)
 
         timing_handoff = upload._submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused

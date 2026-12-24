@@ -169,7 +169,19 @@ class ErrorFeedback:
         if dropped.numel() == 0:
             self.residual.pop(name, None)
             return
-        self.residual[name] = dropped.detach().to("cpu", self.dtype)
+        clean = torch.nan_to_num(dropped.detach(), nan=0.0, posinf=0.0, neginf=0.0)
+        self.residual[name] = clean.to("cpu", self.dtype)
+
+    def scale(self, factor: float) -> None:
+        """Decay every carried residual tensor in place by ``factor``."""
+        f = float(factor)
+        if f >= 1.0:
+            return
+        if f <= 0.0:
+            self.residual.clear()
+            return
+        for name, tensor in list(self.residual.items()):
+            self.residual[name] = (tensor.float() * f).to(self.dtype)
 
     def bytes(self) -> int:
         return int(sum(t.numel() * t.element_size() for t in self.residual.values()))
