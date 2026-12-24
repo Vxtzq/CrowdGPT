@@ -196,6 +196,12 @@ A release bumps `CLIENT_VERSION` in `client.py`, re-signs `docs/version.txt` wit
 
 Pull requests are welcome; [Contribute code](https://crowdgpt.net/docs/contribute-code/) describes the layout and the checks. A change that people will notice brings a short note in `changes/next/` ([changes/README.md](./changes/README.md)), which goes into [CHANGELOG.md](./CHANGELOG.md) and the [changelog page](https://www.crowdgpt.net/changelog/) when the next version is signed. Training data is added through pull requests as described in [docs/DATA.md](./docs/DATA.md). Report bugs with the issue template, including the client version and `logs/client.log`. Report security problems through GitHub's private vulnerability reporting, not in public issues. Questions go to [Discord](https://discord.gg/2Shwqj3Xpx).
 
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+Official Windows installer executables are built automatically on GitHub-hosted runners from `main` in this repository and signed through SignPath. See [docs/CODE_SIGNING_POLICY.md](./docs/CODE_SIGNING_POLICY.md) for team roles, build provenance, and privacy details.
+
 ## License
 
 GPL-3.0. See [LICENSE](./LICENSE).
