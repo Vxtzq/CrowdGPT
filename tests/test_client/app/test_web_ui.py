@@ -849,7 +849,9 @@ assert.equal(drawn, 1);
         self.assertRegex(_TEMPLATE, r"ev==='started'\)\{[^\n]*clearLiveLoss\?\.\(true\)")
         self.assertRegex(_TEMPLATE, r"ev==='stopped'\)\{[^\n]*clearLiveLoss\?\.\(true\)")
         self.assertIn("if(ev==='started'||ev==='stopped'){S.loss=[];S.stats=null;", _TEMPLATE)
-        self.assertIn("if(data==='idle'){S.loss=[];S.stats=null}", _TEMPLATE)
+        # Idle, and the steps before a new attempt trains, start the chart again.
+        self.assertIn("const fresh=data==='idle'||data==='waiting'||data==='downloading'||data==='preparing';"
+                      "if(fresh){S.loss=[];S.stats=null}", _TEMPLATE)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
