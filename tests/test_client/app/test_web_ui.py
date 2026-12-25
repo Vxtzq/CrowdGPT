@@ -465,8 +465,8 @@ for (const limit of ['32 microsteps', '30 min', 'Diagnostics stay local', '3 × 
 $('lab-consent').checked = true;
 labOptions();
 assert(!$('lab-run').disabled);
-for(const [phase,total,label] of [['baseline',32,'Memory · original'],['candidate',32,'Memory · alternative'],
-                                  ['tuned',40,'Async · tuned'],['fallback',40,'Async · retry on original plan']]){
+for(const [phase,total,label] of [['baseline',32,'Original memory plan'],['candidate',32,'Alternative memory plan'],
+                                  ['tuned',40,'Async (tuned)'],['fallback',40,'Async (retry on original plan)']]){
     labEvent({event:'stage', total, busy:true, case:'fla-tuned', phase});
     assert($('lab-stage').textContent.startsWith(label));
 }
