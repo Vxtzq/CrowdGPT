@@ -91,7 +91,7 @@ class _Repo(unittest.TestCase):
         return path
 
     def page(self, lang="en"):
-        return (self.root / "docs" / cl.LANGS[lang]["dir"] / "changelog" / "index.html").read_text()
+        return (self.root / "docs" / cl.LANGS[lang]["dir"] / "changelog" / "index.html").read_text(encoding="utf-8")
 
 
 class RepositoryFilesTest(unittest.TestCase):
@@ -311,6 +311,23 @@ class ServerTest(_Repo):
         self.assertIn('href="#client">Cliente</a>', pt)
         self.assertIn('href="#server">Servidor</a>', pt)
         self.assertEqual(cl.render(self.root), [])          # nothing left to change
+
+    def test_a_long_server_history_is_grouped_like_the_client(self):
+        self.server("# Changelog\n\n" + "".join(
+            f"## 3.{n} - 2026-12-{n + 1:02d}\n\n### Fixed\n- Fix {n} (#{100 + n}).\n\n" for n in range(23, -1, -1)))
+        cl.render(self.root)
+        en = self.page()
+        toc = en[en.index('<li class="rel-toc-server rel-toc-head rel-toc-label">Server</li>'):]
+        toc = toc[:toc.index("</ul>")]
+        items = toc.split("</li>")[1:-1]
+        self.assertEqual(len(items), 8 + 1 + 1, items)
+        self.assertEqual(items[0], '<li class="rel-toc-server"><a href="#server-v3-23">3.23, 24 Dec</a>')
+        self.assertEqual(items[7], '<li class="rel-toc-server"><a href="#server-v3-16">3.16, 17 Dec</a>')
+        self.assertEqual(items[8], '<li class="rel-toc-server rel-toc-head">Older')
+        self.assertEqual(items[9], '<li class="rel-toc-server"><a href="#server-v3-15">3.0 \u2013 3.15 '
+                                   '<span class="rel-toc-count">(16)</span></a>')
+        self.assertIn('<h2 id="server-v3-0">', en)            # every version still has its section
+        self.assertEqual(cl.render(self.root), [])
 
     def test_server_anchors_never_clash_with_client_ones(self):
         self.server(SERVER.replace("3.1", "4.31"))
