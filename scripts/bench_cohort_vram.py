@@ -89,7 +89,6 @@ def main():
     dtype = torch.bfloat16 if bf16 else None
     width = 2 if bf16 else 4
     u8 = args.optim == "adamw8bit"
-    forced = c.placement._cohort_predegrade(bs, estimate(sl, force_mode=args.optim))
     retries = 0
 
     def emit(kind, message):
@@ -98,7 +97,9 @@ def main():
             retries += 1
         print(message, flush=True)
 
-    offload = c.offload_plan.decide(backend, device, args.optim, bs, sl, width, emit)
+    model_cfg = {"architecture": "CrowdV17"} if v17 else None
+    offload = c.offload_plan.decide(backend, device, args.optim, bs, sl, width, emit, model_cfg=model_cfg)
+    forced = c.placement._cohort_predegrade(bs, estimate(sl, force_mode=args.optim, offload=offload))
     attention = c.kernel_select._select_attention(device, sl, (bf16, dtype), emit)
     opts = dict(bs=bs, sl=sl, u8_override=u8, act_bytes_override=width,
                 force_head_cpu=forced, optim_offload=offload)

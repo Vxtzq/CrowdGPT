@@ -41,10 +41,11 @@ def _bytes_per_block_params():
             + config.DIM * (config.N_KV_HEADS * config.HEAD_DIM) + config.DIM * config.DIM + config.DIM * 2
             + config.DIM * config.MLP_HIDDEN + config.DIM * config.MLP_HIDDEN + config.MLP_HIDDEN * config.DIM)
 
-def estimate_vram_bytes(bs, sl, u8):
+def estimate_vram_bytes(bs, sl, u8, offload=False):
     per_block = _bytes_per_block_params(); head_params = config.VOCAB_SIZE * config.DIM
-    head_bytes  = head_params * (4 + 4 + (2 if u8 else 8))
-    blocks = config.N_LAYERS * per_block; opt_state_per_param = 2 if u8 else 8
+    opt_state_per_param = 0 if offload else (2 if u8 else 8)
+    head_bytes  = head_params * (4 + 4 + opt_state_per_param)
+    blocks = config.N_LAYERS * per_block
     block_bytes = blocks * (4 + 4 + opt_state_per_param)
     act = config.N_LAYERS * bs * sl * config.DIM * 4 + bs * sl * (config.DIM * 12 + config.MLP_HIDDEN * 3) * 4; loss = bs * config.LOSS_CHUNK * config.VOCAB_SIZE * 4
     workspace = int(config.ALLOCATOR_RESERVE_GB * 1024**3)

@@ -38,6 +38,53 @@ class PlannerTest(unittest.TestCase):
         with mock.patch.object(client.placement, "_placement_budget_gb", return_value=4.88):
             self.assertIsNotNone(client.offload_plan._offload_placement_gain(CUDA, "CUDA", 2, 2048, 4))
 
+    def test_v17_12gb_offload_keeps_head_on_gpu_and_disables_serial_rows(self):
+        cfg = {
+            "architecture": "CrowdV17",
+            "dim": 1536,
+            "vocabSize": 65536,
+            "mlpHidden": 4352,
+            "numEntryLayers": 6,
+            "numCoreLayers": 8,
+            "numExitLayers": 6,
+            "numLoops": 2,
+            "engramBuckets": 0,
+            "chunkedCeTokens": 1024,
+        }
+        # Re-estimating with offload=True on a 12 GB (10.5 GiB usable) or 16 GB (13.0 GiB usable)
+        # CUDA card avoids pre-degrading the head and keeps parallel bs=2 without serial rows.
+        for ram_gb in (10.5, 13.0):
+            with self.subTest(ram_gb=ram_gb), \
+                 mock.patch.object(client.device_state, "train_backend", "CUDA"), \
+                 mock.patch.dict(client.device_state.memory_config, {"ram_gb": ram_gb, "unified": False}):
+                std_est = client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, offload=False)
+                off_est = client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, offload=True)
+                self.assertEqual(std_est, 1)
+                self.assertGreaterEqual(off_est, 2)
+                forced = client.placement._cohort_predegrade(2, off_est)
+                self.assertFalse(forced)
+                head_gpu, gpu_layers, loss_chunk = client.crowd_v17._v17_plan_placement(
+                    cfg, CUDA, "CUDA", client.placement._placement_budget_gb(), bs=2, sl=4096, u8=False, act_bytes=4, offload=True,
+                )
+                self.assertTrue(head_gpu)
+                self.assertEqual(gpu_layers, 20)
+                self.assertEqual(loss_chunk, 1024)
+        # Verify CrowdV17 honors force_head_cpu=False + optim_offload=True without enabling serial_cohort_rows.
+        small_cfg = {**cfg, "dim": 64, "vocabSize": 128, "mlpHidden": 128, "nHeads": 4, "nKvHeads": 2, "headDim": 16,
+                     "numEntryLayers": 1, "numCoreLayers": 1, "numExitLayers": 1, "numLoops": 1, "maxLoops": 1}
+        with mock.patch.object(client.crowd_v17, "_v17_plan_placement", return_value=(True, 3, 1024)), \
+             mock.patch.object(client.device_state, "train_backend", "CUDA"), \
+             mock.patch.dict(client.device_state.memory_config, {"ram_gb": 10.5, "unified": False}):
+            model = client.crowd_v17.CrowdV17(
+                "CUDA", torch.device("meta"), model_cfg=small_cfg, bs=2, sl=4096,
+                u8_override=False, act_bytes_override=4, force_head_cpu=False,
+                optim_offload=True, deltanet_kernel="torch",
+            )
+        self.assertTrue(model.head_on_gpu)
+        self.assertTrue(model.optim_offload)
+        self.assertFalse(model.serial_cohort_rows)
+        self.assertEqual(model.loss_chunk_hint, 1024)
+
 
 class ModeTest(unittest.TestCase):
     def test_mode_parsing(self):
