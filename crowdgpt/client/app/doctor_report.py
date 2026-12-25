@@ -126,28 +126,45 @@ def _doctor_collect_report(args):
         device = torch.device("cpu")
 
     old_backend, old_device = device_state.train_backend, device_state.train_device
+    old_mem = dict(device_state.memory_config)
+    old_bnb = optim_capability._BNB_SELFTEST
+    old_mps_8bit = optim_capability._MPS_8BIT_SELFTEST
+    batch_size = None
+    memory_budget_gb = None
+    predicted_optim = None
+    self_test = None
     try:
         device_state.train_backend, device_state.train_device = selected.upper(), device
-        vram_budget.auto_detect_vram_budget()
-        device_state.memory_config["auto_gb"] = device_state.memory_config["ram_gb"]
-        vram_budget.apply_vram_override(getattr(args, "vram_gb", 0.0) or 0.0)
-    except Exception as exc:
-        _doctor_add(checks, "Backend", "memory", "warn", f"could not estimate memory budget: {type(exc).__name__}: {exc}")
+        try:
+            vram_budget.auto_detect_vram_budget()
+            device_state.memory_config["auto_gb"] = device_state.memory_config["ram_gb"]
+            vram_budget.apply_vram_override(getattr(args, "vram_gb", 0.0) or 0.0)
+        except Exception as exc:
+            _doctor_add(checks, "Backend", "memory", "warn", f"could not estimate memory budget: {type(exc).__name__}: {exc}")
+
+        memory_budget_gb = device_state.memory_config.get("ram_gb")
+        _doctor_add(checks, "Backend", "selected", "ok" if selected in available_names else "fail", f"{selected} on {device or 'directml'}")
+        _doctor_add(checks, "Backend", "budget", "ok", f"{(memory_budget_gb or 0.0):.2f} GB")
+        # Run the child self-test before batch sizing / optimizer prediction so _BNB_SELFTEST
+        # comes from the child process and never executes an inline GPU 8-bit probe here.
+        self_test = doctor_probes._doctor_self_test(device, selected.upper())
+        if self_test.get("bnb8") is not None:
+            optim_capability._BNB_SELFTEST = bool(self_test["bnb8"])   # the child's verdict: no 8-bit test in this process
+        elif selected in ("cuda", "rocm") and optim_capability._BNB_SELFTEST is None:
+            optim_capability._BNB_SELFTEST = False
+        try:
+            batch_size = batch_sizing.recommend_batch_size(config.MAX_SEQ_LEN)
+            _doctor_add(checks, "Backend", "batch-size", "ok" if batch_size else "warn", f"{batch_size} sequences of {config.MAX_SEQ_LEN} tokens")
+        except Exception as exc:
+            _doctor_add(checks, "Backend", "batch-size", "warn", f"could not estimate: {type(exc).__name__}: {exc}")
+        predicted_optim = optim_capability._predict_optim(selected.upper())
+        _doctor_add(checks, "Backend", "optimizer", "ok", predicted_optim)
     finally:
         device_state.train_backend, device_state.train_device = old_backend, old_device
-
-    _doctor_add(checks, "Backend", "selected", "ok" if selected in available_names else "fail", f"{selected} on {device or 'directml'}")
-    _doctor_add(checks, "Backend", "budget", "ok", f"{device_state.memory_config.get('ram_gb', 0.0):.2f} GB")
-    batch_size = None
-    try:
-        batch_size = batch_sizing.recommend_batch_size(config.MAX_SEQ_LEN)
-        _doctor_add(checks, "Backend", "batch-size", "ok" if batch_size else "warn", f"{batch_size} sequences of {config.MAX_SEQ_LEN} tokens")
-    except Exception as exc:
-        _doctor_add(checks, "Backend", "batch-size", "warn", f"could not estimate: {type(exc).__name__}: {exc}")
-    self_test = doctor_probes._doctor_self_test(device, selected.upper())
-    if self_test.get("bnb8") is not None:
-        optim_capability._BNB_SELFTEST = bool(self_test["bnb8"])   # the child's verdict: no 8-bit test in this process
-    _doctor_add(checks, "Backend", "optimizer", "ok", optim_capability._predict_optim(selected.upper()))
+        device_state.memory_config.clear()
+        device_state.memory_config.update(old_mem)
+        optim_capability._BNB_SELFTEST = old_bnb
+        optim_capability._MPS_8BIT_SELFTEST = old_mps_8bit
 
     session, token = doctor_probes._doctor_session_probe()
     if session["present"]:
@@ -175,7 +192,7 @@ def _doctor_collect_report(args):
         elif update["html_matches"] is True:
             _doctor_add(checks, "Updates", "client.html", "ok", "matches the signed release manifest")
 
-    hf = doctor_probes._doctor_http_probe(f"https://huggingface.co/api/models/{config.HF_MODEL_REPO_ID}")
+    hf = doctor_probes._doctor_http_probe(f"{config.MODELDATA_ENDPOINT}/api/models/{config.HF_MODEL_REPO_ID}")
     _doctor_add(checks, "Network", "hugging-face", "ok" if hf["ok"] else ("fail" if hf.get("tls") else "warn"),
                 f"HTTP {hf['status']} in {hf['ms']} ms" if hf["status"] else hf["error"])
     target = args.server.rstrip("/")
@@ -213,9 +230,9 @@ def _doctor_collect_report(args):
             "selected": selected,
             "device": str(device) if device is not None else "directml",
             "gpus": gpus,
-            "memory_budget_gb": device_state.memory_config.get("ram_gb"),
+            "memory_budget_gb": memory_budget_gb,
             "batch_size": batch_size,
-            "optimizer": optim_capability._predict_optim(selected.upper()),
+            "optimizer": predicted_optim,
         },
         "session": session,
         "update": update,
