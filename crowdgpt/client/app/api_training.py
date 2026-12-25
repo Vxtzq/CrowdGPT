@@ -18,6 +18,23 @@ class TrainingControl:
             self._activity_monitor = None
 
     def start(self):
+        lab = getattr(self, "_lab", None)
+        if lab is None:
+            return self._start_training()
+        with lab.lock:
+            if lab.busy() or lab.closing:
+                self.emit("log", "Cancel the SENECA job before starting training.")
+                self.emit("start_refused", {})
+                return
+            return self._start_training()
+
+    def _desktop_rounds(self):
+        try:
+            self._rs()
+        finally:
+            self._lab.training_ended()
+
+    def _start_training(self):
         if self.thread and self.thread.is_alive():
             if self.stop_event.is_set():
                 self.emit('log', "Previous run is still shutting down — press Start again in a moment."); self.emit('start_refused', {})
@@ -32,11 +49,13 @@ class TrainingControl:
         if autopause._activity_pause_enabled():
             self._activity_monitor = autopause.UserActivityMonitor(self.stop_event, self.emit)
             self._activity_monitor.start()
-        self.thread = threading.Thread(target=self._rs, daemon=True)
+        self.thread = threading.Thread(target=self._desktop_rounds if getattr(self,"_lab",None) else self._rs, daemon=True)
         self.thread.start()
         self.emit('started', {})
 
     def stop(self):
+        if getattr(self,"_lab",None):
+            self._lab.abort()
         self.stop_event.set()
         _sac = getattr(self, "stop_after_current_event", None)
         if _sac is not None: _sac.clear()
@@ -44,6 +63,8 @@ class TrainingControl:
         self.emit('stopped', {})
     def _restart_training(self):
         """Stop the current run and start a fresh one after a mid-run backend change."""
+        if getattr(self,"_lab",None):
+            self._lab.abort()
         t = getattr(self, "thread", None)
         if t is None or not t.is_alive():
             self.start(); return
@@ -62,6 +83,12 @@ class TrainingControl:
         """Toggle 'stop after the current task': set/clear the deferred flag the
         round loop checks between tasks. Never touches stop_event, so the
         current round trains and uploads normally."""
+        lab = getattr(self, "_lab", None)
+        if lab and lab.busy():
+            owned = lab.owns_stop
+            lab.abort()
+            if owned:
+                return
         ev = getattr(self, "stop_after_current_event", None)
         if ev is None:
             self.stop_after_current_event = ev = threading.Event()
@@ -151,7 +178,7 @@ class TrainingControl:
                 self.auth_token = None; self.emit('status', 'idle'); self.emit('log', "🔒 Session expired — please log in again.")
                 try: storage.AUTH_TOKEN_FILE.unlink(missing_ok=True)
                 except Exception: pass
-                self.emit('logged_out', {}); break
+                self.emit('logged_out', {}); return
             except errors.CoordinatorRejected as e:
                 if e.status == 426:
                     self.emit('log', f"⛔ This client version is no longer accepted ({e}). Training stopped — checking for an update; if none installs, update the client and press Start again.")
@@ -175,7 +202,7 @@ class TrainingControl:
                 self.emit('status', 'idle')
                 return
             except errors.ArchIncompatible as e:
-                self.emit('status', 'idle'); self.emit('log', f"⛔ Cannot train: {e}. Fix the PyTorch/GPU mismatch above, or pick a different GPU/backend, then press Start again."); break
+                self.emit('status', 'idle'); self.emit('log', f"⛔ Cannot train: {e}. Fix the PyTorch/GPU mismatch above, or pick a different GPU/backend, then press Start again."); return
             except KeyboardInterrupt: self.stop_event.set(); break
             except Exception as e:
                 import traceback; tb = traceback.format_exc()
@@ -197,6 +224,8 @@ class TrainingControl:
             self.emit('status', 'waiting')
             self.emit('log', "↻ Restarting training with the new backend…")
             return
+        if getattr(self,"_lab",None) and pending() and not fails:
+            self._lab.boundary = True
         monitor = getattr(self, "_activity_monitor", None)
         paused = monitor is not None and monitor._fired        # it sets stop_event too, and has logged its reason
         by_user = not paused and (self.stop_event.is_set() or pending())

@@ -40,6 +40,8 @@ class AccountActions:
         self.emit('login_success', {'username': 'anonymous'})
 
     def logout(self):
+        if getattr(self,"_lab",None):
+            self._lab.abort()
         self.stop_event.set()                                      # stops training after the current step; a new login can't start until it has ended
         _sac = getattr(self, "stop_after_current_event", None)
         if _sac is not None: _sac.clear()

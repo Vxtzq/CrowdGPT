@@ -22,12 +22,16 @@ class UpdateActions:
         if not saved: return
         self.emit('log', f"Update policy: {saved}")
         self.emit('update_policy', {"mode": update_policy._update_mode(), "current": launcher.CLIENT_VERSION})
+        if getattr(self, "_lab", None) and self._lab.busy(): return
         if saved != "off" and not (self.thread is not None and self.thread.is_alive()):
             threading.Thread(target=lambda: self._check_updates_between_rounds(), daemon=True, name="update-check").start()
 
     def update_now(self):
         """'Update now' from the notice: idle -> install and restart; training -> install at the end of the round."""
         if self.no_update:
+            return
+        if getattr(self, "_lab", None) and self._lab.busy():
+            self.emit("log", "Wait for SENECA to finish before updating.")
             return
         training = self.thread is not None and self.thread.is_alive()
         if training:
@@ -57,6 +61,8 @@ class UpdateActions:
         The outcome is the `repair_result` event; the lines of the repair go to the log."""
         def refuse(code, text):
             self.emit('repair_result', {"ok": False, "code": code}); self.emit('log', text)
+        if getattr(self, "_lab", None) and self._lab.busy():
+            return refuse("training", "Cancel the SENECA job before repairing.")
         if self.no_update:
             return refuse('managed', "Repair is not available here: the launcher manages this install's files.")
         if self.thread is not None and self.thread.is_alive():
