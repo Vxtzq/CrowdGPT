@@ -817,6 +817,7 @@ async function forward(kernels, weights, opts = {}) {
   const [cos, sin] = ropeTablesV17(kernels, hd, seq, cfg.ropeTheta || 50000)
   const eps = cfg.rmsNormEps || 1e-6
   let v0 = null
+  let xEntry = null
   const pushLayer = (kind, index, lp) => {
     if (!cache) return null
     const lc = { kind, index, lp, x0: x, deltaCkpts: null }
@@ -862,6 +863,7 @@ async function forward(kernels, weights, opts = {}) {
     const proj = await kernels.matmulBf16B(attended, modelStore.viewModel(prefix + 'o_proj.weight'), tokens, dim, inner, { transposeB: true })
     attended.destroy()
     const x1 = await kernels.add(x0, proj); proj.destroy()
+    if (!cache && x0 !== xEntry) x0.destroy()
     const s2 = (loopIdx >= 0 && cfg.useLoopFilm) ? await loopFilmGamma(kernels, modelStore, prefix + 'norm2.weight', prefix + 'loop_film_mlp', loopIdx, dim, cfg.maxLoops) : null
     const g2 = s2 || await normGamma(kernels, modelStore, prefix + 'norm2.weight', dim)
     const h2 = await kernels.v17RmsNorm(x1, g2, tokens, dim, eps)
@@ -907,6 +909,7 @@ async function forward(kernels, weights, opts = {}) {
     const proj = await kernels.matmulBf16B(mul, modelStore.viewModel(prefix + 'deltanet.proj.weight'), tokens, dim, inner, { transposeB: true })
     mul.destroy()
     const xattn = await kernels.add(x0, proj); proj.destroy()
+    if (!cache && x0 !== xEntry) x0.destroy()
     const s2 = (loopIdx >= 0 && cfg.useLoopFilm) ? await loopFilmGamma(kernels, modelStore, prefix + 'norm2.weight', prefix + 'loop_film_mlp', loopIdx, dim, cfg.maxLoops) : null
     const g2 = s2 || await normGamma(kernels, modelStore, prefix + 'norm2.weight', dim)
     const h2 = await kernels.v17RmsNorm(xattn, g2, tokens, dim, eps)
@@ -953,7 +956,7 @@ async function forward(kernels, weights, opts = {}) {
     cache.v0 = v0; cache.x_entry = x; cache._alive.push(x)
     if (v0) cache._alive.push(v0)
   }
-  const xEntry = x
+  xEntry = x
   const loopAlphaRaw = await readBf16Values(kernels, modelStore, 'loop_cond.loop_alpha', [cfg.maxLoops])
   const loopEmbFull = await vecF32(kernels, modelStore, 'loop_cond.loop_emb', cfg.maxLoops * dim)
   for (let lp = 0; lp < cfg.numLoops; lp++) {

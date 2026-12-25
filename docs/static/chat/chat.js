@@ -173,6 +173,7 @@ const chipEl = $('#chat-chip')
 const chipTextEl = $('#chat-chip-text')
 const noteEl = $('#chat-note')
 const emptyEl = $('#chat-empty')
+const cardEl = $('.chat-card')
 
 const state = {
   detected: null,
@@ -208,6 +209,18 @@ function setStatus(text, pct) {
   }
 }
 function setNote(text) { if (noteEl) noteEl.textContent = text }
+
+function fitChatCard() {
+  if (!cardEl) return
+  const top = cardEl.getBoundingClientRect().top + window.scrollY
+  const headerH = cardEl.querySelector('.chat-top')?.offsetHeight || 0
+  const formH = cardEl.querySelector('.chat-form')?.offsetHeight || 0
+  const usableMin = headerH + formH + 140
+  const available = window.innerHeight - top - 16
+  const h = Math.max(usableMin, Math.min(820, Math.floor(available)))
+  cardEl.style.height = h + 'px'
+  cardEl.style.minHeight = '0'
+}
 
 function updateComposer() {
   const hasText = inputEl.value.trim().length > 0
@@ -761,6 +774,10 @@ window.CrowdGPTWebChat = { state, submitPrompt, clearChat }
 
 setChip('checking')
 updateComposer()
+fitChatCard()
+requestAnimationFrame(fitChatCard)
+window.addEventListener('resize', fitChatCard)
+if (document.fonts?.ready) document.fonts.ready.then(fitChatCard).catch(() => {})
 detectBackend().then((b) => {
   state.detected = b
   setChip(b)
