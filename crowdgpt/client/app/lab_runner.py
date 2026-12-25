@@ -15,13 +15,26 @@ import urllib.request
 import zipfile
 
 # Roll this pin only through the usual signed CrowdGPT release process.
-URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.7.1/SENECA-Lab.zip"
-DIGEST = "a4b7dbfa1f7cc18fcd2d37218157748f90f227f774ed1a2f70322e4f58e0f804"
+URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.9/SENECA-Lab.zip"
+DIGEST = "b15e634fa3c73f89c7d24db85a0b2f7ec9b3fb180591a4fb5f0db824ae4aadd2"
 MAXIMUM = 8 * 1024**2
-MODES = ("speed", "pilot", "receipt", "reference")
+ASYNC = ("pilot", "pilot_direct", "pilot_optimize")
+MODES = ("speed", *ASYNC, "receipt", "reference")
 EVENTS = ("setup", "download", "stage", "progress", "result", "skipped", "submitted", "full_checks", "upload",
           "offer","installing","torch_only","recommended","checks","checks_unavailable","no_runtime",
-          "incomplete", "saved", "done", "cancelled", "unavailable", "failed")
+          "session", "verification", "finishing", "paused", "enrollment_limit",
+          "incomplete", "saved", "done", "cancelled", "unavailable", "profile_failed", "failed")
+
+
+def preferred_startup():
+    try:
+        with (Path.home()/".cache"/"crowdgpt-lab"/"startup.txt").open(encoding="ascii") as f:
+            mode = f.read(32)
+        if mode in ASYNC:
+            return mode
+    except (OSError, UnicodeError):
+        pass
+    return "pilot"
 
 
 def environment(vram_gb=0):
@@ -90,7 +103,7 @@ def message(line):
     if not isinstance(data, dict) or data.get("event") not in EVENTS:
         return None
     clean = {"event": data["event"]}
-    for key in ("speed","reserved","loss","steps","total","lag","weight","failed","pending","space","cosine","ratio","accepted","rejected","delayed"):
+    for key in ("speed","reserved","loss","steps","total","lag","weight","failed","pending","space","cosine","ratio","accepted","rejected","delayed","session","eta"):
         value = data.get(key)
         low, high = (-1,1) if key=="cosine" else (0,1e9)
         if type(value) in (float,int) and math.isfinite(value) and low <= value <= high:
@@ -139,8 +152,9 @@ def terminate(proc):
             proc.wait(timeout=10)
 
 
-def run(mode, minutes, cancel, notify, vram_gb=0, replies=None):
-    if mode not in MODES or type(minutes) is not int or not 1 <= minutes <= 1440:
+def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False):
+    if (mode not in MODES or type(minutes) is not int or not 1 <= minutes <= 1440
+            or type(repeat) is not bool or (repeat and mode not in ASYNC)):
         raise ValueError("Invalid lab request")
     cache = Path.home()/".cache"/"crowdgpt-lab"
     cache.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -163,13 +177,21 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None):
             check()
             entry = package(Path(tmp),cache,check)
             check()
+            if mode in ASYNC:
+                # Only the startup profile persists. No enrollment or restart permissions.
+                try:
+                    choice = Path(tmp)/"startup.txt"
+                    choice.write_text(mode,encoding="ascii")
+                    choice.replace(cache/"startup.txt")
+                except OSError:
+                    pass
             setup = "ask" if replies is not None and mode!="receipt" else "existing"
             cmd = [sys.executable,"-I","-B","-u","-X","utf8"]
             if mode == "reference":
                 cmd.extend([str(Path(__file__).with_name("lab_reference.py").resolve()), str(entry), setup])
             else:
                 cmd.extend([str(entry), "--desktop", "pilot_receipt" if mode=="receipt" else mode,
-                            setup, "consent-v1"])
+                            setup, "repeat-v1" if repeat else "consent-v1"])
             with subprocess.Popen(cmd,cwd=entry.parent,env=environment(vram_gb),stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                                   start_new_session=os.name!="nt",
@@ -200,16 +222,17 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None):
                     while proc.poll() is None:
                         check()
                         if replies is not None and not replies.empty():
-                            proc.stdin.write(b'y' if replies.get_nowait() else b'n')
+                            response = replies.get_nowait()
+                            proc.stdin.write(b's' if response == b's' else b'y' if response is True else b'n')
                             proc.stdin.flush()
                         cancel.wait(.25)
                 finally:
                     terminate(proc)
                     reader.join(timeout=3)
                 check()
-                if last and last[0] in ("unavailable","incomplete","cancelled","no_runtime"):
+                if last and last[0] in ("unavailable","incomplete","cancelled","no_runtime","profile_failed","enrollment_limit"):
                     return last[0]
-                if proc.returncode==0 and last and last[0] in ("done","saved"):
+                if proc.returncode==0 and last and last[0] in ("done","saved","paused"):
                     return last[0]
                 return "failed"
     except InterruptedError:

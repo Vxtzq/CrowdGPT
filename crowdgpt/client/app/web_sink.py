@@ -87,18 +87,21 @@ class WebSink:
     def _remember(self, ev, frame, data):
         if ev == "logged_out" or (ev == "lab" and "mode" in data):
             self._lab_results.clear()
-            for name in ("lab_job", "lab_stage", "lab_report", "lab"):
+            for name in ("lab_job", "lab_stage", "lab_report", "lab", "lab_session", "lab_verification"):
                 self._state.pop(name, None)
         if ev == "lab":
             # Keep each frame in only one slot. A newer event supersedes
             # any outstanding choice, including when another tab answered.
-            self._state.pop("lab", None)
             kind = data.get("event")
+            if kind != "verification":
+                self._state.pop("lab", None)
             if kind in ("result", "skipped"):
                 self._lab_results.append((self._seq, frame))
             else:
                 group = "lab"
                 if "mode" in data: group = "lab_job"
+                elif kind == "session": group = "lab_session"
+                elif kind == "verification": group = "lab_verification"
                 elif kind == "stage": group = "lab_stage"
                 elif kind in ("recommended", "submitted", "full_checks", "checks_unavailable"):
                     group = "lab_report"

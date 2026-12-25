@@ -461,20 +461,33 @@ $('lab-async').checked = true;
 labOptions();
 assert(!$('lab-consent-label').hidden && $('lab-run').disabled);
 const terms = $('lab-sharing').textContent;
-for (const limit of ['32 microsteps', '30 min', 'Diagnostics stay local', '3 × 40', '14 GiB', '340 MB', '11.3 GB']) assert(terms.includes(limit));
+for (const limit of ['Diagnostics stay local', '3 × 40', '14 GiB', '340 MB', '11.3 GB']) assert(terms.includes(limit));
+assert.match($('lab-details').textContent,/16-microstep/);
+$('lab-startup').value='pilot_optimize';
+labOptions();
+for (const limit of ['32 microsteps', '30 min']) assert($('lab-details').textContent.includes(limit));
 $('lab-consent').checked = true;
 labOptions();
 assert(!$('lab-run').disabled);
-for(const [phase,total,label] of [['baseline',32,'Memory · original'],['candidate',32,'Memory · alternative'],
-                                  ['tuned',40,'Async · tuned'],['fallback',40,'Async · retry on original plan']]){
+for(const [phase,total,label] of [['baseline',32,'Original memory plan'],['candidate',32,'Alternative memory plan'],
+                                  ['tuned',40,'Async (tuned)'],['fallback',40,'Async (retry on original plan)']]){
     labEvent({event:'stage', total, busy:true, case:'fla-tuned', phase});
     assert($('lab-stage').textContent.startsWith(label));
 }
 labEvent({event:'stage', total:40, busy:true, case:'fla-tuned'});
 assert.match($('lab-stage').textContent, /Async/);
+labEvent({event:'session', busy:true, session:2,steps:1,total:3,eta:240});
+assert($('lab-session').textContent.startsWith('Session 2 / Block 2 of 3, ~4 min'));
+assert(!$('lab-finish').hidden);
 labEvent({event:'progress', steps:20, total:40, busy:true});
+assert.match($('lab-session').textContent,/3 min/);
+labEvent({event:'verification', busy:true, total:3,accepted:1,phase:'ARP'});
+assert.equal($('lab-verified').textContent,'1 of 3 verified. 1 passed, 2 mismatched, 3 pending');
 assert.equal($('lab-progress').value, 0.5);
+labEvent({event:'finishing',busy:true});
+assert($('lab-finish').disabled);
 labEvent({event:'done', busy:false});
+assert($('lab-finish').hidden && !$('lab-repeat').checked);
 assert(!$('lab-consent').checked && $('lab-run').disabled);
 """
         result = _node_eval(setup + source + script)
@@ -665,8 +678,28 @@ change('lab-async', true);
 assert(run.disabled && !$('lab-consent').checked && $('lab-reference-label').hidden);
 assert.match($('lab-sharing').textContent, /340 MB/);
 assert.doesNotMatch($('lab-sharing').textContent, /170 MB/);
+assert.equal($('lab-startup').value,'pilot');
+assert(!$('lab-startup-wrap').hidden);
+for(const mode of ['pilot_direct','pilot_optimize','pilot']){
+    change('lab-consent',true);
+    $('lab-startup').value=mode;
+    change('lab-startup',false);
+    assert(run.disabled && !$('lab-consent').checked);
+    if(mode==='pilot_direct') assert.match($('lab-details').textContent,/Skip all benchmarks/);
+    change('lab-consent',true);
+    run.onclick();
+    assert.deepEqual(calls.pop(),['lab_queue',mode,'now',120,false,true]);
+}
+change('lab-repeat',true);
+assert(run.disabled && !$('lab-consent').checked);
+assert.match($('lab-sharing').textContent,/per session/);
+change('lab-consent',true);
+run.onclick();
+assert.deepEqual(calls.pop(),['lab_queue','pilot','now',120,false,true,true]);
 change('lab-consent', true);
 change('lab-async', false);
+assert($('lab-repeat-label').hidden && !$('lab-repeat').checked);
+assert($('lab-startup-wrap').hidden);
 assert(!$('lab-reference').checked && !$('lab-consent').checked);
 change('lab-reference', true);
 assert(run.disabled);

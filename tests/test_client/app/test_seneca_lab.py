@@ -45,10 +45,35 @@ class LabTests(unittest.TestCase):
         self.assertFalse(any(k.startswith('lab_') for k in web_app.WEB_API_METHODS))
         for mode,minutes,consent in [('speed',60,False),('unknown',60,True),('pilot',0,True),
                 ('pilot',True,True),('pilot',60,False),('controls',60,True),('all',60,True),
+                ('pilot_direct',60,False),('pilot_optimize',60,False),('pilot_unknown',60,True),
                 ('reference',60,False),('reference',60,1),('reference',0,True)]:
             self.api.lab_queue(mode,'now',minutes,False,consent)
             self.assertFalse(self.job.busy())
         self.run_lab.assert_not_called()
+
+    def test_repeat_is_async_only_and_graceful_stop_never_restarts_training(self):
+        for mode,repeat in [('speed',True),('reference',True),('receipt',True),('pilot',1)]:
+            self.api.lab_queue(mode,'now',60,False,True,repeat)
+        self.run_lab.assert_not_called()
+        self.running()
+        self.api.start = mock.Mock()
+        signal = threading.Event()
+        def fake(mode,minutes,cancel,notify,**kwargs):
+            signal.set()
+            return 'done' if kwargs['replies'].get(timeout=4)==b's' else 'failed'
+        self.run_lab.side_effect = fake
+        self.api.lab_queue('pilot_direct','after',60,True,True,True)
+        self.job.boundary = True
+        self.job.training_ended()
+        self.assertTrue(signal.wait(3))
+        self.api.lab_finish_block()
+        self.api.lab_finish_block()
+        self.wait()
+        self.assertTrue(self.run_lab.call_args.kwargs['repeat'])
+        self.assertTrue(self.job.replies.empty())
+        self.assertFalse(self.job.cancel.is_set())
+        self.assertEqual(self.job.state['event'],'paused')
+        self.api.start.assert_not_called()
 
     def test_reference_needs_consent_and_can_wait_for_a_safe_boundary(self):
         self.running()
@@ -168,6 +193,19 @@ class LabTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
+    def test_async_startup_reaches_the_pinned_launcher(self):
+        for mode in ('pilot','pilot_direct','pilot_optimize'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                script = root/'child.py'
+                script.write_text(
+                    f"import sys\nassert sys.argv[1:]==['--desktop','{mode}','existing','consent-v1']\n"
+                    "print('LAB {\"event\":\"done\"}',flush=True)\n", encoding='ascii')
+                with mock.patch.object(Path,'home',return_value=root), \
+                        mock.patch.object(lab_runner,'package',return_value=script):
+                    self.assertEqual(lab_runner.run(mode,1,threading.Event(),lambda _:None),'done')
+                    self.assertEqual(lab_runner.preferred_startup(),mode)
+
     def test_reference_uses_private_folders_and_preserves_stage_lengths(self):
         # Simulate the pinned kit in the real isolated subprocess. No network or GPU.
         with tempfile.TemporaryDirectory() as work:
@@ -231,6 +269,28 @@ def main(app, args):
                 with mock.patch.object(Path,'home',return_value=root), \
                         mock.patch.object(lab_runner,'package',return_value=script):
                     self.assertEqual(lab_runner.run('speed',1,threading.Event(),notify,replies=replies),'done')
+
+    def test_repeat_consent_and_stop_reach_child_without_eof(self):
+        import queue
+        replies = queue.Queue()
+        def notify(row):
+            if row['event']=='session':
+                replies.put(b's')
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            script = root/'child.py'
+            script.write_text(
+                "import sys,os\nassert sys.argv[1:]==['--desktop','pilot_direct','ask','repeat-v1']\n"
+                "print('LAB {\"event\":\"session\",\"session\":1}',flush=True)\n"
+                "assert os.read(0,1)==b's'\n"
+                "print('LAB {\"event\":\"paused\"}',flush=True)\n", encoding='ascii')
+            with mock.patch.object(Path,'home',return_value=root), \
+                    mock.patch.object(lab_runner,'package',return_value=script):
+                result = lab_runner.run('pilot_direct',1,threading.Event(),notify,replies=replies,repeat=True)
+                self.assertEqual(result,'paused')
+                self.assertEqual(lab_runner.preferred_startup(),'pilot_direct')
+                (root/'.cache/crowdgpt-lab/startup.txt').write_text('repeat-v1')
+                self.assertEqual(lab_runner.preferred_startup(),'pilot')
 
     def test_archive_must_match_pin_and_stay_under_root(self):
         with tempfile.TemporaryDirectory() as work:

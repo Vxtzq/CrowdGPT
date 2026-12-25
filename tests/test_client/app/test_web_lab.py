@@ -39,7 +39,7 @@ class WebLab(unittest.TestCase):
         guarded = self.browser(self.token)
         self.api._lab = None
         no_runner = self.browser(self.token)
-        for action in ("lab_queue", "lab_setup_answer", "lab_cancel"):
+        for action in ("lab_queue", "lab_setup_answer", "lab_cancel", "lab_finish_block"):
             path = "/api/" + action
             self.assertEqual(public.post(path, json=[]).status_code, 404)
             self.assertEqual(guarded.post(path, json=[]).status_code, 401)
@@ -58,6 +58,21 @@ class WebLab(unittest.TestCase):
         self.assertEqual(c.post(path, json=[], headers={"Origin": "https://example.org"}).status_code, 403)
         self.assertEqual(c.post(path, json=["pilot"]).status_code, 400)
         self.run_lab.assert_not_called()
+
+    def test_async_startup_choice_requires_consent_and_reaches_host(self):
+        c = self.browser(self.token)
+        c.headers["Authorization"] = "Bearer " + self.token
+        for mode in ("pilot_direct", "pilot_optimize"):
+            self.run_lab.reset_mock()
+            args = [mode, "now", 30, False]
+            c.post("/api/lab_queue", json=args+[False])
+            self.run_lab.assert_not_called()
+            self.assertEqual(c.post("/api/lab_queue", json=args+[True]).status_code, 204)
+            worker = self.job.worker
+            if worker:
+                worker.join(3)
+            self.run_lab.assert_called_once()
+            self.assertEqual(self.run_lab.call_args.args[:2], (mode, 30))
 
     def test_consent_and_one_setup_answer_across_tabs(self):
         c = self.browser(self.token)
@@ -115,6 +130,15 @@ class LabReplay(unittest.TestCase):
         emit("done")
         self.assertEqual(events(), ["starting", "result", "stage", "skipped", "recommended", "done"])
         self.assertEqual(events(8), ["recommended", "done"])
+        emit("starting", mode="pilot", repeat=True)
+        emit("session")
+        emit("stage")
+        emit("progress")
+        emit("verification")
+        self.assertEqual(events(), ["starting", "session", "stage", "progress", "verification"])
+        emit("finishing")
+        emit("verification")
+        self.assertEqual(events(), ["starting", "session", "stage", "finishing", "verification"])
         emit("starting", mode="receipt")
         emit("full_checks")
         emit("done")
