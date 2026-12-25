@@ -1633,14 +1633,13 @@ function labOptions(){
   $('lab-details').textContent=local?'Find a fast setting that fits your GPU memory. Results stay on this computer.':
     'Train three short blocks. A lab GPU repeats each block. Only matching updates reach the test model. You can close the app after upload.';
   $('lab-consent-label').hidden=local;
+  $('lab-sharing').textContent='Share my profile and compressed updates with SENECA. Other testers can download verified updates. Allow up to 340 MB up and 570 MB down, plus initial setup.';
+  $('lab-options-label').textContent=when.selectedOptions[0].text+' · '+budget.selectedOptions[0].text+'/month';
+  $('lab-refresh').hidden=test!=='pilot'||labBusy||labActive;
   if(test==='reference'){
     $('lab-details').textContent='After short speed checks, run 24 and 600 microsteps from the same checkpoint for comparison with the R9700. The long stage can take up to 3 hours per attempt. Check your monthly limit in Options.';
     $('lab-sharing').textContent='Send my GPU and software profile, timings, loss and two compressed updates (about 170 MB) to SENECA for private checks. If a stage fails, send limited diagnostics.';
-  }else{
-    $('lab-sharing').textContent='Share my profile and compressed updates with SENECA. Other testers can download verified updates. Allow up to 340 MB up and 570 MB down, plus initial setup.';
   }
-  $('lab-options-label').textContent=when.selectedOptions[0].text+' · '+budget.selectedOptions[0].text+'/month';
-  $('lab-refresh').hidden=test!=='pilot'||labBusy||labActive;
   if(!labBusy){
     $('lab-schedule').hidden=when.value==='now';
     $('lab-schedule').textContent=when.value==='after'?'Training pauses after the current task and upload.':
@@ -1718,12 +1717,13 @@ function labEvent(d){
     }
   }
   if(d.event==='done')$('lab-live').hidden=true;
-  const stage=d.total===8?'Async · ':d.total===24||d.total===600?d.total+' microsteps · ':'';
+  const stage=d.total===24||d.total===600?d.total+' microsteps · ':'';
   if(d.event==='stage'){
     $('lab-live').hidden=false;
     $('lab-measure').hidden=false;
-    $('lab-stage').textContent=stage+(labProfiles[d.case]||d.case||'Live measurements');
+    $('lab-stage').textContent=(d.total===8?'Async · ':'')+(labProfiles[d.case]||d.case||'Live measurements');
     $('lab-progress').value=0;$('lab-steps').textContent='';
+    if(stage)$('lab-stage').textContent=stage+$('lab-stage').textContent;
     for(const key of ['rate','memory','loss','eta'])$('lab-'+key).textContent='—';
   }
   if(d.event==='progress'||d.event==='result'){
