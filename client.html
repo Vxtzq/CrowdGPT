@@ -1649,7 +1649,7 @@ function labSessionText(fraction=0){
   const info=$('lab-session'),s=labSession;
   info.hidden=false;
   const left=s.eta?Math.ceil(s.eta*(1-fraction/(s.total-s.steps))/60):0;
-  info.textContent='Session '+s.session+' / block '+(s.steps+1)+' of '+s.total+
+  info.textContent='Session '+s.session+' / Block '+(s.steps+1)+' of '+s.total+
     (left>0?', ~'+left+' min of GPU time left in this session':'');
 }
 function labTest(){
