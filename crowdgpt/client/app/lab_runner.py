@@ -16,7 +16,7 @@ import zipfile
 
 # Roll this pin only through the usual signed CrowdGPT release process.
 URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.3/SENECA-Lab.zip"
-DIGEST = "8b07a9af27bf1e64530bb9e4c0dd7f12681870620061d91f8497e1749bb9043d"
+DIGEST = "17fb6a1fc4c6a8714b1a18666f885d9c8ebbdfe1dd8dcd373a55207860569135"
 MAXIMUM = 8 * 1024**2
 MODES = ("speed", "controls", "reference", "all", "pilot")
 EVENTS = ("setup", "download", "stage", "progress", "result", "skipped", "exchange", "upload",
