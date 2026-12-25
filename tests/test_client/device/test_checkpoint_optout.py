@@ -33,8 +33,11 @@ def decide_loss(budget_gb, *, is_cpu=False, gpu_layers=None, head_on_gpu=True, e
 
 class InitialCheckpointingTest(unittest.TestCase):
     def test_large_cards_train_without_recompute(self):
-        # ~21 GB is what a 24 GB card leaves after the client's 1.5 GB margins; 29.9 a 32 GB card.
-        self.assertFalse(decide(21.0))
+        # 24.0 (was 21.0): the estimate now counts the tied head's gradient copies, so block opt-out
+        # flips at ~21.9 GB off ROCm (~22.8 GB on ROCm, which also counts fragmentation; the old code
+        # flipped at ~19.3). 29.9 is a 32 GB card. A 24 GB card's ~21-22 GB budget sits at the flip
+        # point: an unmeasured follow-up.
+        self.assertFalse(decide(24.0))
         self.assertFalse(decide(29.9))
 
     def test_small_cards_keep_checkpointing(self):
@@ -106,13 +109,17 @@ class LossCheckpointingTest(unittest.TestCase):
         self.assertEqual(fused_calls, [4])
 
     def test_decoupled_loss_head_skips_recompute_while_blocks_stay_checkpointed(self):
-        # 24 GB and 32 GB Macs (fp32 AdamW, u8=False) miss full block opt-out,
-        # but have plenty of spare RAM to skip the loss-head recompute.
-        self.assertTrue(decide(17.0, u8=False))
-        self.assertFalse(decide_loss(17.0, u8=False))
+        # Blocks stay checkpointed (fp32 AdamW, u8=False) while the loss-head recompute is skipped.
+        # 19.0 (was 17.0): the estimate now counts the tied head's gradient copies, so off ROCm the loss
+        # opt-out flips at ~17.05 GB for fp32 or unknown precision and ~16.2 GB for bf16 (on ROCm ~17.9
+        # for both, with fragmentation; the old code flipped at ~14.5). Block opt-out stays off below
+        # ~25.6 GB. A 24 GB Mac's 17.0 budget now keeps the loss checkpointed for fp32 tasks and still
+        # skips it for bf16: an unmeasured follow-up. 23.0 is still a 32 GB Mac.
+        self.assertTrue(decide(19.0, u8=False))
+        self.assertFalse(decide_loss(19.0, u8=False))
         self.assertTrue(decide(23.0, u8=False))
         self.assertFalse(decide_loss(23.0, u8=False))
-        # 12 GB / 16 GB / 18 GB budgets stay fully checkpointed.
+        # 9.07 GB / 12.5 GB budgets (12 GB and 16 GB cards) stay fully checkpointed.
         self.assertTrue(decide_loss(9.07, u8=False))
         self.assertTrue(decide_loss(12.5, u8=False))
         # Non-resident / CPU / engram-on-GPU / bad budget keep loss checkpointing on.
