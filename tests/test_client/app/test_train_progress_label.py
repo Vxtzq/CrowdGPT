@@ -14,6 +14,12 @@ def _upd_train():
     return match.group()
 
 
+def _fmt_time_left():
+    match = re.search(r"^const fmtTimeLeft=.*$", HTML, re.M)
+    assert match, "fmtTimeLeft not found in client.html"
+    return match.group()
+
+
 _STUBS = r"""
 const assert = require('node:assert/strict');
 const els = {};
@@ -24,12 +30,15 @@ function element(id) {
                         contains: c => classes.has(c)}};
 }
 function $(id) { return els[id] ||= element(id); }
+const fmt = n => String(n);
+const plural = (n, w) => fmt(n) + ' ' + w + (n === 1 ? '' : 's');
 let S = {status: 'training', stats: {step: 0, target: 1000, loss: 1.2, time_left: 33}};
 const bar = $('dz-p-tr'); bar.firstElementChild = element('fill'); bar.clientWidth = 320;
 const pe = $('dz-tr-pct'); pe.offsetWidth = 36;
 const le = $('dz-tr-left'); le.offsetWidth = 70;
-function render(step, target, width) {
-    S.stats.step = step; S.stats.target = target; bar.clientWidth = width; updTrain();
+function render(step, target, width, time = 33, leftWidth = 70) {
+    S.stats.step = step; S.stats.target = target; S.stats.time_left = time;
+    bar.clientWidth = width; le.offsetWidth = leftWidth; updTrain();
 }
 """
 
@@ -51,6 +60,18 @@ assert(pe.classList.contains('out'));
 
 render(900, 1000, 320);
 assert(!pe.classList.contains('out'));
+assert.equal(le.style.visibility, 'visible');
+assert(le.classList.contains('on-left'), 'time left moves left when the fill reaches the right');
+assert(le.classList.contains('on-fill'));
+
+render(500, 1000, 320, 0.5, 73);
+assert.equal(le.textContent, '<1 min left');
+assert.equal(le.style.visibility, 'visible');
+assert.equal(fmtTimeLeft(33), '33 min left');
+assert.equal(fmtTimeLeft(33, true), '33 minutes left');
+assert.equal(fmtTimeLeft(0.4, true), '<1 min left');
+
+render(500, 1000, 80, 0.5, 73);
 assert.equal(le.style.visibility, 'hidden');
 """
 
@@ -58,7 +79,7 @@ assert.equal(le.style.visibility, 'hidden');
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class TrainProgressLabel(unittest.TestCase):
     def test_percentage_is_placed_where_it_fits(self):
-        src = _STUBS + _upd_train() + "\n" + _SCENARIO
+        src = _STUBS + _fmt_time_left() + "\n" + _upd_train() + "\n" + _SCENARIO
         result = subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 

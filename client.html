@@ -240,6 +240,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-pipe .bar .pct{transform:translate(-100%,-50%);padding-right:10px;font-weight:600;color:var(--on-accent)}
 .dz-pipe .bar .pct.out{transform:translateY(-50%);padding:0 0 0 10px;color:var(--text)}
 .dz-pipe .bar .left{right:12px;transform:translateY(-50%);color:var(--text-dim)}
+.dz-pipe .bar .left.on-left{left:12px;right:auto}.dz-pipe .bar .left.on-fill{color:var(--on-accent)}
 .dz-pipe .bar.ind i{width:35%!important;transition:none;animation:indet 1.4s ease-in-out infinite}
 .dz-pipe .bar.badf i{background:var(--err)}
 .dz-pipe label{font-size:13px;color:var(--text-muted);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1349,6 +1350,7 @@ const NF=new Intl.NumberFormat('en');
 const fmt=n=>NF.format(n);
 const esc=s=>escapeHtml(s);
 const plural=(n,w)=>fmt(n)+' '+w+(n===1?'':'s');
+const fmtTimeLeft=(tl,full=false)=>{const v=Number(tl);if(!Number.isFinite(v)||v<=0)return'';if(v<1)return '<1 min left';return (full?plural(Math.round(v),'minute'):Math.round(v)+' min')+' left'};
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const compact=n=>{const v=Number(n);if(!isFinite(v))return esc(String(n));return v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?Math.round(v/1e3)+'k':String(v)};
 const ICON={
@@ -1374,8 +1376,8 @@ function renderTop(){
   let h='Not training',lead='Press Start to train with the network.';
   if(st==='training'){
     h=cn?cap(cn)+' is '+(pct||0)+'% done':'Training'+(pct!=null?', '+pct+'% done':'');
-    const tl=S.stats&&Number(S.stats.time_left);
-    lead=isFinite(tl)&&tl>0?'<b>'+plural(Math.round(tl),'minute')+' left</b>, ends about '+hm(Date.now()/1000+tl*60)+'.':'';
+    const tl=S.stats&&Number(S.stats.time_left),lt=fmtTimeLeft(tl,true);
+    lead=lt?'<b>'+esc(lt)+'</b>, ends about '+hm(Date.now()/1000+tl*60)+'.':'';
     const dc=S.dash&&S.dash.cur,pw=dc&&c&&dc.taskId===c.taskId?dc.paired:null;   // 'an RTX 3060', from dash.paired_with
     if(c&&c.poolSize>1)lead+=' Same chunk as '+esc(pw||plural(c.poolSize-1,'other GPU'))+' in your pool, for the cross-check.';
   }else if(bg){const n=chunkName(c.chunk);h=n?'Sending '+n:'Sending your result';lead='The client keeps sending it until the coordinator has it, then takes the next task.'}
@@ -1406,10 +1408,13 @@ function updTrain(){
   if(pct==null){pe.textContent='';le.textContent='';return}
   bar.firstElementChild.style.width=Math.min(100,S.stats.step/S.stats.target*100).toFixed(2)+'%';
   pe.textContent=pct+'%';pe.style.left=pct+'%';
-  const tl=Number(S.stats.time_left);le.textContent=isFinite(tl)&&tl>0?(tl<1?'under a minute':Math.round(tl)+' min')+' left':'';
+  const tl=Number(S.stats.time_left);le.textContent=fmtTimeLeft(tl);
   const w=bar.clientWidth,fillW=pct/100*w,outside=w?fillW<pe.offsetWidth+2:pct<8;
   pe.classList.toggle('out',outside);
-  le.style.visibility=w&&(outside?fillW+pe.offsetWidth:fillW)>w-le.offsetWidth-24?'hidden':'visible';
+  const peW=pe.offsetWidth,leW=le.offsetWidth,peL=outside?fillW:fillW-peW,peR=outside?fillW+peW:fillW,rightL=w-12-leW,leftR=12+leW;
+  const place=!w?'right':rightL>=peR+8?'right':leftR<=peL-8&&leftR<=w-12?'left':'hide';
+  le.classList.toggle('on-left',place==='left');le.classList.toggle('on-fill',place==='left'&&fillW>=leftR);
+  le.style.visibility=place==='hide'?'hidden':'visible';
 }
 // S.cur's upload: its own result first (from 'task_end'), then the pool's outcome (from the coordinator)
 function curRes(){
