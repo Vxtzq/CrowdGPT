@@ -1,0 +1,720 @@
+/* Chat with Crowd-v1.7 in the browser: WebGPU when available, WebAssembly otherwise. */
+{
+const SITE_ROOT = document.documentElement.dataset.root || './'
+const CHAT_ROOT = SITE_ROOT + 'static/chat/'
+const HF_BASE = window.CROWDGPT_CHAT_WEIGHT_BASE || 'https://huggingface.co/CrowdGPT/Crowd-v1.7/resolve/main/'
+const URLS = {
+  model: HF_BASE + 'model_bf16.safetensors',
+  engram: HF_BASE + 'engram_bf16.safetensors',
+  tokenizer: HF_BASE + 'tokenizer.json',
+}
+const MODEL_BYTES = 1322098466
+const ENGRAM_BYTES = 699999232
+const TOKENIZER_BYTES = 4764935
+const MAX_CONTEXT = 1024
+const MAX_NEW_TOKENS = 96
+const STOP_IDS = new Set([65473, 65476]) // <|endoftext|>, <|im_end|>
+
+const LANG = (document.documentElement.lang || 'en').slice(0, 2)
+const STRINGS = {
+  en: {
+    you: 'You', checking: 'Checking device…', webgpu: 'WebGPU', wasm: 'WebAssembly fallback',
+    webgpu_failed: 'WebGPU failed, switching to WebAssembly…', loading: 'Loading the model…',
+    tokenizer: 'Loading tokenizer…', preparing: 'Preparing the model…',
+    cached: 'Loading cached weights…', downloading: 'Downloading {label}… {pct}%',
+    model_label: 'model weights', engram_label: 'Engram weights',
+    webgpu_load: 'Loading model into WebGPU…', wasm_load: 'Loading model into WebAssembly…',
+    wasm_memory: 'Preparing WebAssembly memory…', generating: 'Generating… {n} tokens',
+    stopped: 'Stopped.', retrying: 'Retrying {label}…',
+    load_error: 'Could not load the model: {message}',
+    wasm_alloc: 'Could not allocate 2 GB for the WebAssembly fallback. Try a desktop browser with more memory, or use the app.',
+    empty_reply: '(The model returned an empty reply.)',
+    thinking: 'Thinking…', reasoning: 'Reasoning',
+    stopped_reply: '(Stopped.)', send: 'Send', stop: 'Stop', clear: 'Clear chat',
+    placeholder: 'Write a message…',
+    note_webgpu: 'WebGPU is available. The model runs locally on your GPU.',
+    note_wasm: 'WebGPU is not available here, so the model runs in the WebAssembly fallback on your CPU. It is slower, but still local.',
+    first_load: 'The first message downloads about 2 GB of weights. Your browser keeps them cached for next time.',
+  },
+  fr: {
+    you: 'Vous', checking: 'Vérification de l’appareil…', webgpu: 'WebGPU', wasm: 'WebAssembly (secours)',
+    webgpu_failed: 'WebGPU a échoué, passage à WebAssembly…', loading: 'Chargement du modèle…',
+    tokenizer: 'Chargement du tokenizer…', preparing: 'Préparation du modèle…',
+    cached: 'Chargement des poids en cache…', downloading: 'Téléchargement de {label}… {pct}%',
+    model_label: 'poids du modèle', engram_label: 'poids Engram',
+    webgpu_load: 'Chargement du modèle dans WebGPU…', wasm_load: 'Chargement du modèle dans WebAssembly…',
+    wasm_memory: 'Préparation de la mémoire WebAssembly…', generating: 'Génération… {n} tokens',
+    stopped: 'Arrêté.', retrying: 'Nouvel essai de {label}…',
+    load_error: 'Impossible de charger le modèle : {message}',
+    wasm_alloc: 'Impossible d’allouer 2 Go pour le secours WebAssembly. Essayez un navigateur de bureau avec plus de mémoire, ou utilisez l’application.',
+    empty_reply: '(Le modèle n’a renvoyé aucune réponse.)',
+    thinking: 'Réflexion…', reasoning: 'Raisonnement',
+    stopped_reply: '(Arrêté.)', send: 'Envoyer', stop: 'Stop', clear: 'Effacer la discussion',
+    placeholder: 'Écrire un message…',
+    note_webgpu: 'WebGPU est disponible. Le modèle tourne localement sur votre GPU.',
+    note_wasm: 'WebGPU n’est pas disponible ici, le modèle tourne donc dans le secours WebAssembly sur votre processeur. C’est plus lent, mais toujours local.',
+    first_load: 'Le premier message télécharge environ 2 Go de poids. Votre navigateur les garde en cache pour la prochaine fois.',
+  },
+  es: {
+    you: 'Tú', checking: 'Comprobando el dispositivo…', webgpu: 'WebGPU', wasm: 'WebAssembly (respaldo)',
+    webgpu_failed: 'WebGPU falló, cambiando a WebAssembly…', loading: 'Cargando el modelo…',
+    tokenizer: 'Cargando el tokenizador…', preparing: 'Preparando el modelo…',
+    cached: 'Cargando pesos guardados…', downloading: 'Descargando {label}… {pct}%',
+    model_label: 'pesos del modelo', engram_label: 'pesos Engram',
+    webgpu_load: 'Cargando el modelo en WebGPU…', wasm_load: 'Cargando el modelo en WebAssembly…',
+    wasm_memory: 'Preparando la memoria WebAssembly…', generating: 'Generando… {n} tokens',
+    stopped: 'Detenido.', retrying: 'Reintentando {label}…',
+    load_error: 'No se pudo cargar el modelo: {message}',
+    wasm_alloc: 'No se pudieron asignar 2 GB para el respaldo WebAssembly. Prueba un navegador de escritorio con más memoria o usa la aplicación.',
+    empty_reply: '(El modelo no devolvió ninguna respuesta.)',
+    thinking: 'Pensando…', reasoning: 'Razonamiento',
+    stopped_reply: '(Detenido.)', send: 'Enviar', stop: 'Parar', clear: 'Borrar chat',
+    placeholder: 'Escribe un mensaje…',
+    note_webgpu: 'WebGPU está disponible. El modelo se ejecuta localmente en tu GPU.',
+    note_wasm: 'WebGPU no está disponible aquí, así que el modelo se ejecuta en el respaldo WebAssembly sobre tu CPU. Es más lento, pero sigue siendo local.',
+    first_load: 'El primer mensaje descarga unos 2 GB de pesos. El navegador los guarda en caché para la próxima vez.',
+  },
+  de: {
+    you: 'Du', checking: 'Gerät wird geprüft…', webgpu: 'WebGPU', wasm: 'WebAssembly-Ersatz',
+    webgpu_failed: 'WebGPU ist fehlgeschlagen, wechsle zu WebAssembly…', loading: 'Modell wird geladen…',
+    tokenizer: 'Tokenizer wird geladen…', preparing: 'Modell wird vorbereitet…',
+    cached: 'Gespeicherte Gewichte werden geladen…', downloading: '{label} werden geladen… {pct}%',
+    model_label: 'Modellgewichte', engram_label: 'Engram-Gewichte',
+    webgpu_load: 'Modell wird in WebGPU geladen…', wasm_load: 'Modell wird in WebAssembly geladen…',
+    wasm_memory: 'WebAssembly-Speicher wird vorbereitet…', generating: 'Erzeuge… {n} Tokens',
+    stopped: 'Gestoppt.', retrying: '{label} wird erneut versucht…',
+    load_error: 'Das Modell konnte nicht geladen werden: {message}',
+    wasm_alloc: 'Für den WebAssembly-Ersatz konnten keine 2 GB Speicher reserviert werden. Versuche einen Desktop-Browser mit mehr Speicher oder nutze die App.',
+    empty_reply: '(Das Modell hat keine Antwort geliefert.)',
+    thinking: 'Denkt nach…', reasoning: 'Überlegung',
+    stopped_reply: '(Gestoppt.)', send: 'Senden', stop: 'Stopp', clear: 'Chat löschen',
+    placeholder: 'Nachricht schreiben…',
+    note_webgpu: 'WebGPU ist verfügbar. Das Modell läuft lokal auf deiner GPU.',
+    note_wasm: 'WebGPU ist hier nicht verfügbar, daher läuft das Modell im WebAssembly-Ersatz auf deiner CPU. Es ist langsamer, aber weiterhin lokal.',
+    first_load: 'Die erste Nachricht lädt etwa 2 GB Gewichte herunter. Der Browser hält sie für das nächste Mal im Cache.',
+  },
+  pt: {
+    you: 'Tu', checking: 'A verificar o dispositivo…', webgpu: 'WebGPU', wasm: 'WebAssembly (alternativa)',
+    webgpu_failed: 'O WebGPU falhou, a mudar para WebAssembly…', loading: 'A carregar o modelo…',
+    tokenizer: 'A carregar o tokenizer…', preparing: 'A preparar o modelo…',
+    cached: 'A carregar pesos guardados…', downloading: 'A transferir {label}… {pct}%',
+    model_label: 'pesos do modelo', engram_label: 'pesos Engram',
+    webgpu_load: 'A carregar o modelo no WebGPU…', wasm_load: 'A carregar o modelo no WebAssembly…',
+    wasm_memory: 'A preparar a memória WebAssembly…', generating: 'A gerar… {n} tokens',
+    stopped: 'Parado.', retrying: 'A tentar {label} novamente…',
+    load_error: 'Não foi possível carregar o modelo: {message}',
+    wasm_alloc: 'Não foi possível alocar 2 GB para a alternativa WebAssembly. Tenta um navegador de computador com mais memória ou usa a aplicação.',
+    empty_reply: '(O modelo não devolveu resposta.)',
+    thinking: 'A pensar…', reasoning: 'Raciocínio',
+    stopped_reply: '(Parado.)', send: 'Enviar', stop: 'Parar', clear: 'Limpar conversa',
+    placeholder: 'Escreve uma mensagem…',
+    note_webgpu: 'O WebGPU está disponível. O modelo corre localmente na tua GPU.',
+    note_wasm: 'O WebGPU não está disponível aqui, por isso o modelo corre na alternativa WebAssembly no teu processador. É mais lento, mas continua a ser local.',
+    first_load: 'A primeira mensagem transfere cerca de 2 GB de pesos. O navegador guarda-os em cache para a próxima vez.',
+  },
+  zh: {
+    you: '你', checking: '正在检查设备…', webgpu: 'WebGPU', wasm: 'WebAssembly 后备',
+    webgpu_failed: 'WebGPU 失败，切换到 WebAssembly…', loading: '正在加载模型…',
+    tokenizer: '正在加载分词器…', preparing: '正在准备模型…',
+    cached: '正在读取缓存的权重…', downloading: '正在下载{label}… {pct}%',
+    model_label: '模型权重', engram_label: 'Engram 权重',
+    webgpu_load: '正在将模型加载到 WebGPU…', wasm_load: '正在将模型加载到 WebAssembly…',
+    wasm_memory: '正在准备 WebAssembly 内存…', generating: '正在生成… {n} 个 token',
+    stopped: '已停止。', retrying: '正在重试{label}…',
+    load_error: '无法加载模型：{message}',
+    wasm_alloc: '无法为 WebAssembly 后备分配 2 GB 内存。请尝试内存更大的桌面浏览器，或使用应用。',
+    empty_reply: '（模型没有返回内容。）',
+    thinking: '思考中…', reasoning: '推理',
+    stopped_reply: '（已停止。）', send: '发送', stop: '停止', clear: '清空对话',
+    placeholder: '输入消息…',
+    note_webgpu: 'WebGPU 可用。模型在你的 GPU 上本地运行。',
+    note_wasm: '这里没有 WebGPU，因此模型在 CPU 上通过 WebAssembly 后备运行。速度较慢，但仍完全在本地。',
+    first_load: '第一条消息会下载约 2 GB 的权重。浏览器会缓存它们，下次无需重新下载。',
+  },
+  ja: {
+    you: 'あなた', checking: 'デバイスを確認中…', webgpu: 'WebGPU', wasm: 'WebAssembly フォールバック',
+    webgpu_failed: 'WebGPU に失敗したため WebAssembly に切り替えています…', loading: 'モデルを読み込み中…',
+    tokenizer: 'トークナイザーを読み込み中…', preparing: 'モデルを準備中…',
+    cached: 'キャッシュ済みの重みを読み込み中…', downloading: '{label}をダウンロード中… {pct}%',
+    model_label: 'モデルの重み', engram_label: 'Engram の重み',
+    webgpu_load: 'モデルを WebGPU に読み込み中…', wasm_load: 'モデルを WebAssembly に読み込み中…',
+    wasm_memory: 'WebAssembly のメモリを準備中…', generating: '生成中… {n} トークン',
+    stopped: '停止しました。', retrying: '{label}を再試行中…',
+    load_error: 'モデルを読み込めませんでした：{message}',
+    wasm_alloc: 'WebAssembly フォールバック用の 2 GB を確保できませんでした。メモリの多いデスクトップブラウザを使うか、アプリを使ってください。',
+    empty_reply: '（モデルは何も返しませんでした。）',
+    thinking: '考え中…', reasoning: '推論',
+    stopped_reply: '（停止しました。）', send: '送信', stop: '停止', clear: '会話を消去',
+    placeholder: 'メッセージを入力…',
+    note_webgpu: 'WebGPU が利用できます。モデルはあなたの GPU 上でローカルに動きます。',
+    note_wasm: 'ここでは WebGPU が使えないため、CPU 上の WebAssembly フォールバックでモデルを動かします。遅くなりますが、ローカルで実行されます。',
+    first_load: '最初のメッセージで約 2 GB の重みをダウンロードします。ブラウザがキャッシュするので次回は不要です。',
+  },
+}
+const tr = (key, vars = {}) => {
+  const s = (STRINGS[LANG] && STRINGS[LANG][key]) || STRINGS.en[key] || key
+  return s.replace(/\{(\w+)\}/g, (_, k) => vars[k] !== undefined ? vars[k] : `{${k}}`)
+}
+
+const $ = (s) => document.querySelector(s)
+const logEl = $('#chat-log')
+const formEl = $('#chat-form')
+const inputEl = $('#chat-input')
+const sendEl = $('#chat-send')
+const stopEl = $('#chat-stop')
+const clearEl = $('#chat-clear')
+const statusEl = $('#chat-status')
+const statusTextEl = $('#chat-status-text')
+const progressEl = $('#chat-progress')
+const fillEl = $('#chat-progress-fill')
+const chipEl = $('#chat-chip')
+const chipTextEl = $('#chat-chip-text')
+const noteEl = $('#chat-note')
+const emptyEl = $('#chat-empty')
+
+const state = {
+  detected: null,
+  backend: null,
+  model: null,
+  tokenizer: null,
+  loading: null,
+  messages: [],
+  busy: false,
+  stopRequested: false,
+  abort: null,
+  loadingAbort: null,
+  progressStage: 'idle',
+}
+
+function setChip(kind) {
+  if (!chipEl) return
+  chipEl.dataset.b = kind
+  const label = kind === 'webgpu' ? tr('webgpu') : kind === 'wasm' ? tr('wasm') : tr('checking')
+  if (chipTextEl) chipTextEl.textContent = label
+  else chipEl.textContent = label
+}
+
+function setStatus(text, pct) {
+  if (!statusEl) return
+  statusEl.hidden = !text
+  statusTextEl.textContent = text || ''
+  if (pct == null) {
+    progressEl.hidden = true
+  } else {
+    progressEl.hidden = false
+    fillEl.style.width = Math.max(0, Math.min(100, Number(pct) || 0)) + '%'
+  }
+}
+function setNote(text) { if (noteEl) noteEl.textContent = text }
+
+function updateComposer() {
+  const hasText = inputEl.value.trim().length > 0
+  sendEl.disabled = state.busy || !hasText
+  stopEl.hidden = !state.busy
+  inputEl.disabled = state.busy
+  clearEl.disabled = state.busy || !state.messages.length
+}
+
+function hideEmpty() { if (emptyEl) emptyEl.hidden = true }
+function showEmpty() { if (emptyEl) emptyEl.hidden = false }
+
+function appendMessage(role, text = '', pending = false) {
+  hideEmpty()
+  const article = document.createElement('article')
+  article.className = 'chat-msg ' + role
+  const who = document.createElement('div')
+  who.className = 'chat-role'
+  who.textContent = role === 'user' ? tr('you') : 'CrowdGPT'
+  const body = document.createElement('div')
+  body.className = 'chat-text' + (pending ? ' pending' : '')
+  body.textContent = text
+  article.append(who, body)
+  logEl.append(article)
+  logEl.scrollTop = logEl.scrollHeight
+  return body
+}
+
+function scrollLog() { logEl.scrollTop = logEl.scrollHeight }
+
+function clearChat() {
+  if (state.busy) return
+  state.messages = []
+  for (const el of logEl.querySelectorAll('.chat-msg')) el.remove()
+  showEmpty()
+  setStatus('', null)
+  updateComposer()
+}
+
+async function detectBackend() {
+  if (!('gpu' in navigator)) return 'wasm'
+  try {
+    const adapter = (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })) || (await navigator.gpu.requestAdapter())
+    if (!adapter) return 'wasm'
+    let info = {}
+    try { info = adapter.info || {} } catch {}
+    const desc = [info.description, info.device, info.vendor, info.architecture].filter(Boolean).join(' ')
+    if (/swiftshader|llvmpipe|software/i.test(desc) || /swiftshader/i.test(String(info.architecture || ''))) return 'wasm'
+    const maxBuf = Number(adapter.limits?.maxBufferSize || 0)
+    const maxBind = Number(adapter.limits?.maxStorageBufferBindingSize || 0)
+    if (maxBuf && maxBuf < ENGRAM_BYTES) return 'wasm'
+    if (maxBind && maxBind < ENGRAM_BYTES) return 'wasm'
+    return 'webgpu'
+  } catch { return 'wasm' }
+}
+
+function concatBytes(a, b) {
+  if (!a.length) return b
+  if (!b.length) return a
+  const out = new Uint8Array(a.length + b.length)
+  out.set(a); out.set(b, a.length)
+  return out
+}
+
+function parseSafetensorsHeader(bytes) {
+  if (bytes.byteLength < 8) throw new Error('safetensors header truncated')
+  const view = new DataView(bytes.buffer, bytes.byteOffset, 8)
+  const headerLen = Number(view.getBigUint64(0, true))
+  if (!Number.isFinite(headerLen) || headerLen < 2 || headerLen > 4 * 1024 * 1024) throw new Error('invalid safetensors header')
+  if (bytes.byteLength < 8 + headerLen) return null
+  const json = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + headerLen)))
+  const entries = Object.entries(json).filter(([k]) => k !== '__metadata__')
+  let entry = json.weights || json.flat
+  if (!entry && entries.length === 1) entry = entries[0][1]
+  if (!entry || !Array.isArray(entry.data_offsets)) throw new Error('flat tensor not found in safetensors')
+  return {
+    headerLen,
+    dataStart: 8 + headerLen + Number(entry.data_offsets[0]),
+    dtype: String(entry.dtype || '').toUpperCase(),
+    byteLength: Number(entry.data_offsets[1]) - Number(entry.data_offsets[0]),
+  }
+}
+
+async function openWeightStream(url, signal) {
+  let cache = null
+  try {
+    if (typeof caches !== 'undefined' && location.protocol !== 'file:') cache = await caches.open('crowdgpt-weights-v1')
+  } catch { cache = null }
+  if (cache) {
+    try {
+      const hit = await cache.match(url)
+      if (hit) return { response: hit, putPromise: null, cached: true }
+    } catch {}
+  }
+  const response = await fetch(url, { signal })
+  if (!response.ok) throw new Error(`weights HTTP ${response.status}`)
+  if (cache && response.body) {
+    try {
+      const [pass, save] = response.body.tee()
+      const putPromise = cache.put(url, new Response(save, { headers: { 'Content-Type': 'application/octet-stream' } })).catch(() => {})
+      return { response: new Response(pass, { status: 200, headers: response.headers }), putPromise, cached: false }
+    } catch {}
+  }
+  return { response, putPromise: null, cached: false }
+}
+
+async function streamWeightIntoWasm(wasm, url, ptr, expectedBytes, role, onProgress, signal) {
+  const stream = await openWeightStream(url, signal)
+  const response = stream.response
+  if (!response.body) throw new Error('weights response has no stream')
+  const reader = response.body.getReader()
+  const memory = wasm.exports.memory
+  const memBytes = new Uint8Array(memory.buffer, ptr, expectedBytes)
+  let prefix = new Uint8Array(0)
+  let header = null
+  let written = 0
+  let lastReport = 0
+  const report = (force = false) => {
+    const now = performance.now()
+    if (force || now - lastReport > 80) {
+      lastReport = now
+      onProgress?.({ role, label: role, loaded: written, total: expectedBytes, cached: stream.cached })
+    }
+  }
+  const writeData = (chunk) => {
+    if (!chunk || !chunk.length) return
+    if (written + chunk.length > expectedBytes) throw new Error('more weight bytes than expected')
+    memBytes.set(chunk, written)
+    written += chunk.length
+    report()
+  }
+  try {
+    while (!header) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      const { done, value } = await reader.read()
+      if (value) prefix = concatBytes(prefix, value)
+      if (prefix.length >= 8) {
+        header = parseSafetensorsHeader(prefix)
+        if (header) {
+          if (header.dtype !== 'BF16') throw new Error(`expected BF16 weights, got ${header.dtype}`)
+          if (header.byteLength !== expectedBytes) throw new Error(`weight size mismatch (${header.byteLength} vs ${expectedBytes})`)
+          if (prefix.length > header.dataStart) writeData(prefix.subarray(header.dataStart))
+          prefix = null
+          break
+        }
+      }
+      if (done) throw new Error('safetensors header truncated')
+    }
+    while (true) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      const { done, value } = await reader.read()
+      if (done) break
+      writeData(value)
+    }
+    if (written !== expectedBytes) throw new Error(`got ${written} weight bytes, expected ${expectedBytes}`)
+    report(true)
+    if (stream.putPromise) await stream.putPromise
+  } catch (e) {
+    try { await reader.cancel() } catch {}
+    throw e
+  }
+}
+
+async function createWasmModel(signal, onProgress) {
+  setStatus(tr('wasm_load'), 0)
+  let response
+  try { response = await fetch(CHAT_ROOT + 'crowdgpt_chat.wasm?v=8755b447efca', { signal }) }
+  catch (e) { throw e }
+  if (!response.ok) throw new Error(`WASM HTTP ${response.status}`)
+  const bytes = await response.arrayBuffer()
+  const { instance } = await WebAssembly.instantiate(bytes, {})
+  const wasm = instance
+  const w = wasm.exports
+  setStatus(tr('wasm_memory'), 0)
+  const modelPtr = w.alloc_buffer(MODEL_BYTES) >>> 0
+  if (!modelPtr) throw new Error(tr('wasm_alloc'))
+  setStatus(tr('wasm_load'), null)
+  await streamWeightIntoWasm(wasm, URLS.model, modelPtr, MODEL_BYTES, 'model', onProgress, signal)
+  const engramPtr = w.alloc_buffer(ENGRAM_BYTES) >>> 0
+  if (!engramPtr) throw new Error(tr('wasm_alloc'))
+  await streamWeightIntoWasm(wasm, URLS.engram, engramPtr, ENGRAM_BYTES, 'engram', onProgress, signal)
+  if (!w.init_engine(modelPtr, engramPtr)) throw new Error('Could not initialise the WebAssembly model.')
+  let previous = []
+  return {
+    kind: 'wasm',
+    async nextLogits(ids) {
+      let common = 0
+      const n = Math.min(previous.length, ids.length)
+      while (common < n && previous[common] === ids[common]) common++
+      if (common < previous.length) {
+        w.reset_engine()
+        previous = []
+        common = 0
+      }
+      let ptr = 0
+      for (let i = common; i < ids.length; i++) {
+        ptr = w.step_token(ids[i]) >>> 0
+        if (!ptr) throw new Error('The WebAssembly model ran out of context.')
+      }
+      previous = Array.from(ids)
+      return new Float32Array(w.memory.buffer, ptr, 65536).slice()
+    },
+    reset() { w.reset_engine(); previous = [] },
+  }
+}
+
+async function createWebGpuModel(signal, onProgress) {
+  const gpu = await window.CrowdGPTWebGPU.init()
+  if (gpu.software) throw new Error('Software WebGPU')
+  const kernels = await window.CrowdGPTWebGPUKernels.create(gpu)
+  const cfg = window.CrowdGPTWebGPUModel.configFromMeta({ modelVersion: 'v1.7' })
+  const weights = await window.CrowdGPTWebGPUModel.loadWeightsFromUrls(kernels, {
+    urls: { model: URLS.model, engram: URLS.engram },
+    config: cfg,
+    signal,
+    onProgress,
+    onRetry(label, attempt) { setStatus(tr('retrying', { label }), null) },
+  })
+  return {
+    kind: 'webgpu',
+    async nextLogits(ids) {
+      const out = await window.CrowdGPTWebGPUForward.forward(kernels, weights, {
+        config: cfg, batch: 1, seq: ids.length,
+        inputIds: Uint32Array.from(ids), targets: Uint32Array.from(ids),
+        inference: true,
+        yield: async () => { await new Promise(r => setTimeout(r, 0)) },
+      })
+      if (!out.lastLogits) throw new Error('The model returned no logits.')
+      return out.lastLogits
+    },
+    reset() {},
+    dispose() { try { weights.destroy() } catch {} },
+  }
+}
+
+function overallProgress(loaded, total, fileBytes, base, stageTotal) {
+  const pct = total > 0 ? Math.min(100, Math.round(1000 * loaded / total) / 10) : 0
+  const overall = stageTotal > 0 ? Math.min(100, (base + (total > 0 ? loaded / total * fileBytes : 0)) / stageTotal * 100) : pct
+  return { pct, overall }
+}
+
+async function ensureModel() {
+  if (state.model) return state.model
+  if (state.loading) return state.loading
+  state.loading = (async () => {
+    state.abort = new AbortController()
+    const signal = state.abort.signal
+    try {
+      setStatus(tr('checking'), 0)
+      const backend = state.detected || (state.detected = await detectBackend())
+      setChip(backend)
+      setNote(backend === 'webgpu' ? tr('note_webgpu') : tr('note_wasm'))
+      setStatus(tr('tokenizer'), 0)
+      if (!window.CrowdGPTWebGPUTokenizer) throw new Error('Tokenizer module missing.')
+      const tokenizer = await window.CrowdGPTWebGPUTokenizer.load(URLS.tokenizer)
+      state.tokenizer = tokenizer
+      const totalAll = TOKENIZER_BYTES + MODEL_BYTES + ENGRAM_BYTES
+      const baseModel = TOKENIZER_BYTES
+      const baseEngram = TOKENIZER_BYTES + MODEL_BYTES
+      const onProgress = (p) => {
+        if (!p) return
+        const label = p.label || ''
+        const isEngram = p.role === 'engram' || /engram/i.test(label) || /engram/i.test(p.phase || '')
+        const base = isEngram ? baseEngram : baseModel
+        const fileBytes = isEngram ? ENGRAM_BYTES : MODEL_BYTES
+        const o = overallProgress(p.loaded || 0, p.total || 0, fileBytes, base, totalAll)
+        const niceLabel = isEngram ? tr('engram_label') : tr('model_label')
+        if (p.cached) setStatus(tr('cached'), o.overall)
+        else setStatus(tr('downloading', { label: niceLabel, pct: o.pct.toFixed(0) }), o.overall)
+      }
+      let model
+      try {
+        if (backend === 'webgpu') {
+          if (!window.CrowdGPTWebGPU || !window.CrowdGPTWebGPUKernels || !window.CrowdGPTWebGPUModel || !window.CrowdGPTWebGPUForward) throw new Error('WebGPU module missing.')
+          setStatus(tr('webgpu_load'), 0)
+          model = await createWebGpuModel(signal, onProgress)
+        } else {
+          model = await createWasmModel(signal, onProgress)
+        }
+      } catch (e) {
+        if (e?.name === 'AbortError') throw e
+        if (backend === 'webgpu') {
+          console.warn('WebGPU chat failed, trying WebAssembly', e)
+          setChip('wasm')
+          setNote(tr('note_wasm'))
+          setStatus(tr('webgpu_failed'), 0)
+          model = await createWasmModel(signal, onProgress)
+        } else throw e
+      }
+      state.backend = model.kind
+      state.model = model
+      setChip(model.kind)
+      setStatus('', null)
+      return model
+    } catch (e) {
+      state.abort = null
+      throw e
+    } finally {
+      state.loading = null
+    }
+  })()
+  return state.loading
+}
+
+function formatChat(messages) {
+  let out = '<|begin_of_text|>'
+  for (const m of messages) {
+    const role = m.role === 'assistant' ? 'assistant' : 'user'
+    let content = String(m.content || '').trim().replace(/<\|/g, '< |')
+    if (role === 'assistant') {
+      content = content.replace(/<think>([\s\S]*?)<\/think>/g, (_, body) => {
+        const b = body.trim()
+        return '<|think|>\n' + (b ? b + '\n' : '') + '<|/think|>'
+      })
+    }
+    out += `<|im_start|>${role}\n${content}<|im_end|>\n`
+  }
+  out += '<|im_start|>assistant\n'
+  return out
+}
+
+function promptIds(history) {
+  const tok = state.tokenizer
+  let start = 0
+  let ids = tok.encodeIds(formatChat(history))
+  const limit = MAX_CONTEXT - MAX_NEW_TOKENS
+  while (ids.length > limit && start + 2 <= history.length - 1) {
+    start += 2
+    ids = tok.encodeIds(formatChat(history.slice(start)))
+  }
+  if (ids.length > limit) ids = ids.slice(ids.length - Math.max(32, limit))
+  return ids
+}
+
+function sampleToken(logits, temperature = 0.8, topP = 0.9) {
+  const N = logits.length
+  let best = 0
+  for (let i = 1; i < N; i++) if (logits[i] > logits[best]) best = i
+  if (!(temperature > 0.01)) return best
+  const order = new Array(N)
+  for (let i = 0; i < N; i++) order[i] = i
+  order.sort((a, b) => logits[b] - logits[a])
+  const K = 64
+  const max = logits[order[0]]
+  const invT = 1 / temperature
+  const cand = []
+  let sum = 0
+  for (let k = 0; k < K && k < N; k++) {
+    const id = order[k]
+    const p = Math.exp((logits[id] - max) * invT)
+    cand.push([id, p])
+    sum += p
+  }
+  let keep = cand.length
+  let cum = 0
+  const thresh = topP * sum
+  for (let i = 0; i < cand.length; i++) {
+    cum += cand[i][1]
+    if (cum >= thresh) { keep = i + 1; break }
+  }
+  let total = 0
+  for (let i = 0; i < keep; i++) total += cand[i][1]
+  let r = Math.random() * total
+  for (let i = 0; i < keep; i++) {
+    r -= cand[i][1]
+    if (r <= 0) return cand[i][0]
+  }
+  return cand[keep - 1][0]
+}
+
+async function generateReply(assistant, body, history) {
+  const tok = state.tokenizer
+  const model = state.model
+  const ids = promptIds(history)
+  const THINK_START = 65480, THINK_END = 65481
+  let inThink = false
+  const thinkIds = [], answerIds = []
+  let thinkBox = null, thinkSummary = null, thinkTextEl = null, answerEl = null
+  const render = () => {
+    const thinkText = tok.decodeIds(thinkIds).trim()
+    const answerText = tok.decodeIds(answerIds).replace(/^\s+/, '')
+    if (thinkText) {
+      if (!thinkBox) {
+        thinkBox = document.createElement('details')
+        thinkBox.className = 'chat-think'
+        thinkSummary = document.createElement('summary')
+        thinkTextEl = document.createElement('div')
+        thinkTextEl.className = 'chat-think-text'
+        thinkBox.append(thinkSummary, thinkTextEl)
+        body.append(thinkBox)
+      }
+      thinkSummary.textContent = inThink ? tr('thinking') : tr('reasoning')
+      thinkTextEl.textContent = thinkText
+      thinkBox.hidden = false
+      thinkBox.open = inThink || !answerText
+    } else if (thinkBox) {
+      thinkBox.hidden = true
+    }
+    if (!answerEl) {
+      answerEl = document.createElement('div')
+      answerEl.className = 'chat-answer'
+      body.append(answerEl)
+    }
+    answerEl.textContent = answerText
+    answerEl.hidden = !answerText
+    assistant.content = answerText.trim() || thinkText || ''
+    scrollLog()
+  }
+  for (let step = 0; step < MAX_NEW_TOKENS; step++) {
+    if (state.stopRequested) break
+    setStatus(tr('generating', { n: step }), null)
+    const logits = await model.nextLogits(ids)
+    const next = sampleToken(logits)
+    if (STOP_IDS.has(next)) break
+    ids.push(next)
+    if (next === THINK_START) inThink = true
+    else if (next === THINK_END) inThink = false
+    else if (!(tok.added && tok.added.has(next))) (inThink ? thinkIds : answerIds).push(next)
+    render()
+    await new Promise(r => setTimeout(r, 0))
+  }
+  if (!assistant.content) {
+    assistant.content = state.stopRequested ? tr('stopped_reply') : tr('empty_reply')
+    if (answerEl) { answerEl.textContent = assistant.content; answerEl.hidden = false }
+    else body.textContent = assistant.content
+  } else if (answerIds.length || thinkIds.length) {
+    render()
+  }
+  body.classList.remove('pending')
+  scrollLog()
+}
+
+async function submitPrompt(text) {
+  text = String(text || '').trim()
+  if (!text || state.busy) return
+  state.busy = true
+  state.stopRequested = false
+  updateComposer()
+  const user = { role: 'user', content: text }
+  state.messages.push(user)
+  appendMessage('user', text)
+  inputEl.value = ''
+  inputEl.style.height = 'auto'
+  const assistant = { role: 'assistant', content: '' }
+  const body = appendMessage('assistant', '', true)
+  state.messages.push(assistant)
+  const history = state.messages.slice(0, -1)
+  try {
+    setStatus(tr('first_load'), null)
+    await ensureModel()
+    await generateReply(assistant, body, history)
+    setStatus('', null)
+  } catch (e) {
+    body.classList.remove('pending')
+    if (e?.name === 'AbortError') {
+      if (!assistant.content) { assistant.content = tr('stopped_reply'); body.textContent = assistant.content }
+      setStatus('', null)
+    } else {
+      console.error(e)
+      const message = e?.message || String(e)
+      assistant.content = tr('load_error', { message })
+      body.textContent = assistant.content
+      setStatus('', null)
+    }
+  } finally {
+    state.busy = false
+    state.stopRequested = false
+    state.abort = null
+    updateComposer()
+    scrollLog()
+  }
+}
+
+inputEl.addEventListener('input', () => {
+  inputEl.style.height = 'auto'
+  inputEl.style.height = Math.min(150, inputEl.scrollHeight) + 'px'
+  updateComposer()
+})
+inputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    if (!sendEl.disabled) formEl.requestSubmit()
+  }
+})
+formEl.addEventListener('submit', (e) => {
+  e.preventDefault()
+  submitPrompt(inputEl.value)
+})
+stopEl.addEventListener('click', () => {
+  state.stopRequested = true
+  if (state.loading && state.abort) state.abort.abort()
+  setStatus(tr('stopped'), null)
+})
+clearEl.addEventListener('click', clearChat)
+for (const btn of document.querySelectorAll('[data-prompt]')) {
+  btn.addEventListener('click', () => {
+    inputEl.value = btn.dataset.prompt
+    inputEl.dispatchEvent(new Event('input'))
+    inputEl.focus()
+  })
+}
+
+window.CrowdGPTWebChat = { state, submitPrompt, clearChat }
+
+setChip('checking')
+updateComposer()
+detectBackend().then((b) => {
+  state.detected = b
+  setChip(b)
+  setNote(b === 'webgpu' ? tr('note_webgpu') : tr('note_wasm'))
+}).catch(() => { state.detected = 'wasm'; setChip('wasm'); setNote(tr('note_wasm')) })
+}
