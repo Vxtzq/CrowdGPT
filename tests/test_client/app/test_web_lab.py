@@ -1,0 +1,123 @@
+"""Exercise Lab through the web bridge without installing packages or sending updates."""
+import importlib.util
+import threading
+import unittest
+from unittest import mock
+
+from crowdgpt.client.app import web_app, web_sink
+from support.stub_client import client
+
+
+_HAVE_WEB = all(importlib.util.find_spec(m) for m in ("fastapi", "httpx", "uvicorn"))
+
+
+@unittest.skipUnless(_HAVE_WEB, "needs fastapi, uvicorn and httpx")
+class WebLab(unittest.TestCase):
+    token = "test-web-session-token"
+
+    def setUp(self):
+        api = self.api = client.jsapi.Api.__new__(client.jsapi.Api)
+        api.thread = None
+        api.username = None
+        api.auth_token = "test-cli-login"
+        api.stop_event = threading.Event()
+        api.stop_after_current_event = threading.Event()
+        api.emit = mock.Mock()
+        api._lab = self.job = client.jsapi.lab.Lab(api)
+        self.addCleanup(self.job.abort)
+        patch = mock.patch.object(client.jsapi.lab.lab_runner, "run", return_value="done")
+        self.run_lab = patch.start()
+        self.addCleanup(patch.stop)
+
+    def browser(self, token=None):
+        from fastapi.testclient import TestClient
+        app = web_app.create_web_app(self.api, {"html": "page", "token": token, "allowed_hosts": {"testserver"}})
+        return TestClient(app)
+
+    def test_requires_both_web_auth_and_runner(self):
+        public = self.browser()
+        guarded = self.browser(self.token)
+        self.api._lab = None
+        no_runner = self.browser(self.token)
+        for action in ("lab_queue", "lab_setup_answer", "lab_cancel"):
+            path = "/api/" + action
+            self.assertEqual(public.post(path, json=[]).status_code, 404)
+            self.assertEqual(guarded.post(path, json=[]).status_code, 401)
+            self.assertEqual(no_runner.post(path, json=[], headers={"Authorization": "Bearer " + self.token}).status_code, 404)
+        self.assertEqual(guarded.get("/events").status_code, 401)
+        self.run_lab.assert_not_called()
+
+    def test_no_host_browser_or_cross_site_requests(self):
+        c = self.browser(self.token)
+        c.get("/", params={"token": self.token})
+        for action in ("lab_results", "lab_status"):
+            self.assertEqual(c.post("/api/" + action, json=[]).status_code, 404)
+        path = "/api/lab_queue"
+        self.assertEqual(c.post(path, content="[]", headers={"Content-Type": "text/plain"}).status_code, 415)
+        self.assertEqual(c.post(path, json=[], headers={"Sec-Fetch-Site": "cross-site"}).status_code, 403)
+        self.assertEqual(c.post(path, json=[], headers={"Origin": "https://example.org"}).status_code, 403)
+        self.assertEqual(c.post(path, json=["pilot"]).status_code, 400)
+        self.run_lab.assert_not_called()
+
+    def test_consent_and_one_setup_answer_across_tabs(self):
+        c = self.browser(self.token)
+        c.headers["Authorization"] = "Bearer " + self.token
+        offered = threading.Event()
+        answers = []
+
+        def pilot(mode, minutes, cancel, notify, *, replies, **kwargs):
+            notify({"event": "offer", "phase": "torch"})
+            offered.set()
+            answers.append(replies.get(timeout=5))
+            notify({"event": "submitted", "steps": 3, "total": 3})
+            return "done"
+
+        self.run_lab.side_effect = pilot
+        for consent in (False, 1, "true", None):
+            c.post("/api/lab_queue", json=["pilot", "now", 30, False, consent])
+            self.assertEqual(self.job.state["event"], "refused")
+        self.run_lab.assert_not_called()
+        args = ["pilot", "now", 30, False, True]
+        self.assertEqual(c.post("/api/lab_queue", json=args).status_code, 204)
+        self.assertTrue(offered.wait(3))
+        worker = self.job.worker
+        choice = self.job.state["choice"]
+        c.post("/api/lab_queue", json=args)
+        for reply in (["expired", True], [choice, 1], [choice, False], [choice, True]):
+            self.assertEqual(c.post("/api/lab_setup_answer", json=reply).status_code, 204)
+        worker.join(3)
+        self.run_lab.assert_called_once()
+        self.assertEqual(answers, [False])
+        self.assertTrue(self.job.replies.empty())
+        self.assertEqual(self.job.state, {"event": "done", "busy": False})
+
+
+class LabReplay(unittest.TestCase):
+    def test_reconnect_keeps_results_and_only_the_current_prompt(self):
+        sink = web_sink.WebSink()
+
+        def emit(event, **data):
+            sink._publish("lab", event, dict(data, event=event))
+
+        def events(last=None):
+            return [frame.split("data: ")[1].strip() for frame in sink.backlog(last)]
+
+        emit("starting", mode="speed")
+        emit("offer")
+        self.assertEqual(events(), ["starting", "offer"])
+        emit("setup")
+        emit("stage")
+        emit("progress")
+        emit("result")
+        emit("stage")
+        emit("skipped")
+        emit("recommended")
+        emit("done")
+        self.assertEqual(events(), ["starting", "result", "stage", "skipped", "recommended", "done"])
+        self.assertEqual(events(8), ["recommended", "done"])
+        emit("starting", mode="receipt")
+        emit("full_checks")
+        emit("done")
+        self.assertEqual(events(), ["starting", "full_checks", "done"])
+        sink._publish("logged_out", "logout", {})
+        self.assertEqual(events(), ["logout"])

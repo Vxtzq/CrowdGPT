@@ -1,4 +1,4 @@
-"""A single, explicit, non-persistent SENECA desktop job."""
+"""One explicit, non-persistent SENECA job per client process."""
 import threading
 import queue
 import secrets
@@ -9,6 +9,8 @@ from crowdgpt.client.device import burn_backend
 
 
 class Lab:
+    RESULTS_URL = "https://seneca-lm.net/?study=community#results"
+
     def __init__(self, api):
         self.api = api
         self.lock = threading.RLock()
@@ -25,25 +27,31 @@ class Lab:
     def busy(self):
         return self.pending is not None
 
+    def _signed_in(self):
+        # A session restored by --token need not include a username.
+        return bool(self.api.username or getattr(self.api, "auth_token", None))
+
     def publish(self, event):
-        if event["event"]=="offer":
-            self.choice = secrets.token_hex(12)
-            event = dict(event,choice=self.choice)
-        self.state = dict(event,busy=self.busy())
-        self.api.emit("lab", self.state)
+        with self.lock:
+            if event["event"]=="offer":
+                self.choice = secrets.token_hex(12)
+                event = dict(event,choice=self.choice)
+            self.state = dict(event,busy=self.busy())
+            self.api.emit("lab", self.state)
 
     def answer(self, choice, install):
         with self.lock:
             if (self.busy() and not self.cancel.is_set() and self.choice and
                     choice==self.choice and type(install) is bool):
                 self.choice = None
+                self.publish({"event":"setup"})  # dismiss the prompt in every connected browser
                 self.replies.put(install)
 
     def queue(self, mode, when, minutes, resume, consent):
         with self.lock:
             api = self.api
             running = api.thread is not None and api.thread.is_alive()
-            if (self.closing or self.busy() or not api.username or
+            if (self.closing or self.busy() or not self._signed_in() or
                     mode not in lab_runner.MODES or when not in ("now","after","idle") or
                     type(minutes) is not int or not 1<=minutes<=1440 or
                     type(resume) is not bool or consent is not True or
@@ -61,7 +69,8 @@ class Lab:
             self.replies = queue.Queue()
             self.boundary = False
             self.pending = (mode,when,minutes,resume)
-            self.publish({"event":"queued" if when=="after" else "idle_wait" if when=="idle" else "starting"})
+            self.publish({"event":"queued" if when=="after" else "idle_wait" if when=="idle" else "starting",
+                          "mode":mode, "when":when, "minutes":minutes, "resume":resume})
             if running:
                 if when=="after":
                     self.arm()
@@ -149,12 +158,12 @@ class Lab:
                     self.owns_stop = False
                 self.publish({"event":result})
                 if (resume and previous and result=="done" and not self.closing
-                        and not self.api.stop_event.is_set() and self.api.username):
+                        and not self.api.stop_event.is_set() and self._signed_in()):
                     self.api.start()
 
 
 class DesktopLab:
-    """Only attached to the local window. No equivalent public HTTP methods."""
+    """The desktop bridge. Token-protected web sessions share a subset of its actions."""
     _lab = None
 
     def lab_queue(self, mode, when, minutes, resume, consent):
@@ -176,4 +185,4 @@ class DesktopLab:
     def lab_results(self):
         if self._lab:
             import webbrowser
-            webbrowser.open("https://seneca-lm.net/?study=community#results")
+            webbrowser.open(self._lab.RESULTS_URL)

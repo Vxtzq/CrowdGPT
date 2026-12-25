@@ -152,6 +152,18 @@ class RunWeb(unittest.TestCase):
         join_timeout = self.calls[3][1]; upload_timeout = self.calls[4][1]
         self.assertLess(join_timeout + upload_timeout, 120)  # inside compose's stop_grace_period: 2m
 
+    def test_lab_follows_actual_web_token_and_closes_on_shutdown(self):
+        for auth, host, enabled in (("auto", "127.0.0.1", False), ("token", "127.0.0.1", True),
+                                    ("auto", "192.0.2.1", True), ("none", "192.0.2.1", False)):
+            with self.subTest(auth=auth, host=host):
+                self.assertEqual(self._run("--web-auth", auth, "--web-host", host, "--no-browser"), 0)
+                lab = getattr(self.apis[-1], "_lab", None)
+                self.assertEqual(lab is not None, enabled)
+                self.assertEqual('"lab_queue"' in self.app_opts[-1]["html"], enabled)
+                self.assertEqual(client.jsapi.lab.Lab.RESULTS_URL in self.app_opts[-1]["html"], enabled)
+                if enabled:
+                    self.assertTrue(lab.closing)
+
     def test_shutdown_stops_overview_dash(self):
         d = mock.create_autospec(client.dash.Dash, instance=True)
         d.stop.side_effect = lambda: self.calls.append(("dash.stop",))

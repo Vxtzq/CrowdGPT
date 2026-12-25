@@ -769,7 +769,7 @@ body.dashboard-active #view-dashboard{height:100%}
             <label><input id="lab-async" type="radio" name="lab-mode" value="pilot"><span>Async</span></label>
           </div>
           <p id="lab-details"></p>
-          <small id="lab-download">Requires native BF16. First download up to 2.1 GB. We check FLA and Triton before testing and ask before installing anything.</small>
+          <small id="lab-download"><span id="lab-host" hidden>Tests and downloads run on the machine hosting CrowdGPT. </span>Requires native BF16. First download up to 2.1 GB. We check FLA and Triton before testing and ask before installing anything.</small>
           <details id="lab-options">
             <summary>Options <span id="lab-options-label"></span></summary>
             <div class="lab-fields">
@@ -1605,7 +1605,7 @@ drawGraph=function(){
 
 // ---------- pages ----------
 const PAGES=['overview','contrib','network','board','settings'];
-// The native bridge owns consent, execution, cancellation and accounting.
+// The client process owns consent, execution, cancellation and accounting.
 function labMode(){return $('lab-async').checked?'pilot':'speed'}
 const labState={idle:'',idle_wait:'Waiting for an idle window',queued:'Waiting for this task to finish',starting:'Verifying test package…',
  draining:'Waiting for upload',setup:'Checking GPU, FLA and Triton…',download:'Checking model and sample…',
@@ -1627,7 +1627,9 @@ function labOptions(){
     $('lab-resume-label').hidden=!labActive;
     if(!labActive)$('lab-resume').checked=false;
   }
-  $('lab-details').textContent=local?'Find a fast setting that fits your GPU memory. Results stay on this computer.':
+  const speedText=window.__CROWD_WEB__?'Find a fast setting for the host GPU. Results stay on the host.':
+    'Find a fast setting that fits your GPU memory. Results stay on this computer.';
+  $('lab-details').textContent=local?speedText:
     'Train three short blocks. A lab GPU repeats each block. Only matching updates reach the test model. You can close the app after upload.';
   $('lab-consent-label').hidden=local;
   $('lab-sharing').textContent='Share my profile and compressed updates with SENECA. Other testers can download verified updates. Allow up to 340 MB up and 570 MB down, plus initial setup.';
@@ -1639,7 +1641,8 @@ function labOptions(){
       labActive?'Training pauses at the next round break. The test can outlast the break.':'Starts once after 60 seconds with training stopped.';
   }
   $('lab-resume').disabled=labBusy||!labActive||when.value==='now';
-  $('lab-run').textContent=when.value==='now'?(local?'Run local test':'Run test'):(local?'Queue local test':'Queue test');
+  const testName=local?(window.__CROWD_WEB__?'speed test':'local test'):'test';
+  $('lab-run').textContent=(when.value==='now'?'Run ':'Queue ')+testName;
   $('lab-run').disabled=labBusy||(!local&&!$('lab-consent').checked);
 }
 function clearLabReadings(){
@@ -1652,6 +1655,18 @@ function clearLabReadings(){
   for(const key of ['rate','memory','loss','eta'])$('lab-'+key).textContent='—';
 }
 function labEvent(d){
+  if(window.__CROWD_WEB__ && d.mode){
+    clearLabReadings();
+    labRefresh=d.mode==='receipt';
+    $(d.mode==='speed'?'lab-speed':'lab-async').checked=true;
+    $('lab-when').value=d.when;
+    const budget=$('lab-budget');
+    // The API also accepts minute limits outside the preset list.
+    if(!Array.from(budget.options).some(o=>o.value===String(d.minutes)))budget.add(new Option(d.minutes+' min',d.minutes));
+    budget.value=String(d.minutes);
+    $('lab-resume').checked=d.resume;
+    $('lab-consent').checked=false;
+  }
   labBusy=!!d.busy;
   $('lab-status').textContent=d.event==='done'&&labMode()==='pilot'?(labRefresh?'':'Uploads complete'):labState[d.event]||'';
   if(d.event==='progress'&&d.steps===0)$('lab-status').textContent='Preparing GPU · first compilation can take several minutes';
@@ -1751,13 +1766,18 @@ $('lab-refresh').onclick=()=>{
   labRefresh=true;
   callApi('lab_queue','receipt','now',Number($('lab-budget').value),false,true);
 };
-$('lab-results').onclick=()=>callApi('lab_results');
+$('lab-results').onclick=()=>{
+  if(window.__CROWD_WEB__)window.open(window.__CROWD_WEB__.labResults,'_blank','noopener,noreferrer');
+  else callApi('lab_results');
+};
 $('lab-stop').onclick=()=>callApi('lab_cancel');
 function labReady(){
-  if(!window.__CROWD_WEB__&&canCall('lab_queue')){
+  if(canCall('lab_queue')){
     $('lab-nav').hidden=false;
+    $('lab-host').hidden=!window.__CROWD_WEB__;
     if(!PAGES.includes('lab'))PAGES.push('lab');
-    labOptions();callApi('lab_status');
+    labOptions();
+    if(!window.__CROWD_WEB__)callApi('lab_status'); // browsers replay the current job over SSE
   }
 }
 window.addEventListener('pywebviewready',labReady);labReady();

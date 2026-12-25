@@ -31,6 +31,9 @@ class WebSink:
         self._seq = 0
         self._state = {}                        # group -> (seq, frame)
         self._log = deque(maxlen=log_size)      # (seq, frame)
+        # A phone can disconnect for an entire benchmark. Keep the small
+        # per-stage results, never a history of setup prompts or progress.
+        self._lab_results = deque(maxlen=16)
         self._evicted = 0                       # highest seq that has left the log ring
         self.last_status = None                 # data of the last status event, for /healthz
 
@@ -61,7 +64,7 @@ class WebSink:
         """Frames a browser that has seen up to last_id is missing, in seq order. The full snapshot
         (state plus log tail) when last_id is None, already out of the log ring, or ahead of the sink."""
         if last_id is None or last_id < self._evicted or last_id > self._seq: last_id = 0
-        kept = [*self._state.values(), *self._log]
+        kept = [*self._state.values(), *self._log, *self._lab_results]
         return [frame for seq, frame in sorted(kept) if seq > last_id]
 
     def send(self, ev, data):
@@ -76,12 +79,31 @@ class WebSink:
         if ev == "status": self.last_status = data
         self._seq += 1
         frame = f"id: {self._seq}\ndata: {payload}\n\n"
-        self._remember(ev, frame)
+        self._remember(ev, frame, data)
         for q in tuple(self._subs):
             if q.full(): q.get_nowait()
             q.put_nowait(frame)
 
-    def _remember(self, ev, frame):
+    def _remember(self, ev, frame, data):
+        if ev == "logged_out" or (ev == "lab" and "mode" in data):
+            self._lab_results.clear()
+            for name in ("lab_job", "lab_stage", "lab_report", "lab"):
+                self._state.pop(name, None)
+        if ev == "lab":
+            # Keep each frame in only one slot. A newer event supersedes
+            # any outstanding choice, including when another tab answered.
+            self._state.pop("lab", None)
+            kind = data.get("event")
+            if kind in ("result", "skipped"):
+                self._lab_results.append((self._seq, frame))
+            else:
+                group = "lab"
+                if "mode" in data: group = "lab_job"
+                elif kind == "stage": group = "lab_stage"
+                elif kind in ("recommended", "submitted", "full_checks", "checks_unavailable"):
+                    group = "lab_report"
+                self._state[group] = (self._seq, frame)
+            return
         if ev == "log":
             if len(self._log) == self._log.maxlen: self._evicted = self._log[0][0]
             self._log.append((self._seq, frame))

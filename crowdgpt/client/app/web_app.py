@@ -41,10 +41,14 @@ _WEB_SHIM = (
     "window.dispatchEvent(new Event('pywebviewready'))})})();</script>"
 )
 
-def render_web_html(html, opts):
+def render_web_html(html, opts, *, lab=None):
     """client.html for a browser: html has its placeholders filled already; the bridge shim goes
     before the page's first script."""
-    shim = _WEB_SHIM % json.dumps({**opts, "methods": sorted(WEB_API_METHODS)}).replace("</", "<\\/")
+    methods = WEB_API_METHODS
+    if lab is not None:
+        opts = {**opts, "labResults": lab.RESULTS_URL}
+        methods = methods | WEB_LAB_METHODS
+    shim = _WEB_SHIM % json.dumps({**opts, "methods": sorted(methods)}).replace("</", "<\\/")
     m = re.search(r"<script", html, re.IGNORECASE)
     at = m.start() if m else len(html)
     return html[:at] + shim + html[at:]
@@ -59,6 +63,12 @@ def _web_status(api, sink=None):
 # The Api methods client.html calls; nothing else on Api is reachable over HTTP.
 WEB_API_METHODS = frozenset({"get_backends", "set_gpu", "set_vram", "set_backend", "login",
                              "register", "login_anon", "start", "stop", "stop_after_current", "logout", "repair"})
+# Progress and decisions arrive on the authenticated event stream. Never
+# expose lab_results (it opens a browser on the machine doing the work).
+WEB_LAB_METHODS = frozenset({"lab_queue", "lab_cancel", "lab_setup_answer"})
+
+def web_lab(api, token):
+    return getattr(api, "_lab", None) if token else None
 
 def _web_api_args(body, fn):
     """Positional args from a JSON array body, or None if it isn't one or doesn't fit fn's signature."""
@@ -120,12 +130,21 @@ def create_web_app(api, opts):
     html = opts["html"]
     if sink: _add_events_route(app, sink, float(opts.get("heartbeat", 15)))
     app.state.sink = sink  # WebServer.stop() closes its streams
+    lab_enabled = web_lab(api, opts.get("token")) is not None
     if opts.get("token"): app.add_middleware(web_auth._TokenGate, token=opts["token"])
     if opts.get("allowed_hosts") is not None: app.add_middleware(web_hosts._HostGate, allowed=opts["allowed_hosts"])  # added last, runs first
 
     @app.post("/api/{method}")
     async def call_api(method: str, request: fastapi.Request):
-        if method not in WEB_API_METHODS: return Response(status_code=404)
+        if method in WEB_LAB_METHODS:
+            if not lab_enabled: return Response(status_code=404)
+            # The UI sends JSON. Do not accept cross-site form submissions.
+            if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+                return Response(status_code=415)
+            if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
+                return Response(status_code=403)
+        elif method not in WEB_API_METHODS:
+            return Response(status_code=404)
         fn = getattr(api, method)
         args = _web_api_args(await request.body(), fn)
         if args is None: return Response(status_code=400)

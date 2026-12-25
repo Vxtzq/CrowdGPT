@@ -47,6 +47,11 @@ def run_web(args, stop_event=None):
 
     hw_warmup._load_hw_cache()
     api = jsapi.Api(); _apply_cli_settings(api, args)
+    # In auto mode there is no token on loopback. A CrowdGPT account alone
+    # must never grant remote access to the Lab runner or its setup prompt.
+    lab = jsapi.lab.Lab(api) if token else None
+    if lab:
+        api._lab = lab
     if not args.no_tokenizer: tokenizer.start_tokenizer_loader()
     stall_watchdog._start_stall_watchdog()
     server, open_url = cw.start_web(api, cfg, token, webpage.render_client_html(html_template, args.server, updates_managed=args.no_update),
@@ -58,6 +63,8 @@ def run_web(args, stop_event=None):
     stop_event = stop_event or threading.Event()
     headless._install_stop_signal_handlers(stop_event)
     while not stop_event.wait(1.0): pass                       # a timeout keeps Ctrl+C responsive on Windows
+    if lab:
+        lab.abort(closing=True)  # prevent a pending resume or another browser starting a job
     api.stop()                                                   # compose allows 2 min: 90 s + 15 s + the server
     if api.thread is not None: api.thread.join(timeout=90.0)
     upload._join_upload(timeout=15.0)
