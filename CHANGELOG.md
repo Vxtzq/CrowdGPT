@@ -4,6 +4,15 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.53 - 2026-12-25
+
+### New
+- SENECA Lab is available in the Web UI when it requires a web token. You can run Speed and Async tests on the host GPU and reconnect to see progress and results (#493).
+- You can now include the full 24 and 600 microstep benchmark in SENECA Lab’s Speed test. The client asks before sending results for private comparison (#494).
+
+### Changed
+- SENECA Lab tests memory settings locally before three 40-microstep Async blocks and retries with the original plan if a tuned block runs out of memory (#495).
+
 ## 4.52 - 2026-12-25
 
 ### New
