@@ -446,6 +446,41 @@ class ClientHtmlWebIndicators(unittest.TestCase):
         self.assertIn("if(window.__CROWD_WEB__)", _TEMPLATE)
 
 
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlAsyncLabTests(unittest.TestCase):
+    def test_async_workload_consent_and_progress(self):
+        source = _TEMPLATE[_TEMPLATE.index("function labMode()"):_TEMPLATE.index("$('lab-panel').addEventListener")]
+        setup = """
+const assert = require('node:assert/strict');
+const window = {}, document = {querySelectorAll: () => []}, controls = {};
+const $ = id => controls[id] ??= {checked:false, value:'now', selectedOptions:[{text:''}],
+    querySelector(){return {}}};
+"""
+        script = """
+$('lab-async').checked = true;
+labOptions();
+assert(!$('lab-consent-label').hidden && $('lab-run').disabled);
+const terms = $('lab-sharing').textContent;
+for (const limit of ['32 microsteps', '30 min', 'Diagnostics stay local', '3 × 40', '14 GiB', '340 MB', '11.3 GB']) assert(terms.includes(limit));
+$('lab-consent').checked = true;
+labOptions();
+assert(!$('lab-run').disabled);
+for(const [phase,total,label] of [['baseline',32,'Memory · original'],['candidate',32,'Memory · alternative'],
+                                  ['tuned',40,'Async · tuned'],['fallback',40,'Async · retry on original plan']]){
+    labEvent({event:'stage', total, busy:true, case:'fla-tuned', phase});
+    assert($('lab-stage').textContent.startsWith(label));
+}
+labEvent({event:'stage', total:40, busy:true, case:'fla-tuned'});
+assert.match($('lab-stage').textContent, /Async/);
+labEvent({event:'progress', steps:20, total:40, busy:true});
+assert.equal($('lab-progress').value, 0.5);
+labEvent({event:'done', busy:false});
+assert(!$('lab-consent').checked && $('lab-run').disabled);
+"""
+        result = _node_eval(setup + source + script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class RenderWebHtml(unittest.TestCase):
     def test_placeholders_replaced(self):
         out = web_app.render_web_html(_HTML, {})

@@ -15,8 +15,8 @@ import urllib.request
 import zipfile
 
 # Roll this pin only through the usual signed CrowdGPT release process.
-URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.3/SENECA-Lab.zip"
-DIGEST = "e7584d020a80910c1e51473b95b21d081529a3131cae762b7e61cc9e68dbfefa"
+URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.7.1/SENECA-Lab.zip"
+DIGEST = "a4b7dbfa1f7cc18fcd2d37218157748f90f227f774ed1a2f70322e4f58e0f804"
 MAXIMUM = 8 * 1024**2
 MODES = ("speed", "pilot", "receipt", "reference")
 EVENTS = ("setup", "download", "stage", "progress", "result", "skipped", "submitted", "full_checks", "upload",
