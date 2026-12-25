@@ -1,5 +1,5 @@
-CrowdGPT Client v4.51 changelog:
+CrowdGPT Client v4.52 changelog:
 - Speed fixes
 - Less VRAM used
-- Merged many PRs
+- Added SENECA test suite
 Check GitHub or Discord for more infos
