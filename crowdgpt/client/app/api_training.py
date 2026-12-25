@@ -41,6 +41,11 @@ class TrainingControl:
             return
         if update_policy._REPAIR_RUNNING.locked():      # the client restarts when the repair ends
             self.emit('log', "A repair is in progress: training can start again after the restart."); self.emit('start_refused', {}); return
+        if update_policy._RESTART_PENDING.is_set():     # a new version is on disk: train on it, not on the old code in memory
+            update_policy._RESUME_AFTER_RESTART.set()
+            self.emit('log', "🔄 A new version is installed: restarting into it, and training starts after the restart.")
+            threading.Thread(target=update_policy._restart_when_free, args=(self.emit, None, lambda: True), daemon=True, name="update-restart").start()
+            return
         self._stop_activity_monitor()
         self.stop_event.clear()
         _sac = getattr(self, "stop_after_current_event", None)

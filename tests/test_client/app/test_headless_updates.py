@@ -15,7 +15,7 @@ import unittest
 from collections import deque
 from unittest import mock
 
-from support.stub_client import client
+from support.stub_client import client, reset_restart_state
 
 REL = ("9.9", "a" * 64, "b" * 64)
 EVENT = {"version": "9.9", "current": "1.0", "url": "u"}
@@ -68,6 +68,9 @@ class Notice(unittest.TestCase):
 
 
 class Refused426(unittest.TestCase):
+    def setUp(self):
+        reset_restart_state(self)
+
     def _run(self, mode="auto", no_update=False, status=426):
         calls = []
         args = argparse.Namespace(password=None, token="t", anon=False, user=None, backend="cpu", vram_gb=None, no_tokenizer=True,

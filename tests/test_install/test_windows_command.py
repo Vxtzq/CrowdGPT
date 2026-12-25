@@ -158,6 +158,7 @@ class WindowsInstallIntegrationTests(unittest.TestCase):
             repo_dir=self.app, backend_override=None, launch=False, integrate=True, headless=True,
         )
         self.api.installed_app_dir = self.app
+        self.api.mode = "full"                       # set by __init__, which this test skips (#381 added it)
         self.api.installed_venv_py = self.app / ".venv" / "Scripts" / "python.exe"
         self.logs = []
         self.api.log = lambda line, kind="": self.logs.append((line, kind))
