@@ -477,12 +477,12 @@ for(const [phase,total,label] of [['baseline',32,'Original memory plan'],['candi
 labEvent({event:'stage', total:40, busy:true, case:'fla-tuned'});
 assert.match($('lab-stage').textContent, /Async/);
 labEvent({event:'session', busy:true, session:2,steps:1,total:3,eta:240});
-assert.match($('lab-session').textContent,/Session 2 .*Block 2 of 3 .*4 min/);
+assert($('lab-session').textContent.startsWith('Session 2 / Block 2 of 3, ~4 min'));
 assert(!$('lab-finish').hidden);
 labEvent({event:'progress', steps:20, total:40, busy:true});
 assert.match($('lab-session').textContent,/3 min/);
 labEvent({event:'verification', busy:true, total:3,accepted:1,phase:'ARP'});
-assert.match($('lab-verified').textContent,/1 passed .*2 mismatched .*3 pending/);
+assert.equal($('lab-verified').textContent,'1 of 3 verified. 1 passed, 2 mismatched, 3 pending');
 assert.equal($('lab-progress').value, 0.5);
 labEvent({event:'finishing',busy:true});
 assert($('lab-finish').disabled);
