@@ -154,6 +154,23 @@ crowdgpt --web --no-browser           # dashboard on http://127.0.0.1:8765
 
 `crowdgpt --help` lists every option. The rest are described on [Command line](https://crowdgpt.net/docs/command-line/), [Environment variables](https://crowdgpt.net/docs/environment-variables/) and [Several GPUs](https://crowdgpt.net/docs/several-gpus/).
 
+### Full SENECA benchmark
+
+In **SENECA Lab → Speed**, tick **Include the full benchmark**. Leaving this
+off keeps the short Speed test local. The client fetches the verified test
+package automatically and asks before installing optional dependencies.
+
+After calibration, the 24 and 600 microstep runs each start from the same
+checkpoint. The 600 microstep stage allows up to three hours per attempt.
+Check the monthly limit in **Options** before starting. Setup and transfers
+count towards it. If interrupted, select the same option again to retry the
+unfinished stage. A new run after submission gets a separate receipt.
+
+The full test asks for consent to send measurements and two compressed
+updates (around 170 MB) to SENECA for private comparison against the R9700.
+It can send limited diagnostics if a stage fails. It does not update the
+community model or publish the results.
+
 ### Updates
 
 The client checks for a release at start and between tasks. It installs one only when `docs/version.txt` carries a valid signature from the maintainer's key and every file matches its hash, so a compromised repository or account cannot push code to clients. The app asks first; headless and web runs update on their own unless `CROWDGPT_UPDATE_POLICY=off` is set. See [Updates](https://crowdgpt.net/docs/updates/) and [SECURITY.md](./SECURITY.md).
