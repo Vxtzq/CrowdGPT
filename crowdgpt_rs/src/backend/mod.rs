@@ -342,6 +342,103 @@ impl Buf {
     }
 }
 
+/// Persistent per-layer saved buffers for fused Metal Gated DeltaNet (`gdn_v6`,
+/// `cs=64, hd=96, fp32`), populated by forward and consumed by backward.
+#[allow(dead_code)]
+pub(crate) struct MetalDnState {
+    pub q_n: Buf,
+    pub k_n: Buf,
+    pub v_c: Buf,
+    pub g_c: Buf,
+    pub a_c: Buf,
+    pub q_inv: Buf,
+    pub k_inv: Buf,
+    pub g_cum: Buf,
+    pub bt: Buf,
+    pub dec: Buf,
+    pub q_sc: Buf,
+    pub k_end: Buf,
+    pub kk: Buf,
+    pub a_inv: Buf,
+    pub w_all: Buf,
+    pub u_all: Buf,
+    pub u_adj: Buf,
+    pub s_hist: Buf,
+    pub o_sum: Buf,
+    pub o_rstd: Buf,
+}
+
+impl MetalDnState {
+    pub(crate) fn new(dev: &Device, b: usize, nh: usize, t: usize) -> Result<Self> {
+        const CS: usize = 64;
+        const HD: usize = 96;
+        let n = t / CS;
+        let bh = b * nh;
+        let bhn = bh * n;
+        let cd = bhn * CS * HD;
+        let cc = bhn * CS * CS;
+        let rows = bhn * CS;
+        Ok(Self {
+            q_n: dev.alloc_uninit(cd)?,
+            k_n: dev.alloc_uninit(cd)?,
+            v_c: dev.alloc_uninit(cd)?,
+            g_c: dev.alloc_uninit(cd)?,
+            a_c: dev.alloc_uninit(rows)?,
+            q_inv: dev.alloc_uninit(rows)?,
+            k_inv: dev.alloc_uninit(rows)?,
+            g_cum: dev.alloc_uninit(rows)?,
+            bt: dev.alloc_uninit(rows)?,
+            dec: dev.alloc_uninit(bhn)?,
+            q_sc: dev.alloc_uninit(cd)?,
+            k_end: dev.alloc_uninit(cd)?,
+            kk: dev.alloc_uninit(cc)?,
+            a_inv: dev.alloc_uninit(cc)?,
+            w_all: dev.alloc_uninit(cd)?,
+            u_all: dev.alloc_uninit(cd)?,
+            u_adj: dev.alloc_uninit(cd)?,
+            s_hist: dev.alloc_uninit(bhn * HD * HD)?,
+            o_sum: dev.alloc_uninit(cd)?,
+            o_rstd: dev.alloc_uninit(rows)?,
+        })
+    }
+}
+
+/// Ephemeral workspace buffers for `Backend::metal_deltanet_fwd`.
+#[allow(dead_code)]
+pub(crate) struct MetalDnFwdScratch {
+    pub rhs_w: Buf,
+    pub rhs_u: Buf,
+    pub o_state: Buf,
+    pub qk: Buf,
+    pub o_local: Buf,
+}
+
+/// Ephemeral workspace buffers for `Backend::metal_deltanet_bwd`.
+#[allow(dead_code)]
+pub(crate) struct MetalDnBwdScratch {
+    pub do_c: Buf,
+    pub dw_part: Buf,
+    pub dq_sc: Buf,
+    pub ds_from_o: Buf,
+    pub dm_qk: Buf,
+    pub qk_raw: Buf,
+    pub m_qk: Buf,
+    pub dqk_raw: Buf,
+    pub dg_qk: Buf,
+    pub du_from_o: Buf,
+    pub dq_in: Buf,
+    pub dk_in: Buf,
+    pub ds_hist: Buf,
+    pub du_adj: Buf,
+    pub dk_end: Buf,
+    pub d_dec: Buf,
+    pub dw: Buf,
+    pub drhs_w: Buf,
+    pub drhs_u: Buf,
+    pub dbt_a: Buf,
+    pub dg_a: Buf,
+}
+
 /// Implemented by each concrete backend.
 #[allow(dead_code)]
 pub trait Backend: Send + Sync {
@@ -511,6 +608,118 @@ pub trait Backend: Send + Sync {
         _ldc: usize,
     ) -> Result<()> {
         Err(anyhow!("bf16 GEMM is not available on this backend"))
+    }
+
+    /// Optional fused causal GQA FlashAttention (fp32, unexpanded KV, flat O).
+    fn has_flash_attn_gqa(&self, _hd: usize, _t: usize, _bf16: bool) -> bool {
+        false
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn flash_attn_gqa_fwd(
+        &self,
+        _q: &Buf,
+        _k: &Buf,
+        _v: &Buf,
+        _o_flat: &Buf,
+        _lse: &Buf,
+        _b: usize,
+        _t: usize,
+        _nh: usize,
+        _nkv: usize,
+        _dh: usize,
+    ) -> Result<()> {
+        Err(anyhow!(
+            "flash_attn_gqa_fwd is not available on this backend"
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn flash_attn_gqa_bwd(
+        &self,
+        _q: &Buf,
+        _k: &Buf,
+        _v: &Buf,
+        _o_flat: &Buf,
+        _lse: &Buf,
+        _do_flat: &Buf,
+        _dq: &Buf,
+        _dk: &Buf,
+        _dv: &Buf,
+        _g_hm: &Buf,
+        _delta: &Buf,
+        _s_buf: &Buf,
+        _dp_buf: &Buf,
+        _dk_t: &Buf,
+        _dv_t: &Buf,
+        _b: usize,
+        _t: usize,
+        _nh: usize,
+        _nkv: usize,
+        _dh: usize,
+        _bl: usize,
+        _grp: usize,
+    ) -> Result<()> {
+        Err(anyhow!(
+            "flash_attn_gqa_bwd is not available on this backend"
+        ))
+    }
+
+    /// Optional fused Metal Gated DeltaNet (`gdn_v6`, fp32, cs=64, hd=96).
+    fn has_metal_deltanet(
+        &self,
+        _cs: usize,
+        _hd: usize,
+        _t: usize,
+        _rms_eps: f32,
+        _bf16: bool,
+    ) -> bool {
+        false
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn metal_deltanet_fwd(
+        &self,
+        _q_flat: &Buf,
+        _k_flat: &Buf,
+        _v_flat: &Buf,
+        _g_flat: &Buf,
+        _alpha_flat: &Buf,
+        _beta_flat: &Buf,
+        _o_norm_w: &Buf,
+        _out_flat: &Buf,
+        _st: &MetalDnState,
+        _tmp: &MetalDnFwdScratch,
+        _b: usize,
+        _t: usize,
+        _nh: usize,
+    ) -> Result<()> {
+        Err(anyhow!(
+            "metal_deltanet_fwd is not available on this backend"
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn metal_deltanet_bwd(
+        &self,
+        _d_out_flat: &Buf,
+        _o_norm_w: &Buf,
+        _dq_flat: &Buf,
+        _dk_flat: &Buf,
+        _dv_flat: &Buf,
+        _dg_flat: &Buf,
+        _d_alpha_flat: &Buf,
+        _d_beta_flat: &Buf,
+        _d_onorm_w: &Buf,
+        _st: &MetalDnState,
+        _tmp: &MetalDnBwdScratch,
+        _b: usize,
+        _t: usize,
+        _nh: usize,
+    ) -> Result<()> {
+        Err(anyhow!(
+            "metal_deltanet_bwd is not available on this backend"
+        ))
     }
 
     /// Optional BF16 accelerated attention with packed FP32 result buffers.
@@ -1128,6 +1337,172 @@ impl Device {
         c: &Buf,
     ) -> Result<()> {
         self.gemm(true, false, m, n, k, alpha, a, b, beta, c)
+    }
+
+    pub(crate) fn has_flash_attn_gqa(&self, hd: usize, t: usize, bf16: bool) -> bool {
+        self.inner.has_flash_attn_gqa(hd, t, bf16)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn flash_attn_gqa_fwd(
+        &self,
+        q: &Buf,
+        k: &Buf,
+        v: &Buf,
+        o_flat: &Buf,
+        lse: &Buf,
+        b: usize,
+        t: usize,
+        nh: usize,
+        nkv: usize,
+        dh: usize,
+    ) -> Result<()> {
+        self.inner
+            .flash_attn_gqa_fwd(q, k, v, o_flat, lse, b, t, nh, nkv, dh)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn flash_attn_gqa_bwd(
+        &self,
+        q: &Buf,
+        k: &Buf,
+        v: &Buf,
+        o_flat: &Buf,
+        lse: &Buf,
+        do_flat: &Buf,
+        dq: &Buf,
+        dk: &Buf,
+        dv: &Buf,
+        b: usize,
+        t: usize,
+        nh: usize,
+        nkv: usize,
+        dh: usize,
+    ) -> Result<()> {
+        let bl = 512usize.min(t);
+        let g_rep = nh / nkv;
+        let bkvh = b * nkv;
+        let n_grp = if b * nh >= 32 && bl >= 512 && bkvh.is_multiple_of(2) {
+            2
+        } else {
+            1
+        };
+        let grp = bkvh / n_grp;
+        let bh_g = grp * g_rep;
+        let g_hm = self.alloc_uninit(b * nh * t * dh)?;
+        let delta = self.alloc_uninit(b * nh * t)?;
+        let s_buf = self.alloc_uninit(bh_g * bl * bl)?;
+        let dp_buf = self.alloc_uninit(bh_g * bl * bl)?;
+        let dk_t = self.alloc_uninit(bh_g * bl * dh)?;
+        let dv_t = self.alloc_uninit(bh_g * bl * dh)?;
+        self.inner.flash_attn_gqa_bwd(
+            q, k, v, o_flat, lse, do_flat, dq, dk, dv, &g_hm, &delta, &s_buf, &dp_buf, &dk_t,
+            &dv_t, b, t, nh, nkv, dh, bl, grp,
+        )
+    }
+
+    pub(crate) fn has_metal_deltanet(
+        &self,
+        cs: usize,
+        hd: usize,
+        t: usize,
+        rms_eps: f32,
+        bf16: bool,
+    ) -> bool {
+        self.inner.has_metal_deltanet(cs, hd, t, rms_eps, bf16)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn metal_deltanet_fwd(
+        &self,
+        q_flat: &Buf,
+        k_flat: &Buf,
+        v_flat: &Buf,
+        g_flat: &Buf,
+        alpha_flat: &Buf,
+        beta_flat: &Buf,
+        o_norm_w: &Buf,
+        out_flat: &Buf,
+        st: &MetalDnState,
+        b: usize,
+        t: usize,
+        nh: usize,
+    ) -> Result<()> {
+        let bhn = b * nh * (t / 64);
+        let tmp = MetalDnFwdScratch {
+            rhs_w: self.alloc_uninit(bhn * 64 * 96)?,
+            rhs_u: self.alloc_uninit(bhn * 64 * 96)?,
+            o_state: self.alloc_uninit(bhn * 64 * 96)?,
+            qk: self.alloc_uninit(bhn * 64 * 64)?,
+            o_local: self.alloc_uninit(bhn * 64 * 96)?,
+        };
+        self.inner.metal_deltanet_fwd(
+            q_flat, k_flat, v_flat, g_flat, alpha_flat, beta_flat, o_norm_w, out_flat, st, &tmp, b,
+            t, nh,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn metal_deltanet_bwd(
+        &self,
+        d_out_flat: &Buf,
+        o_norm_w: &Buf,
+        dq_flat: &Buf,
+        dk_flat: &Buf,
+        dv_flat: &Buf,
+        dg_flat: &Buf,
+        d_alpha_flat: &Buf,
+        d_beta_flat: &Buf,
+        d_onorm_w: &Buf,
+        st: &MetalDnState,
+        b: usize,
+        t: usize,
+        nh: usize,
+    ) -> Result<()> {
+        let bhn = b * nh * (t / 64);
+        let cd = bhn * 64 * 96;
+        let cc = bhn * 64 * 64;
+        let dd = bhn * 96 * 96;
+        let rows = bhn * 64;
+        let tmp = MetalDnBwdScratch {
+            do_c: self.alloc_uninit(cd)?,
+            dw_part: self.alloc_uninit(bhn * 96)?,
+            dq_sc: self.alloc_uninit(cd)?,
+            ds_from_o: self.alloc_uninit(dd)?,
+            dm_qk: self.alloc_uninit(cc)?,
+            qk_raw: self.alloc_uninit(cc)?,
+            m_qk: self.alloc_uninit(cc)?,
+            dqk_raw: self.alloc_uninit(cc)?,
+            dg_qk: self.alloc_uninit(rows)?,
+            du_from_o: self.alloc_uninit(cd)?,
+            dq_in: self.alloc_uninit(cd)?,
+            dk_in: self.alloc_uninit(cd)?,
+            ds_hist: self.alloc_uninit(dd)?,
+            du_adj: self.alloc_uninit(cd)?,
+            dk_end: self.alloc_uninit(cd)?,
+            d_dec: self.alloc_uninit(bhn)?,
+            dw: self.alloc_uninit(cd)?,
+            drhs_w: self.alloc_uninit(cd)?,
+            drhs_u: self.alloc_uninit(cd)?,
+            dbt_a: self.alloc_uninit(rows)?,
+            dg_a: self.alloc_uninit(rows)?,
+        };
+        self.inner.metal_deltanet_bwd(
+            d_out_flat,
+            o_norm_w,
+            dq_flat,
+            dk_flat,
+            dv_flat,
+            dg_flat,
+            d_alpha_flat,
+            d_beta_flat,
+            d_onorm_w,
+            st,
+            &tmp,
+            b,
+            t,
+            nh,
+        )
     }
 
     pub(crate) fn native_bf16_attention(&self) -> bool {
