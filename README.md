@@ -42,7 +42,7 @@ Crowd-v1.7 has about 1.01B parameters: a 661M-parameter core and a 350M-paramete
 
 <p align="center">
   <img
-    src="./docs/benchmarks/benchv16.webp"
+    src="./docs/benchmarks/benchv17.webp"
     alt="Crowd-v1.6 benchmark results"
     width="100%"
     style="width: 100%; max-width: 100%; height: auto; display: block; border-radius: 12px;"
