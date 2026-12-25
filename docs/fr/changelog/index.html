@@ -29,6 +29,8 @@
 <div class="rel-panel" id="client">
 <section class="rel rel-next" aria-labelledby="next">
 <h2 id="next"><span class="rel-num">Prochaine version</span><span class="rel-badge upcoming">Pas encore publiée</span><a class="anchor" href="#next" aria-label="Lien vers la version Prochaine version">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>Native crashes are now recorded in crash.log alongside client.log, and unhandled Python exceptions from main and background threads are logged with secrets redacted. Desktop window closes and exits are also logged so silent crashes can be distinguished from normal exits (<a href="https://github.com/Vxtzq/CrowdGPT/pull/482">482</a>).</li></ul>
 <h3 class="rel-kind">Corrigé</h3>
 <ul lang="en"><li>Manual updates now re-check for active training or dependency repairs after waiting for an upload, failed repair thread startups release the repair lock, and stopping training cancels any pending automatic restart (<a href="https://github.com/Vxtzq/CrowdGPT/pull/484">484</a>).</li></ul>
 </section>
