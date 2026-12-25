@@ -61,10 +61,14 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
                 if getattr(e, "response", None) is not None and e.response.status_code == 429:
                     try: retry_after = max(1, int(e.response.headers.get("Retry-After", "60")))
                     except (TypeError, ValueError): retry_after = 60
-                    emit("log", f"⏳ Server rate-limited chunk {idx+1}/{chunks}; waiting {retry_after}s"); time.sleep(min(retry_after, 3600)); continue
+                    wait_s = min(retry_after, 3600)
+                    emit("log", f"⏳ Server rate-limited chunk {idx+1}/{chunks}; waiting {wait_s}s")
+                    if se.wait(wait_s): raise KeyboardInterrupt("Stop requested")
+                    continue
                 attempt += 1
                 if se.is_set() or time.monotonic() >= chunk_deadline: raise
-                emit("log", f"Chunk {idx + 1}/{chunks} retry {attempt}: {e}"); time.sleep(min(30, 2 ** attempt))
+                emit("log", f"Chunk {idx + 1}/{chunks} retry {attempt}: {e}")
+                if se.wait(min(30, 2 ** attempt)): raise KeyboardInterrupt("Stop requested")
         emit("overlay_progress", {"done": end, "total": total}); emit("log", f"  ✓ chunk {idx + 1}/{chunks} ({end / (1024 * 1024):.1f}/{total / (1024 * 1024):.1f} MB)")
     emit("log", "Finalizing chunked upload...")
     # taskId lets the coordinator answer "already submitted" when this finalize is a retry of one whose
