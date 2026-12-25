@@ -1626,9 +1626,9 @@ function labOptions(){
     if(!labActive)$('lab-resume').checked=false;
   }
   $('lab-details').textContent=local?'Find a fast setting that fits your GPU memory. Results stay on this computer.':
-    'Train three short blocks. A lab GPU repeats each block. Only matching updates reach the test model. You can close the app after upload.';
+    'Compare memory settings locally, then train three blocks. A lab GPU checks each update before it reaches the test model. You can close the app after upload.';
   $('lab-consent-label').hidden=local;
-  $('lab-sharing').textContent='Send my BF16 profile and 3 × 40 microsteps of updates to SENECA. Enrolled testers can download verified updates and model snapshots. Allow 14 GiB free, up to 340 MB up and 11.3 GB down, plus setup and retries.';
+  $('lab-sharing').textContent='Run up to 3 extra local memory tests of 32 microsteps each (30 min max each). Diagnostics stay local. Send my BF16 profile and 3 × 40 microsteps of updates to SENECA. Enrolled testers can download verified updates and model snapshots. Allow 14 GiB free, up to 340 MB up and 11.3 GB down, plus setup and retries.';
   $('lab-options-label').textContent=when.selectedOptions[0].text+' · '+budget.selectedOptions[0].text+'/month';
   $('lab-refresh').hidden=local||labBusy||labActive;
   if(!labBusy){
@@ -1697,10 +1697,12 @@ function labEvent(d){
     }
   }
   if(d.event==='done')$('lab-live').hidden=true;
+  const memoryLabel=({baseline:'Memory · original',candidate:'Memory · alternative',
+    tuned:'Async · tuned',fallback:'Async · retry on original plan'})[d.phase];
   if(d.event==='stage'){
     $('lab-live').hidden=false;
     $('lab-measure').hidden=false;
-    $('lab-stage').textContent=(d.total===40?'Async · ':'')+(labProfiles[d.case]||d.case||'Live measurements');
+    $('lab-stage').textContent=(memoryLabel?memoryLabel+' · ':d.total===40?'Async · ':'')+(labProfiles[d.case]||d.case||'Live measurements');
     $('lab-progress').value=0;$('lab-steps').textContent='';
     for(const key of ['rate','memory','loss','eta'])$('lab-'+key).textContent='—';
   }
@@ -1721,7 +1723,7 @@ function labEvent(d){
     $('lab-breakdown').hidden=false;
     const li=document.createElement('li');
     if(d.event==='skipped')li.textContent='FLA unavailable. Using Torch.';
-    else li.textContent=(labProfiles[d.case]||d.case)+' · '+Math.round(d.speed)+' tok/s · '+d.reserved.toFixed(2)+' GiB · CE '+d.loss.toFixed(4);
+    else li.textContent=(memoryLabel?memoryLabel+' · ':'')+(labProfiles[d.case]||d.case)+' · '+Math.round(d.speed)+' tok/s · '+d.reserved.toFixed(2)+' GiB · CE '+d.loss.toFixed(4);
     $('lab-summary').appendChild(li);
   }
 }

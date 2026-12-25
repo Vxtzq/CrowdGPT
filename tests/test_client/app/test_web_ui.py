@@ -461,10 +461,15 @@ $('lab-async').checked = true;
 labOptions();
 assert(!$('lab-consent-label').hidden && $('lab-run').disabled);
 const terms = $('lab-sharing').textContent;
-for (const limit of ['3 × 40', '14 GiB', '340 MB', '11.3 GB']) assert(terms.includes(limit));
+for (const limit of ['32 microsteps', '30 min', 'Diagnostics stay local', '3 × 40', '14 GiB', '340 MB', '11.3 GB']) assert(terms.includes(limit));
 $('lab-consent').checked = true;
 labOptions();
 assert(!$('lab-run').disabled);
+for(const [phase,total,label] of [['baseline',32,'Memory · original'],['candidate',32,'Memory · alternative'],
+                                  ['tuned',40,'Async · tuned'],['fallback',40,'Async · retry on original plan']]){
+    labEvent({event:'stage', total, busy:true, case:'fla-tuned', phase});
+    assert($('lab-stage').textContent.startsWith(label));
+}
 labEvent({event:'stage', total:40, busy:true, case:'fla-tuned'});
 assert.match($('lab-stage').textContent, /Async/);
 labEvent({event:'progress', steps:20, total:40, busy:true});
