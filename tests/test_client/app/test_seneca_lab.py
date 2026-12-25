@@ -141,6 +141,8 @@ class RunnerTests(unittest.TestCase):
                             lab_runner.unpack(Path(work),data)
 
     def test_environment_and_output(self):
+        self.assertEqual(lab_runner.message(b'LAB {"event":"skipped","case":"fla-matched","phase":"unavailable"}'),
+                         {'event':'skipped','case':'fla-matched','phase':'unavailable'})
         with mock.patch.dict(os.environ,{'HF_TOKEN':'private','CROWDGPT_TOKEN':'private','AWS_SECRET_ACCESS_KEY':'private'}):
             self.assertNotIn('private',lab_runner.environment().values())
         self.assertEqual(lab_runner.environment(6)['SENECA_DESKTOP_CAP'],'6.0')

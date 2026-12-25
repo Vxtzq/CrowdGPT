@@ -542,31 +542,33 @@ body.dashboard-active #view-dashboard{height:100%}
 }
 /* SENECA is an explicit desktop action. No requests on dashboard load. */
 #lab-panel,#lab-measure{padding:18px;line-height:1.5;font-size:13px}
-#lab-panel small,#lab-measure small,#lab-steps,#lab-status,.lab-values span{color:var(--text-muted);font-size:12px}
+#lab-panel small,#lab-options-label,#lab-steps,#lab-status,.lab-values span{color:var(--text-muted);font-size:12px}
 .lab-top,.lab-actions,.lab-fields,.lab-fields label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .lab-top,.lab-fields{justify-content:space-between}
+.lab-top label{font-weight:600}
 #lab-results{color:var(--accent);border:0;background:transparent;cursor:pointer}
-#lab-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:8px;margin:12px 0}
-#lab-choices button,.lab-fields select,#lab-stop{color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;text-align:left;cursor:pointer}
-#lab-choices button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-#lab-choices small,.lab-values b,#lab-schedule{display:block}
-#lab-details{line-height:1.6;margin:14px 0}
-.lab-fields{border-top:1px solid var(--border);padding:14px 0 6px}
-.lab-consent{display:grid;gap:7px;margin:14px 0}
-.lab-consent label{display:flex;gap:8px;align-items:baseline}
-.lab-consent input,#lab-progress{accent-color:var(--accent)}
-#lab-panel input[type=checkbox]{width:15px;height:15px;flex:none;margin:0;padding:0;align-self:flex-start;margin-top:2px}
-#lab-panel button[aria-pressed=true]:disabled{opacity:1}
-#lab-panel select{width:auto}
-#lab-choices button{font:inherit}
-@media(min-width:1040px){#lab-choices{grid-template-columns:repeat(3,minmax(0,1fr))}}
+#lab-panel select,#lab-stop{color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:9px 10px;text-align:left;cursor:pointer;width:auto;max-width:100%;font:inherit}
+#lab-panel #lab-mode{margin-top:8px;width:100%;font-weight:600}
+#lab-details{line-height:1.6;margin:10px 0 4px}
+#lab-options{margin:15px 0 0;border-block:1px solid var(--border)}
+#lab-options summary{padding:12px 0;font-weight:600;cursor:pointer}
+#lab-options-label{margin-left:6px;font-weight:400}
+#lab-options[open]{padding-bottom:14px}
+.lab-fields{gap:10px 16px;margin:2px 0 10px}
+.lab-fields label{gap:6px}
+#lab-schedule,.lab-check{margin:12px 0 0}
+.lab-check{display:flex;gap:8px;align-items:baseline;cursor:pointer}
+.lab-check input,#lab-progress{accent-color:var(--accent)}
+#lab-panel input[type=checkbox]{width:15px;height:15px;flex:none;margin:2px 0 0;padding:0;align-self:flex-start}
+.lab-actions{margin-top:16px}
+#lab-status{flex:1 1 175px}
 #lab-panel button:disabled{opacity:.55;cursor:default}
 #lab-run{padding:10px 18px;font-weight:600;background:var(--accent);color:var(--bg);border:none;border-radius:8px;cursor:pointer}
 #lab-progress{display:block;width:100%;height:7px;margin:12px 0}
 .lab-values{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px;margin-bottom:12px}
-.lab-values b{color:var(--text);font-size:18px;font-variant-numeric:tabular-nums}
+.lab-values b{display:block;color:var(--text);font-size:18px;font-variant-numeric:tabular-nums}
 #lab-summary{padding:0 0 0 16px;font-variant-numeric:tabular-nums}
-#lab-nav[hidden],#lab-stop[hidden],#lab-run[hidden]{display:none}
+#lab-nav[hidden],#lab-measure[hidden],#lab-panel [hidden]{display:none}
 </style><style id="user-theme"></style></head>
 <body>
 <header>
@@ -743,42 +745,49 @@ body.dashboard-active #view-dashboard{height:100%}
         <div class="dz-card"><div id="dz-b-table"></div></div>
       </div>
       <div class="dz-page" data-page="lab" hidden>
-        <div class="dz-ptitle"><h1>SENECA Lab</h1><p class="dz-lead">Test Crowd-v1.7 on this computer. Lab work stays separate from community training and the leaderboard.</p></div>
+        <div class="dz-ptitle"><h1>SENECA Lab</h1><p class="dz-lead">Test Crowd-v1.7 on your GPU without changing the community model or leaderboard.</p></div>
         <div id="lab-panel" class="dz-card">
-          <div class="lab-top"><b>Experiment</b><button type="button" id="lab-results">Community results ↗</button></div>
-          <div id="lab-choices" role="group" aria-label="Experiment">
-            <button type="button" data-test="speed" aria-pressed="true"><b>Speed &amp; VRAM</b><small>Local only · 16 steps per profile</small></button>
-            <button type="button" data-test="controls" aria-pressed="false"><b>Async controls</b><small>3 shared updates · 8 steps each</small></button>
-            <button type="button" data-test="reference" aria-pressed="false"><b>Compatibility</b><small>24 + 600 steps · R9700 comparison</small></button>
-            <button type="button" data-test="all" aria-pressed="false"><b>Complete study</b><small>Profiles, controls and both checks</small></button>
-            <button type="button" data-test="pilot" aria-pressed="false"><b>Full model pilot</b><small>Experimental · requires an open pilot</small></button>
+          <div class="lab-top">
+            <label for="lab-mode">GPU test</label>
+            <button type="button" id="lab-results">Community results ↗</button>
           </div>
+          <select id="lab-mode" aria-describedby="lab-details">
+            <option value="speed">Speed &amp; memory · Local only</option>
+            <option value="all">Full SENECA study</option>
+            <optgroup label="Individual online tests">
+              <option value="controls">Delayed updates</option>
+              <option value="reference">Compare with the R9700</option>
+              <option value="pilot">Full model pilot · Experimental</option>
+            </optgroup>
+          </select>
           <p id="lab-details"></p>
-          <div class="lab-fields">
-            <label>Start<select id="lab-when"><option value="now">Now</option><option value="after">After current task</option><option value="idle">When idle</option></select></label>
-            <label>Monthly limit<select id="lab-budget"><option value="30">30 min</option><option value="60">1 hour</option><option value="120" selected>2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
-          </div>
-          <small id="lab-schedule"></small>
-          <div class="lab-consent">
-            <label><input id="lab-install" type="checkbox">Allow a separate dependency installation if needed (several GB).</label>
-            <label><input id="lab-resume" type="checkbox" disabled>Resume community training after a successful test.</label>
-            <label><input id="lab-consent" type="checkbox">I agree to this test and the data sharing described above.</label>
-          </div>
+          <small id="lab-download">First run may download up to 2.1 GB of model and sample files. Requires a GPU with native BF16 support.</small>
+          <details id="lab-options">
+            <summary>Options <span id="lab-options-label"></span></summary>
+            <div class="lab-fields">
+              <label>Start<select id="lab-when"><option value="now">Now</option><option value="after">After current task</option><option value="idle">When idle</option></select></label>
+              <label>Monthly limit<select id="lab-budget"><option value="30">30 min</option><option value="60">1 hour</option><option value="120" selected>2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
+            </div>
+            <small>Setup and transfers count toward the limit. The test uses your first visible GPU and your VRAM limit. Stop Burn before testing.</small>
+            <label class="lab-check"><input id="lab-install" type="checkbox">Install missing packages separately if needed, including FLA and Triton (several GB).</label>
+          </details>
+          <p id="lab-schedule" hidden></p>
+          <label class="lab-check" id="lab-resume-label" hidden><input id="lab-resume" type="checkbox" disabled>Resume community training after a successful test.</label>
+          <label class="lab-check" id="lab-consent-label" hidden><input id="lab-consent" type="checkbox"><span id="lab-sharing"></span></label>
           <div class="lab-actions">
-            <button type="button" id="lab-run" disabled>Run test</button>
+            <button type="button" id="lab-run" disabled>Run local test</button>
             <button type="button" id="lab-stop" hidden>Cancel test</button>
-            <span id="lab-status" role="status">Ready</span>
+            <span id="lab-status" role="status"></span>
           </div>
         </div>
-        <div id="lab-measure" class="dz-card">
+        <div id="lab-measure" class="dz-card" hidden>
           <div class="lab-top"><b id="lab-stage">Live measurements</b><span id="lab-steps"></span></div>
-          <progress id="lab-progress" value="0" max="1" aria-label="Experiment progress"></progress>
+          <progress id="lab-progress" value="0" max="1" aria-label="Test progress"></progress>
           <div class="lab-values">
             <span><b id="lab-rate">—</b>tok/s</span><span><b id="lab-memory">—</b>GiB reserved</span>
-            <span><b id="lab-loss">—</b>Next-token loss</span><span><b id="lab-eta">—</b>Stage ETA</span>
+            <span><b id="lab-loss">—</b>Next-token loss</span><span><b id="lab-eta">—</b>Time left in stage</span>
           </div>
           <ul id="lab-summary"></ul>
-          <small>Uses the first visible GPU and your VRAM limit. Requires native BF16. Stop Burn before testing. Allow up to 2.1 GB of model and sample downloads, plus setup. The timer includes setup and transfers. Idle runs may outlast a round break.</small>
         </div>
       </div>
       <div class="dz-page dz-set" data-page="settings" hidden>
@@ -1577,43 +1586,74 @@ drawGraph=function(){
 const PAGES=['overview','contrib','network','board','settings'];
 // The native bridge owns consent, execution, cancellation and accounting.
 const labText={
- speed:'Compare BF16 Torch and FLA (when available), the 4.49 FP32 profile and memory plans. No study enrollment or results upload.',
- controls:'Compare settings, then share three small updates to gates and normalisation weights with other testers. SENECA receives timings, GPU and OS families, memory settings and loss.',
- reference:'Compare settings and privately submit two compressed updates, performance, loss, library versions, GPU and OS families, memory settings and any failure category. About 170 MB upload. Allow 45 minutes to several hours.',
- all:'Includes all three tests above. Share control updates with peers and send two reference updates, hardware and software details, timings, loss and any failure category privately to SENECA. About 170 MB upload. Allow 45 minutes to several hours.',
- pilot:'Separate experimental run. Other participants can download your compressed full-model updates. Up to 3 uploads (340 MB total) and 570 MB of peer downloads. No peer verification or production credit. Requires the SENECA pilot to be enabled.'
+ speed:'See which settings train fastest and how much GPU memory they use. Results stay on this computer.',
+ controls:'Test how SENECA handles three small updates that may arrive at different times. This also works with one tester.',
+ reference:'Train on the same examples as a reference GPU. SENECA checks whether your updates agree after 24 and 600 steps. Allow 45 minutes to several hours.',
+ all:'Measure speed and memory, try three shared updates, then compare your results with a reference GPU. Allow 45 minutes to several hours.',
+ pilot:'Try three full model updates with other testers. This experimental test requires an open pilot. It has no peer verification.'
 };
-const labState={idle:'Ready',idle_wait:'Waiting for an idle window',queued:'After current task',starting:'Verifying test package…',
- draining:'Waiting for upload',setup:'Checking GPU and packages…',download:'Checking model and sample…',
- stage:'Preparing GPU…',progress:'Running',result:'Stage complete',upload:'Sending update…',exchange:'Update accepted',
+const labSharing={
+ controls:'Share my settings, hardware and software details, timings and loss with SENECA. Other testers can receive the updated control weights.',
+ reference:'Send SENECA two compressed updates, test measurements, hardware and software details and any failure category for private review (about 170 MB).',
+ all:'Send SENECA two compressed updates, measurements, hardware and software details and any failure category for private review (about 170 MB). Other testers can receive the updated control weights.',
+ pilot:'Share my compressed model updates with other testers. Allow up to 340 MB of uploads and 570 MB of downloads from peers.'
+};
+const labState={idle:'',idle_wait:'Waiting for an idle window',queued:'Waiting for this task to finish',starting:'Verifying test package…',
+ draining:'Waiting for upload',setup:'Checking GPU, FLA and Triton…',download:'Checking model and sample…',
+ stage:'Preparing GPU…',progress:'Running',result:'Stage complete',skipped:'FLA unavailable. Using Torch.',upload:'Sending update…',exchange:'Update accepted',
  done:'Test finished',saved:'Already submitted',incomplete:'Incomplete · diagnostic sent',failed:'Could not finish. Check setup, free space and the lab release.',
  unavailable:'Study unavailable, full or interrupted',limit:'Monthly limit reached',cancelled:'Cancelled',stopping:'Stopping…',
  refused:'Check training status. Finish Burn or cancel existing stop requests first.'};
-let labMode='speed',labBusy=false,labActive=false;
+const labProfiles={'torch-matched':'Torch BF16','torch-production':'Torch FP32','torch-tuned':'Torch tuned',
+ 'torch-lean':'Torch low memory','fla-matched':'FLA BF16','fla-tuned':'FLA tuned','fla-lean':'FLA low memory'};
+let labBusy=false,labActive=false;
 function labOptions(){
-  const when=$('lab-when').value,active=labActive;
-  $('lab-details').textContent=labText[labMode];
-  $('lab-schedule').textContent=when==='idle'?(active?'Once at the next round break, before joining a pool.':'Once after 60 seconds with training stopped.'):
-    when==='after'?'Finish the current task and upload before switching.':'Starts once. Setup and test time count towards your monthly limit.';
-  $('lab-resume').disabled=labBusy||!active||when==='now';
-  if(!active&&!labBusy)$('lab-resume').checked=false;
-  $('lab-run').textContent=when==='now'?'Run test':'Queue test';
-  $('lab-run').disabled=labBusy||!$('lab-consent').checked||(active&&when==='now')||(!active&&when==='after');
+  const mode=$('lab-mode').value,local=mode==='speed',when=$('lab-when'),budget=$('lab-budget');
+  if(!labBusy){
+    when.querySelector('[value=now]').disabled=labActive;
+    when.querySelector('[value=after]').disabled=!labActive;
+    if(when.selectedOptions[0].disabled)when.value=labActive?'after':'now';
+    $('lab-resume-label').hidden=!labActive;
+    if(!labActive)$('lab-resume').checked=false;
+  }
+  $('lab-details').textContent=labText[mode];
+  $('lab-consent-label').hidden=local;
+  $('lab-sharing').textContent=labSharing[mode]||'';
+  $('lab-options-label').textContent=when.selectedOptions[0].text+' · '+budget.selectedOptions[0].text+'/month'+($('lab-install').checked?' · Install if needed':'');
+  if(!labBusy){
+    $('lab-schedule').hidden=when.value==='now';
+    $('lab-schedule').textContent=when.value==='after'?'Training pauses after the current task and upload.':
+      labActive?'Training pauses at the next round break. The test can outlast the break.':'Starts once after 60 seconds with training stopped.';
+  }
+  $('lab-resume').disabled=labBusy||!labActive||when.value==='now';
+  $('lab-run').textContent=when.value==='now'?(local?'Run local test':'Run test'):(local?'Queue local test':'Queue test');
+  $('lab-run').disabled=labBusy||(!local&&!$('lab-consent').checked);
+}
+function clearLabReadings(){
+  $('lab-measure').hidden=true;$('lab-summary').replaceChildren();
+  $('lab-progress').value=0;$('lab-steps').textContent='';
+  for(const key of ['rate','memory','loss','eta'])$('lab-'+key).textContent='—';
 }
 function labEvent(d){
   labBusy=!!d.busy;
-  $('lab-status').textContent=labState[d.event]||'Ready';
+  const submitted=d.event==='done'&&['reference','all'].includes($('lab-mode').value);
+  $('lab-status').textContent=submitted?'Uploaded. Cross-check results are separate.':labState[d.event]||'';
   $('lab-stop').hidden=!labBusy;$('lab-run').hidden=labBusy;
   if(d.event==='done'){$('lab-progress').value=1;$('lab-eta').textContent='Done'}
-  document.querySelectorAll('#lab-choices button,#lab-panel input,#lab-panel select').forEach(e=>e.disabled=labBusy);
-  if(!labBusy){$('lab-consent').checked=false;$('lab-resume').checked=false;$('lab-install').checked=false}
+  document.querySelectorAll('#lab-panel input,#lab-panel select').forEach(e=>e.disabled=labBusy);
+  if(!labBusy){
+    $('lab-consent').checked=false;$('lab-resume').checked=false;$('lab-install').checked=false;
+    if(d.event!=='done')$('lab-eta').textContent='—';
+  }
   labOptions();
-  if(d.event==='stage'||d.event==='starting'){
-    $('lab-stage').textContent=d.case||'Live measurements';
+  if(d.event==='stage'){
+    $('lab-measure').hidden=false;
+    $('lab-stage').textContent=labProfiles[d.case]||d.case||'Live measurements';
     $('lab-progress').value=0;$('lab-steps').textContent='';
     for(const key of ['rate','memory','loss','eta'])$('lab-'+key).textContent='—';
   }
   if(d.event==='progress'||d.event==='result'){
+    $('lab-measure').hidden=false;
     if(d.speed)$('lab-rate').textContent=Math.round(d.speed).toLocaleString();
     if(d.reserved!=null)$('lab-memory').textContent=d.reserved.toFixed(2);
     if(d.loss!=null)$('lab-loss').textContent=d.loss.toFixed(4);
@@ -1623,24 +1663,27 @@ function labEvent(d){
       if(d.speed)$('lab-eta').textContent=Math.ceil((d.total-d.steps)*8192/d.speed/60)+' min';
     }
   }
-  if(d.event==='result'||d.event==='exchange'){
+  if(d.event==='result'||d.event==='exchange'||d.event==='skipped'){
     const li=document.createElement('li');
-    li.textContent=d.event==='result'?d.case+' · '+Math.round(d.speed)+' tok/s · '+d.reserved.toFixed(2)+' GiB · CE '+d.loss.toFixed(4):
-      'Update accepted · lag '+d.lag+' · weight '+d.weight.toFixed(3);
+    if(d.event==='skipped')li.textContent='FLA unavailable. Using Torch.';
+    else if(d.event==='exchange')li.textContent='Update accepted · lag '+d.lag+' · weight '+d.weight.toFixed(3);
+    else li.textContent=(labProfiles[d.case]||d.case)+' · '+Math.round(d.speed)+' tok/s · '+d.reserved.toFixed(2)+' GiB · CE '+d.loss.toFixed(4);
     $('lab-summary').appendChild(li);
   }
 }
-$('lab-choices').addEventListener('click',e=>{
-  const b=e.target.closest('button[data-test]');if(!b||labBusy)return;
-  labMode=b.dataset.test;
-  for(const btn of $('lab-choices').querySelectorAll('button'))btn.setAttribute('aria-pressed',String(btn===b));
-  $('lab-consent').checked=false;labOptions();
+$('lab-panel').addEventListener('change',e=>{
+  if(e.target.id==='lab-mode'){
+    $('lab-consent').checked=false;$('lab-status').textContent='';
+    clearLabReadings();
+  }
+  labOptions();
 });
-$('lab-panel').addEventListener('change',labOptions);
 $('lab-run').onclick=()=>{
-  if(!$('lab-consent').checked||labBusy)return;
-  $('lab-summary').replaceChildren();
-  callApi('lab_queue',labMode,$('lab-when').value,Number($('lab-budget').value),$('lab-install').checked,$('lab-resume').checked,true);
+  const mode=$('lab-mode').value;
+  const consent=mode==='speed'||$('lab-consent').checked;
+  if(labBusy||$('lab-run').disabled||!consent)return;
+  clearLabReadings();
+  callApi('lab_queue',mode,$('lab-when').value,Number($('lab-budget').value),$('lab-install').checked,$('lab-resume').checked,consent);
 };
 $('lab-results').onclick=()=>callApi('lab_results');
 $('lab-stop').onclick=()=>callApi('lab_cancel');
@@ -1885,7 +1928,7 @@ function onEvent(ev,data){
     labActive=ev==='started'||(ev==='status'&&data!=='idle');
     if(!labBusy&&wasActive!==labActive)$('lab-when').value=labActive?'after':'now';
     if(ev==='logged_out'){
-      $('lab-summary').replaceChildren();$('lab-consent').checked=false;
+      clearLabReadings();$('lab-consent').checked=false;$('lab-mode').value='speed';
       $('lab-resume').checked=false;$('lab-install').checked=false;
     }
     labOptions();
