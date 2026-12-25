@@ -13,7 +13,7 @@
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../../static/site.css?v=cf6b1896bf11">
-<link rel="stylesheet" href="../../static/chat/chat.css?v=785c36b9b646">
+<link rel="stylesheet" href="../../static/chat/chat.css?v=782d616c97ab">
 </head>
 <body class="chat">
 <a class="skip" href="#main">Zum Text springen</a>
@@ -30,16 +30,20 @@
 <div class="chat-app"><div class="chat-card">
 <header class="chat-top">
 <div class="chat-top-left"><svg class="chat-mark" viewBox="0 0 76 56" width="24" height="18" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span class="chat-model">Crowd-v1.7</span><span class="chat-chip" id="chat-chip" data-b="checking"><i></i><span id="chat-chip-text">…</span></span></div>
-<div class="chat-top-right"><span class="chat-meta">1B · local</span><button class="plain-button" id="chat-clear" type="button">Chat löschen</button></div>
+<div class="chat-top-right"><button class="plain-button" id="chat-clear" type="button">Chat löschen</button></div>
 </header>
 <div class="chat-log" id="chat-log" role="log" aria-live="polite">
 <div class="chat-empty" id="chat-empty"><svg class="chat-mark" viewBox="0 0 76 56" width="42" height="31" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><h2>Frag das Modell, was du willst</h2><p>Die erste Nachricht lädt etwa 2 GB Gewichte herunter. Sie bleiben im Browser-Cache, und der Chat sendet deinen Text nirgendwohin.</p><div class="chat-suggest"><button type="button" data-prompt="Die Hauptstadt von Frankreich ist">Die Hauptstadt von Frankreich ist</button><button type="button" data-prompt="Es war einmal">Es war einmal</button><button type="button" data-prompt="Schreibe ein kurzes Gedicht über das Meer.">Schreibe ein kurzes Gedicht über das Meer.</button></div></div>
 </div>
 <div class="chat-status" id="chat-status" hidden><span id="chat-status-text" role="status" aria-live="polite"></span><div class="chat-progress" id="chat-progress" hidden><i id="chat-progress-fill"></i></div></div>
 <form class="chat-form" id="chat-form">
+<div class="chat-compose">
 <textarea id="chat-input" rows="1" placeholder="Nachricht schreiben…" aria-label="Nachricht schreiben…" spellcheck="true"></textarea>
-<button class="press" id="chat-send" type="submit">Senden</button>
-<button class="press line" id="chat-stop" type="button" hidden>Stopp</button>
+<div class="chat-compose-bar">
+<label class="chat-tokens" for="chat-max-tokens"><span>Max. Tokens</span><input id="chat-max-tokens" type="number" min="16" max="512" step="16" value="96" inputmode="numeric"></label>
+<div class="chat-send-buttons"><button class="press line" id="chat-stop" type="button" hidden>Stopp</button><button class="press" id="chat-send" type="submit">Senden</button></div>
+</div>
+</div>
 </form>
 </div>
 <div class="chat-actions"><p class="chat-note" id="chat-note"></p></div>
@@ -58,6 +62,6 @@
 <script src="../../static/chat/webgpu_v17.js?v=f5375ffdb685"></script>
 <script src="../../static/chat/webgpu_forward.js?v=c2f275406a93"></script>
 <script src="../../static/chat/webgpu_tokenizer.js?v=d335f85d3d9b"></script>
-<script src="../../static/chat/chat.js?v=3c3ceaf3b4ae"></script>
+<script src="../../static/chat/chat.js?v=fc2fa22079c5"></script>
 </body>
 </html>

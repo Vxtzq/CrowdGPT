@@ -162,6 +162,7 @@ const formEl = $('#chat-form')
 const inputEl = $('#chat-input')
 const sendEl = $('#chat-send')
 const stopEl = $('#chat-stop')
+const maxTokensEl = $('#chat-max-tokens')
 const clearEl = $('#chat-clear')
 const statusEl = $('#chat-status')
 const statusTextEl = $('#chat-status-text')
@@ -527,11 +528,30 @@ function formatChat(messages) {
   return out
 }
 
-function promptIds(history) {
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+function renderRich(text) {
+  let h = escapeHtml(text)
+  h = h.replace(/```([\s\S]*?)```/g, (_, body) => '<pre><code>' + body.replace(/^\n+|\n+$/g, '') + '</code></pre>')
+  h = h.replace(/`([^`\n]+)`/g, '<code>$1</code>')
+  h = h.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+  h = h.replace(/^#{2,4} (.+)$/gm, '<strong>$1</strong>')
+  return h
+}
+
+function chosenMaxTokens() {
+  const raw = Number.parseInt(maxTokensEl?.value || '', 10)
+  const n = Number.isFinite(raw) ? raw : MAX_NEW_TOKENS
+  return Math.max(16, Math.min(512, Math.round(n)))
+}
+
+function promptIds(history, maxNew) {
   const tok = state.tokenizer
   let start = 0
   let ids = tok.encodeIds(formatChat(history))
-  const limit = MAX_CONTEXT - MAX_NEW_TOKENS
+  const limit = Math.max(64, MAX_CONTEXT - maxNew)
   while (ids.length > limit && start + 2 <= history.length - 1) {
     start += 2
     ids = tok.encodeIds(formatChat(history.slice(start)))
@@ -579,7 +599,8 @@ function sampleToken(logits, temperature = 0.8, topP = 0.9) {
 async function generateReply(assistant, body, history) {
   const tok = state.tokenizer
   const model = state.model
-  const ids = promptIds(history)
+  const maxNew = chosenMaxTokens()
+  const ids = promptIds(history, maxNew)
   const THINK_START = 65480, THINK_END = 65481
   let inThink = false
   const thinkIds = [], answerIds = []
@@ -598,7 +619,7 @@ async function generateReply(assistant, body, history) {
         body.append(thinkBox)
       }
       thinkSummary.textContent = inThink ? tr('thinking') : tr('reasoning')
-      thinkTextEl.textContent = thinkText
+      thinkTextEl.innerHTML = renderRich(thinkText)
       thinkBox.hidden = false
       thinkBox.open = inThink || !answerText
     } else if (thinkBox) {
@@ -609,12 +630,12 @@ async function generateReply(assistant, body, history) {
       answerEl.className = 'chat-answer'
       body.append(answerEl)
     }
-    answerEl.textContent = answerText
+    answerEl.innerHTML = renderRich(answerText)
     answerEl.hidden = !answerText
     assistant.content = answerText.trim() || thinkText || ''
     scrollLog()
   }
-  for (let step = 0; step < MAX_NEW_TOKENS; step++) {
+  for (let step = 0; step < maxNew; step++) {
     if (state.stopRequested) break
     setStatus(tr('generating', { n: step }), null)
     const logits = await model.nextLogits(ids)
@@ -681,7 +702,7 @@ async function submitPrompt(text) {
 
 inputEl.addEventListener('input', () => {
   inputEl.style.height = 'auto'
-  inputEl.style.height = Math.min(150, inputEl.scrollHeight) + 'px'
+  inputEl.style.height = Math.min(160, inputEl.scrollHeight) + 'px'
   updateComposer()
 })
 inputEl.addEventListener('keydown', (e) => {
@@ -700,6 +721,14 @@ stopEl.addEventListener('click', () => {
   setStatus(tr('stopped'), null)
 })
 clearEl.addEventListener('click', clearChat)
+try {
+  const saved = Number.parseInt(localStorage.getItem('crowd_chat_max_tokens') || '', 10)
+  if (maxTokensEl && Number.isFinite(saved)) maxTokensEl.value = String(Math.max(16, Math.min(512, saved)))
+} catch {}
+maxTokensEl?.addEventListener('change', () => {
+  maxTokensEl.value = String(chosenMaxTokens())
+  try { localStorage.setItem('crowd_chat_max_tokens', maxTokensEl.value) } catch {}
+})
 for (const btn of document.querySelectorAll('[data-prompt]')) {
   btn.addEventListener('click', () => {
     inputEl.value = btn.dataset.prompt
