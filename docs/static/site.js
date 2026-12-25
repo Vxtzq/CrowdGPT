@@ -392,6 +392,7 @@ const pick = $('.lang-open'); if (pick) {
 }
 $('#menu').addEventListener('click', e => { if (e.target.closest('a') && e.currentTarget.matches(':popover-open')) e.currentTarget.hidePopover() })
 $('#menu').addEventListener('beforetoggle', e => { if (e.newState === 'open') { const t = $('.top').getBoundingClientRect().bottom; e.currentTarget.style.top = t + 'px'; e.currentTarget.style.maxHeight = 'calc(100dvh - ' + t + 'px)' } })
+for (const d of $$('details.more')) { const s = $('summary', d); addEventListener('click', e => { if (d.open && !d.contains(e.target)) d.open = false }); d.addEventListener('keydown', e => { if (e.key === 'Escape') { d.open = false; s.focus() } }); for (const a of $$('a', d)) a.addEventListener('click', () => { d.open = false }) }
 { const m = $('#menu'), small = matchMedia('(max-width:960px)'), set = () => { small.matches ? m.setAttribute('popover', '') : m.removeAttribute('popover') }; set(); small.addEventListener('change', set) }
 if ($('[data-n],[data-goal],[data-bar],#map,#hours,.chart#loss')) { refresh(); setInterval(() => { if (!document.hidden) refresh() }, 300000) }
 }
