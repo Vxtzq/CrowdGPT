@@ -1,6 +1,5 @@
 """Heartbeat to the coordinator while a task runs, and the upload cutoff of a round."""
 import math, threading, time
-import requests
 
 from crowdgpt.client.transfer import transport
 
@@ -81,13 +80,18 @@ class HeartbeatManager:
                     detail = "client blocked by the coordinator"
                     recorded = self._reject(f"coordinator rejected: {detail}")
                     try:   # heartbeat says only "blocked"; round_status carries the reason
-                        r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=30)
+                        r = transport._get_with_failover(
+                            self.srv, "/fl/round_status", headers=self.h, timeout=30,
+                            emit=self.emit, se=self.se,
+                            retries=len(transport.orchestrator_urls(self.srv)),
+                        )
                         if r.status_code == 403 and transport._http_detail(r) and self._reject(f"coordinator rejected: HTTP 403 — {transport._http_detail(r)}"):
                             detail = transport._http_detail(r)
-                    except Exception: pass
+                    except (Exception, KeyboardInterrupt): pass
                     if recorded: self._log_refusal(detail)
                     return
-                r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=30)
+                r = transport._get_with_failover(self.srv, "/fl/round_status", headers=self.h, timeout=30,
+                                                 emit=self.emit, se=self.se)
                 if r.status_code == 403:
                     detail = transport._http_detail(r) or "forbidden"
                     if self._reject(f"coordinator rejected: HTTP 403 — {detail}"): self._log_refusal(detail)

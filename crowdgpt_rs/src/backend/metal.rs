@@ -15,19 +15,68 @@ use objc::{msg_send, sel, sel_impl};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{Arg, Backend, BackendKind, Buf};
 
 const DATA_TYPE_F32: isize = 0x10000000 | 32;
+// Pack a buffer allocation id in the high 24 bits (up to ~16.7M live buffers)
+// and a byte offset in the low 40 bits (up to 1 TiB per buffer). Freed ids are
+// recycled so long training runs cannot wrap the id space.
+const OFFSET_BITS: u32 = 40;
+const OFFSET_MASK: u64 = (1u64 << OFFSET_BITS) - 1;
+const MAX_BUFFER_ID: u64 = (1u64 << (64 - OFFSET_BITS)) - 1;
+
+struct BufferTable<T = Buffer> {
+    live: HashMap<u64, T>,
+    free_ids: Vec<u64>,
+    next_id: u64,
+}
+
+impl<T> BufferTable<T> {
+    fn new() -> Self {
+        Self {
+            live: HashMap::new(),
+            free_ids: Vec::new(),
+            next_id: 1,
+        }
+    }
+
+    fn insert(&mut self, buf: T) -> Result<u64> {
+        let id = if let Some(id) = self.free_ids.pop() {
+            id
+        } else {
+            if self.next_id > MAX_BUFFER_ID {
+                return Err(anyhow!("Metal buffer id space exhausted"));
+            }
+            let id = self.next_id;
+            self.next_id += 1;
+            id
+        };
+        self.live.insert(id, buf);
+        Ok(id)
+    }
+
+    fn remove(&mut self, id: u64) {
+        if self.live.remove(&id).is_some() {
+            self.free_ids.push(id);
+        }
+    }
+}
+
+fn pack_ptr(base: u64, offset: usize) -> u64 {
+    (base << OFFSET_BITS) | ((offset as u64) & OFFSET_MASK)
+}
+
+fn unpack_ptr(token: u64) -> (u64, u64) {
+    (token >> OFFSET_BITS, token & OFFSET_MASK)
+}
 
 pub struct MetalBackend {
     device: Device,
     queue: CommandQueue,
     pipelines: HashMap<&'static str, ComputePipelineState>,
-    buffers: Mutex<HashMap<u64, Buffer>>,
+    buffers: Mutex<BufferTable>,
     pending: Mutex<Vec<CommandBuffer>>,
-    next_id: AtomicU64,
     name: String,
 }
 
@@ -56,9 +105,8 @@ impl MetalBackend {
             device,
             queue,
             pipelines,
-            buffers: Mutex::new(HashMap::new()),
+            buffers: Mutex::new(BufferTable::new()),
             pending: Mutex::new(Vec::new()),
-            next_id: AtomicU64::new(1),
             name,
         })
     }
@@ -84,6 +132,7 @@ impl MetalBackend {
         self.buffers
             .lock()
             .unwrap()
+            .live
             .get(&id)
             .cloned()
             .ok_or_else(|| anyhow!("unknown Metal buffer {id}"))
@@ -209,7 +258,7 @@ impl MetalBackend {
                 cb.commit();
                 let raw = cb as *const CommandBufferRef as *mut metal::objc::runtime::Object;
                 let _: *mut metal::objc::runtime::Object = msg_send![raw, retain];
-                let owned = unsafe { CommandBuffer::from_ptr(raw.cast()) };
+                let owned = CommandBuffer::from_ptr(raw.cast());
                 self.enqueue(owned);
             }
             Ok(())
@@ -230,6 +279,10 @@ impl Backend for MetalBackend {
         None
     }
 
+    fn has_kernel(&self, name: &str) -> bool {
+        self.pipelines.contains_key(name)
+    }
+
     fn supports_bf16(&self) -> bool {
         true
     }
@@ -244,14 +297,18 @@ impl Backend for MetalBackend {
 
     fn alloc(&self, dev: &super::Device, bytes: usize) -> Result<Buf> {
         let bytes = bytes.max(4) as u64;
+        if bytes > OFFSET_MASK {
+            return Err(anyhow!(
+                "Metal allocation exceeds offset limit ({bytes} bytes)"
+            ));
+        }
         let buf = self
             .device
             .new_buffer(bytes, MTLResourceOptions::StorageModeShared);
         if buf.length() < bytes {
             return Err(anyhow!("Metal allocation failed ({bytes} bytes)"));
         }
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.buffers.lock().unwrap().insert(id, buf);
+        let id = self.buffers.lock().unwrap().insert(buf)?;
         Ok(Buf::from_parts(
             dev.clone(),
             id,
@@ -263,12 +320,11 @@ impl Backend for MetalBackend {
     }
 
     fn make_ptr(&self, base: u64, offset: usize) -> u64 {
-        // High 16 bits: allocation id; low 48 bits: byte offset.
-        (base << 48) | ((offset as u64) & ((1u64 << 48) - 1))
+        pack_ptr(base, offset)
     }
 
     fn free_raw(&self, id: u64) -> Result<()> {
-        self.buffers.lock().unwrap().remove(&id);
+        self.buffers.lock().unwrap().remove(id);
         Ok(())
     }
 
@@ -370,17 +426,17 @@ impl Backend for MetalBackend {
                 let idx = i as u64;
                 match *a {
                     Arg::Ptr(token) => {
-                        let id = token >> 48;
-                        let offset = (token & ((1u64 << 48) - 1)) as u64;
-                        let b =
-                            self.buffers
-                                .lock()
-                                .unwrap()
-                                .get(&id)
-                                .cloned()
-                                .ok_or_else(|| {
-                                    anyhow!("Metal kernel {name}: unknown buffer id {id}")
-                                })?;
+                        let (id, offset) = unpack_ptr(token);
+                        let b = self
+                            .buffers
+                            .lock()
+                            .unwrap()
+                            .live
+                            .get(&id)
+                            .cloned()
+                            .ok_or_else(|| {
+                                anyhow!("Metal kernel {name}: unknown buffer id {id}")
+                            })?;
                         enc.set_buffer(idx, Some(&b), offset);
                     }
                     Arg::I32(v) => enc.set_bytes(idx, 4, &v as *const i32 as *const c_void),
@@ -457,5 +513,40 @@ impl Backend for MetalBackend {
             batch, op_a, op_b, m, n, k, alpha, a, lda, stride_a, b, ldb, stride_b, beta, c, ldc,
             stride_c, true,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buffer_table_recycles_ids_and_packs_pointers_without_wrap() {
+        let mut tbl = BufferTable::<usize>::new();
+        let mut last_id = 0;
+        for i in 0..70_000usize {
+            let id = tbl.insert(i).unwrap();
+            let offset = (i % 1024) * 4;
+            let (got_id, got_off) = unpack_ptr(pack_ptr(id, offset));
+            assert_eq!(got_id, id);
+            assert_eq!(got_off, offset as u64);
+            assert!(id > 0 && id <= MAX_BUFFER_ID);
+            tbl.remove(id);
+            last_id = id;
+        }
+        assert_eq!(last_id, 1);
+        assert!(tbl.live.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires Metal GPU"]
+    fn metal_backend_reports_all_compiled_kernels() {
+        let dev = MetalBackend::new().expect("MetalBackend::new");
+        for &name in super::super::KERNEL_NAMES {
+            assert!(dev.has_kernel(name), "missing kernel {name}");
+        }
+        for &name in super::super::EXTRA_KERNEL_NAMES {
+            assert!(!dev.has_kernel(name), "unexpected extra kernel {name}");
+        }
     }
 }

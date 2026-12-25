@@ -240,6 +240,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-pipe .bar .pct{transform:translate(-100%,-50%);padding-right:10px;font-weight:600;color:var(--on-accent)}
 .dz-pipe .bar .pct.out{transform:translateY(-50%);padding:0 0 0 10px;color:var(--text)}
 .dz-pipe .bar .left{right:12px;transform:translateY(-50%);color:var(--text-dim)}
+.dz-pipe .bar .left.on-left{left:12px;right:auto}.dz-pipe .bar .left.on-fill{color:var(--on-accent)}
 .dz-pipe .bar.ind i{width:35%!important;transition:none;animation:indet 1.4s ease-in-out infinite}
 .dz-pipe .bar.badf i{background:var(--err)}
 .dz-pipe label{font-size:13px;color:var(--text-muted);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -540,6 +541,52 @@ body.dashboard-active #view-dashboard{height:100%}
   .dz-mucard .dz-muloss .r b{font-size:19px}
   .dz-mucard .dz-muloss svg{min-height:38px;margin-top:4px}
 }
+/* SENECA is an explicit desktop action. No requests on dashboard load. */
+#lab-panel,#lab-measure{padding:18px;line-height:1.5;font-size:13px}
+#lab-panel small,#lab-options-label,#lab-steps,#lab-status,.lab-values span{color:var(--text-muted);font-size:12px}
+.lab-top,.lab-actions,.lab-fields,.lab-fields label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.lab-top,.lab-fields{justify-content:space-between}
+.lab-top label{font-weight:600}
+#lab-results{color:var(--accent);border:0;background:transparent;cursor:pointer}
+#lab-panel select,#lab-stop,#lab-finish{color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:9px 10px;text-align:left;cursor:pointer;width:auto;max-width:100%;font:inherit}
+#lab-session,#lab-verified{margin:8px 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#lab-modes{display:flex;gap:4px;padding:4px;margin-top:8px;border:1px solid var(--border);border-radius:10px}
+#lab-modes label{flex:1;cursor:pointer;position:relative}
+#lab-modes input[type=radio]{position:absolute;opacity:0}
+#lab-modes span{display:block;text-align:center;padding:8px;border-radius:7px;color:var(--text-muted)}
+#lab-modes input:checked+span{background:var(--accent-soft);color:var(--accent);font-weight:600}
+#lab-modes input:focus-visible+span{outline:2px solid var(--accent)}
+#lab-offer,#lab-report{border:1px solid var(--border);border-radius:10px;padding:12px;margin:12px 0}
+#lab-report{margin:0 0 12px}
+#lab-offer p{margin:4px 0 10px}
+#lab-offer button,#lab-refresh{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;cursor:pointer;font:inherit;padding:6px 10px}
+#lab-offer #lab-yes{background:var(--accent);color:var(--on-accent)}
+#lab-panel #lab-refresh{margin-top:8px;font-size:12px}
+#lab-measure [hidden]{display:none}
+#lab-measure summary{cursor:pointer;margin-top:10px}
+#lab-details{line-height:1.6;margin:10px 0 4px}
+#lab-options{margin:15px 0 0;border-block:1px solid var(--border)}
+#lab-options summary{padding:12px 0;font-weight:600;cursor:pointer}
+#lab-options-label{margin-left:6px;font-weight:400}
+#lab-options[open]{padding-bottom:14px}
+.lab-fields{gap:10px 16px;margin:2px 0 10px}
+.lab-fields label{gap:6px}
+#lab-startup-wrap{margin-top:12px;max-width:100%}
+#lab-startup-wrap[hidden]{display:none}
+#lab-startup-wrap label{flex:1;min-width:0}
+#lab-schedule,.lab-check{margin:12px 0 0}
+.lab-check{display:flex;gap:8px;align-items:baseline;cursor:pointer}
+.lab-check input,#lab-progress{accent-color:var(--accent)}
+#lab-panel input[type=checkbox]{width:15px;height:15px;flex:none;margin:2px 0 0;padding:0;align-self:flex-start}
+.lab-actions{margin-top:16px}
+#lab-status{flex:1 1 175px}
+#lab-panel button:disabled{opacity:.55;cursor:default}
+#lab-run{padding:10px 18px;font-weight:600;background:var(--accent);color:var(--bg);border:none;border-radius:8px;cursor:pointer}
+#lab-progress{display:block;width:100%;height:7px;margin:12px 0}
+.lab-values{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px;margin-bottom:12px}
+.lab-values b{display:block;color:var(--text);font-size:18px;font-variant-numeric:tabular-nums}
+#lab-summary{padding:0 0 0 16px;font-variant-numeric:tabular-nums}
+#lab-nav[hidden],#lab-measure[hidden],#lab-panel [hidden]{display:none}
 </style><style id="user-theme"></style></head>
 <body>
 <header>
@@ -613,6 +660,7 @@ body.dashboard-active #view-dashboard{height:100%}
           <button type="button" data-page="contrib">Contributions <em id="dz-n-contrib"></em></button>
           <button type="button" data-page="network">Network <em id="dz-n-network"></em></button>
           <button type="button" data-page="board">Leaderboard <em id="dz-n-board"></em></button>
+          <button type="button" data-page="lab" id="lab-nav" hidden>SENECA Lab</button>
           <button type="button" data-page="settings">Settings</button>
         </nav>
         <div class="dz-box dz-dev" id="dz-devbox">
@@ -713,6 +761,72 @@ body.dashboard-active #view-dashboard{height:100%}
         <div class="dz-ptitle"><h1>Leaderboard</h1><p class="dz-lead" id="dz-b-lead"></p></div>
         <div class="dz-bbar"><div class="dz-sel" id="dz-b-tabs" role="tablist" aria-label="Leaderboard period"><button type="button" role="tab" data-m="all">All time</button><button type="button" role="tab" data-m="week">Weekly</button><button type="button" role="tab" data-m="day">Daily</button></div><span class="s" id="dz-b-s"></span></div>
         <div class="dz-card"><div id="dz-b-table"></div></div>
+      </div>
+      <div class="dz-page" data-page="lab" hidden>
+        <div class="dz-ptitle"><h1>SENECA Lab</h1><p class="dz-lead">Test Crowd-v1.7 on your GPU without changing the community model or leaderboard.</p></div>
+        <div id="lab-panel" class="dz-card">
+          <div class="lab-top">
+            <b id="lab-label">GPU test</b>
+            <button type="button" id="lab-results">Community results ↗</button>
+          </div>
+          <div id="lab-modes" role="radiogroup" aria-labelledby="lab-label" aria-describedby="lab-details">
+            <label><input id="lab-speed" type="radio" name="lab-mode" value="speed" checked><span>Speed</span></label>
+            <label><input id="lab-async" type="radio" name="lab-mode" value="pilot"><span>Async (3 × 40)</span></label>
+          </div>
+          <label class="lab-check" id="lab-reference-label"><input id="lab-reference" type="checkbox">Include the full benchmark (24 + 600 microsteps)</label>
+          <div class="lab-fields" id="lab-startup-wrap" hidden>
+            <label>Before Async
+              <select id="lab-startup" aria-describedby="lab-details">
+                <option value="pilot">Quick, use saved profile</option>
+                <option value="pilot_direct">Direct, skip benchmark</option>
+                <option value="pilot_optimize">Optimize, compare settings</option>
+              </select>
+            </label>
+          </div>
+          <p id="lab-details"></p>
+          <label class="lab-check" id="lab-repeat-label" hidden><input id="lab-repeat" type="checkbox" autocomplete="off">Continue with another Async session while time and slots remain</label>
+          <small id="lab-download"><span id="lab-host" hidden>Tests and downloads run on the machine hosting CrowdGPT. </span>Requires native BF16. First download up to 2.1 GB. We check FLA and Triton before testing and ask before installing anything.</small>
+          <details id="lab-options">
+            <summary>Options <span id="lab-options-label"></span></summary>
+            <div class="lab-fields">
+              <label>Start<select id="lab-when"><option value="now">Now</option><option value="after">After current task</option><option value="idle">When idle</option></select></label>
+              <label>Monthly limit<select id="lab-budget"><option value="30">30 min</option><option value="60">1 hour</option><option value="120" selected>2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
+            </div>
+            <small>Setup and transfers count toward the limit. The test uses your first visible GPU and your VRAM limit. Stop Burn before testing.</small>
+          </details>
+          <div id="lab-offer" role="group" aria-labelledby="lab-missing" hidden>
+            <b id="lab-missing"></b>
+            <p id="lab-space"></p>
+            <div class="lab-actions">
+              <button type="button" id="lab-yes">Install separately</button>
+              <button type="button" id="lab-no">Use Torch only</button>
+            </div>
+          </div>
+          <p id="lab-schedule" hidden></p>
+          <label class="lab-check" id="lab-resume-label" hidden><input id="lab-resume" type="checkbox" disabled>Resume community training after a successful test.</label>
+          <label class="lab-check" id="lab-consent-label" hidden><input id="lab-consent" type="checkbox"><span id="lab-sharing"></span></label>
+          <div class="lab-actions">
+            <button type="button" id="lab-run" disabled>Run local test</button>
+            <button type="button" id="lab-finish" hidden>Stop after this block</button>
+            <button type="button" id="lab-stop" hidden>Cancel now</button>
+            <span id="lab-status" role="status"></span>
+          </div>
+          <button type="button" id="lab-refresh" hidden>Check last Async result</button>
+        </div>
+        <div id="lab-measure" class="dz-card" hidden>
+          <div id="lab-session" hidden></div>
+          <div id="lab-verified" role="status" hidden></div>
+          <div id="lab-report" role="status" hidden><b id="lab-headline"></b><div id="lab-verdict"></div></div>
+          <div id="lab-live" hidden>
+          <div class="lab-top"><b id="lab-stage">Live measurements</b><span id="lab-steps"></span></div>
+          <progress id="lab-progress" value="0" max="1" aria-label="Test progress"></progress>
+          <div class="lab-values">
+            <span><b id="lab-rate">—</b>tok/s</span><span><b id="lab-memory">—</b>GiB reserved</span>
+            <span><b id="lab-loss">—</b>Next-token loss</span><span><b id="lab-eta">—</b>Time left in stage</span>
+          </div>
+          </div>
+          <details id="lab-breakdown" hidden><summary>Test details</summary><ul id="lab-summary"></ul></details>
+        </div>
       </div>
       <div class="dz-page dz-set" data-page="settings" hidden>
         <div class="dz-ptitle"><h1>Settings</h1></div>
@@ -1244,6 +1358,13 @@ window.clearLiveLoss=function(redraw){
 };
 const PREF_ACTIVITY='crowdgpt-show-activity',PREF_LMODE='crowdgpt-dz-loss-mode';
 let showActivity=false,lossMode='all',lossRaf=0;
+function pushLossPoint(step,loss){
+  if(!isFinite(loss)||loss<=0)return;
+  if(S.loss.length&&step<S.loss[S.loss.length-1][0])S.loss=[];
+  if(!S.loss.length||step!==S.loss[S.loss.length-1][0])S.loss.push([step,loss]);
+  else S.loss[S.loss.length-1][1]=loss;
+  if(S.loss.length>6000)S.loss=S.loss.filter((p,i)=>i%2===0);
+}
 try{if(localStorage.getItem(PREF_ACTIVITY)==='1')showActivity=true;
   const lm=localStorage.getItem(PREF_LMODE);if(lm==='all'||lm==='live')lossMode=lm}catch(e){}
 function applyDisplayPrefs(){
@@ -1253,6 +1374,7 @@ const NF=new Intl.NumberFormat('en');
 const fmt=n=>NF.format(n);
 const esc=s=>escapeHtml(s);
 const plural=(n,w)=>fmt(n)+' '+w+(n===1?'':'s');
+const fmtTimeLeft=(tl,full=false)=>{const v=Number(tl);if(!Number.isFinite(v)||v<=0)return'';if(v<1)return '<1 min left';return (full?plural(Math.round(v),'minute'):Math.round(v)+' min')+' left'};
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const compact=n=>{const v=Number(n);if(!isFinite(v))return esc(String(n));return v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?Math.round(v/1e3)+'k':String(v)};
 const ICON={
@@ -1278,8 +1400,8 @@ function renderTop(){
   let h='Not training',lead='Press Start to train with the network.';
   if(st==='training'){
     h=cn?cap(cn)+' is '+(pct||0)+'% done':'Training'+(pct!=null?', '+pct+'% done':'');
-    const tl=S.stats&&Number(S.stats.time_left);
-    lead=isFinite(tl)&&tl>0?'<b>'+plural(Math.round(tl),'minute')+' left</b>, ends about '+hm(Date.now()/1000+tl*60)+'.':'';
+    const tl=S.stats&&Number(S.stats.time_left),lt=fmtTimeLeft(tl,true);
+    lead=lt?'<b>'+esc(lt)+'</b>, ends about '+hm(Date.now()/1000+tl*60)+'.':'';
     const dc=S.dash&&S.dash.cur,pw=dc&&c&&dc.taskId===c.taskId?dc.paired:null;   // 'an RTX 3060', from dash.paired_with
     if(c&&c.poolSize>1)lead+=' Same chunk as '+esc(pw||plural(c.poolSize-1,'other GPU'))+' in your pool, for the cross-check.';
   }else if(bg){const n=chunkName(c.chunk);h=n?'Sending '+n:'Sending your result';lead='The client keeps sending it until the coordinator has it, then takes the next task.'}
@@ -1309,9 +1431,14 @@ function updTrain(){
   if(one)one.textContent=lv!=null&&isFinite(lv)?(ce!=null?'Next-token CE '+ce.toFixed(4)+' · total ':'loss ')+lv.toFixed(4):'';
   if(pct==null){pe.textContent='';le.textContent='';return}
   bar.firstElementChild.style.width=Math.min(100,S.stats.step/S.stats.target*100).toFixed(2)+'%';
-  pe.textContent=pct+'%';pe.style.left=pct+'%';pe.classList.toggle('out',pct<8);
-  const tl=Number(S.stats.time_left);le.textContent=isFinite(tl)&&tl>0?(tl<1?'under a minute':Math.round(tl)+' min')+' left':'';
-  const w=bar.clientWidth;le.style.visibility=w&&pct/100*w+pe.offsetWidth>w-le.offsetWidth-24?'hidden':'visible';
+  pe.textContent=pct+'%';pe.style.left=pct+'%';
+  const tl=Number(S.stats.time_left);le.textContent=fmtTimeLeft(tl);
+  const w=bar.clientWidth,fillW=pct/100*w,outside=w?fillW<pe.offsetWidth+2:pct<8;
+  pe.classList.toggle('out',outside);
+  const peW=pe.offsetWidth,leW=le.offsetWidth,peL=outside?fillW:fillW-peW,peR=outside?fillW+peW:fillW,rightL=w-12-leW,leftR=12+leW;
+  const place=!w?'right':rightL>=peR+8?'right':leftR<=peL-8&&leftR<=w-12?'left':'hide';
+  le.classList.toggle('on-left',place==='left');le.classList.toggle('on-fill',place==='left'&&fillW>=leftR);
+  le.style.visibility=place==='hide'?'hidden':'visible';
 }
 // S.cur's upload: its own result first (from 'task_end'), then the pool's outcome (from the coordinator)
 function curRes(){
@@ -1508,6 +1635,270 @@ drawGraph=function(){
 
 // ---------- pages ----------
 const PAGES=['overview','contrib','network','board','settings'];
+// The client process owns consent, execution, cancellation and accounting.
+function labMode(){return $('lab-async').checked?'pilot':'speed'}
+const labState={idle:'',idle_wait:'Waiting for an idle window',queued:'Waiting for this task to finish',starting:'Verifying test package…',
+ draining:'Waiting for upload',setup:'Checking GPU, FLA and Triton…',download:'Checking model and sample…',
+ offer:'Waiting for your choice',installing:'Setting up a separate SENECA environment…',torch_only:'Continuing with Torch',
+ no_runtime:'No compatible GPU setup. Check your driver, BF16 support and disk space.',
+ profile_failed:'GPU profile failed. Try Optimize or check your VRAM limit.',
+ session:'Preparing Async',finishing:'Stopping after this block',paused:'Stopped at a block boundary. Reopen Async to continue.',
+ enrollment_limit:'No further slots or daily limit reached. Previous uploads are saved.',
+ stage:'Preparing GPU…',progress:'Running',result:'Stage complete',skipped:'FLA unavailable. Using Torch.',upload:'Sending update…',submitted:'Submitted for GPU review',
+ done:'Test finished',saved:'Already submitted',incomplete:'Incomplete. Diagnostic sent',failed:'Could not finish. Check setup, free space and the lab release.',
+ unavailable:'Study unavailable, full or interrupted',limit:'Monthly limit reached',cancelled:'Cancelled',stopping:'Stopping…',
+ refused:'Check training status. Finish Burn or cancel existing stop requests first.'};
+const labProfiles={'torch-matched':'Torch BF16','torch-production':'Torch FP32','torch-tuned':'Torch tuned',
+ 'torch-lean':'Torch low memory','fla-matched':'FLA BF16','fla-tuned':'FLA tuned','fla-lean':'FLA low memory'};
+let labBusy=false,labActive=false,labChoice=null,labRefresh=false,labTrials={};
+let labSavedMode='pilot',labSession=null,labFinishing=false;
+function labPreference(mode){
+  return ['pilot_direct','pilot_optimize'].includes(mode)?mode:'pilot';
+}
+try{labSavedMode=labPreference(localStorage.getItem('seneca-async-start'))}catch(e){}
+function labSessionText(fraction=0){
+  if(!labSession)return;
+  const info=$('lab-session'),s=labSession;
+  info.hidden=false;
+  const left=s.eta?Math.ceil(s.eta*(1-fraction/(s.total-s.steps))/60):0;
+  info.textContent='Session '+s.session+' / Block '+(s.steps+1)+' of '+s.total+
+    (left>0?', ~'+left+' min of GPU time left in this session':'');
+}
+function labTest(){
+  return labMode()==='speed'&&$('lab-reference').checked?'reference':labMode();
+}
+function labOptions(){
+  const test=labTest(),local=test==='speed',when=$('lab-when'),budget=$('lab-budget');
+  $('lab-reference-label').hidden=test==='pilot';
+  $('lab-startup-wrap').hidden=test!=='pilot';
+  $('lab-repeat-label').hidden=test!=='pilot';
+  if(!labBusy){
+    when.querySelector('[value=now]').disabled=labActive;
+    when.querySelector('[value=after]').disabled=!labActive;
+    if(when.selectedOptions[0].disabled)when.value=labActive?'after':'now';
+    $('lab-resume-label').hidden=!labActive;
+    if(!labActive)$('lab-resume').checked=false;
+  }
+  const speedText=window.__CROWD_WEB__?'Find a fast setting for the host GPU. Results stay on the host.':
+    'Find a fast setting that fits your GPU memory. Results stay on this computer.';
+  const startup=$('lab-startup').value;
+  const intro=startup==='pilot_direct'?'Skip all benchmarks. Use a saved profile or a default for this GPU.':
+    startup==='pilot_optimize'?'Compare BF16 profiles and try up to 3 extra local memory tests of 32 microsteps each (30 min max each).':
+    'Reuse a working profile for this GPU, software and VRAM limit. If none matches, run one 16-microstep check.';
+  $('lab-details').textContent=local?speedText:
+    intro+' A lab GPU repeats each of your three blocks. Only matching updates reach the test model.';
+  $('lab-consent-label').hidden=local;
+  $('lab-sharing').textContent='Send my BF16 profile and 3 × 40 microsteps of updates to SENECA. Enrolled testers can download verified updates and model snapshots. Diagnostics stay local. Allow 14 GiB free, up to 340 MB up and 11.3 GB down, plus setup and retries.';
+  if(test==='pilot'&&$('lab-repeat').checked){
+    $('lab-sharing').textContent+=' I agree to repeat these uploads. Data limits apply per session. Up to two new public tickets per network in 24 hours. Stop after any block.';
+  }
+  $('lab-options-label').textContent=when.selectedOptions[0].text+', '+budget.selectedOptions[0].text+'/month';
+  $('lab-refresh').hidden=test!=='pilot'||labBusy||labActive;
+  if(test==='reference'){
+    $('lab-details').textContent='After short speed checks, run 24 and 600 microsteps from the same checkpoint for comparison with the R9700. The long stage can take up to 3 hours per attempt. Check your monthly limit in Options.';
+    $('lab-sharing').textContent='Send my GPU and software profile, timings, loss and two compressed updates (about 170 MB) to SENECA for private checks. If a stage fails, send limited diagnostics.';
+  }
+  if(!labBusy){
+    $('lab-schedule').hidden=when.value==='now';
+    $('lab-schedule').textContent=when.value==='after'?'Training pauses after the current task and upload.':
+      labActive?'Training pauses at the next round break. The test can outlast the break.':'Starts once after 60 seconds with training stopped.';
+  }
+  $('lab-resume').disabled=labBusy||!labActive||when.value==='now';
+  const testName=local?(window.__CROWD_WEB__?'speed test':'local test'):'test';
+  $('lab-run').textContent=(when.value==='now'?'Run ':'Queue ')+testName;
+  $('lab-run').disabled=labBusy||(!local&&!$('lab-consent').checked);
+}
+function clearLabReadings(){
+  labTrials={};
+  labSession=null;labFinishing=false;
+  $('lab-session').hidden=$('lab-verified').hidden=true;
+  for(const key of ['live','report','breakdown','offer'])$('lab-'+key).hidden=true;
+  $('lab-breakdown').open=false;
+  $('lab-headline').textContent='';$('lab-verdict').textContent='';
+  $('lab-measure').hidden=true;$('lab-summary').replaceChildren();
+  $('lab-progress').value=0;$('lab-steps').textContent='';
+  for(const key of ['rate','memory','loss','eta'])$('lab-'+key).textContent='—';
+}
+function labEvent(d){
+  if(d.preferred&&!d.busy)labSavedMode=labPreference(d.preferred);
+  if(window.__CROWD_WEB__ && d.mode){
+    clearLabReadings();
+    labRefresh=d.mode==='receipt';
+    $(d.mode==='speed'?'lab-speed':'lab-async').checked=true;
+    $('lab-when').value=d.when;
+    const budget=$('lab-budget');
+    // The API also accepts minute limits outside the preset list.
+    if(!Array.from(budget.options).some(o=>o.value===String(d.minutes)))budget.add(new Option(d.minutes+' min',d.minutes));
+    budget.value=String(d.minutes);
+    $('lab-resume').checked=d.resume;
+    $('lab-consent').checked=false;
+  }
+  labBusy=!!d.busy;
+  if(d.mode){
+    $('lab-repeat').checked=d.repeat===true;
+    $('lab-reference').checked=d.mode==='reference';
+    $('lab-startup').value=['pilot_direct','pilot_optimize'].includes(d.mode)?d.mode:'pilot';
+    if(d.mode==='reference')$('lab-speed').checked=true;
+  }
+  if(d.event!=='verification')$('lab-status').textContent=d.event==='done'&&labMode()==='pilot'?(labRefresh?'':'Uploads complete'):labState[d.event]||'';
+  if(d.event==='session'){
+    labSession={session:d.session,steps:d.steps,total:d.total,eta:d.eta};
+    $('lab-measure').hidden=false;
+    labSessionText();
+  }
+  if(d.event==='progress'&&d.total===40)labSessionText(d.steps/d.total);
+  if(d.event==='verification'){
+    const names={A:'passed',P:'pending',R:'mismatched',F:'incomplete'};
+    const blocks=[...(d.phase||'')].map((s,i,a)=>(d.total-a.length+i+1)+' '+(names[s]||'unknown'));
+    $('lab-measure').hidden=$('lab-verified').hidden=false;
+    $('lab-verified').textContent=d.accepted+' of '+d.total+' verified. '+blocks.join(', ');
+  }
+  if(d.finishing||d.event==='finishing')labFinishing=true;
+  if(d.event==='progress'&&d.steps===0)$('lab-status').textContent='Preparing GPU. First compilation can take several minutes.';
+  if(!labBusy)labRefresh=false;
+  $('lab-offer').hidden=d.event!=='offer';
+  const memoryLabel=({baseline:'Original memory plan',candidate:'Alternative memory plan',
+    tuned:'Async (tuned)',fallback:'Async (retry on original plan)'})[d.phase];
+  if(d.event==='offer'){
+    labChoice=d.choice;
+    $('lab-missing').textContent=d.phase==='torch'?'Torch BF16 works. SENECA needs fla-core 0.6.2 and compatible Triton for FLA.':'SENECA needs a compatible GPU environment.';
+    $('lab-space').textContent='Download PyTorch, FLA, Triton and dependencies in a separate environment (several GB). Allow '+d.space+' GiB free. Your CrowdGPT installation stays unchanged.';
+    $('lab-no').hidden=d.phase!=='torch';
+  }
+  $('lab-stop').hidden=!labBusy;$('lab-run').hidden=labBusy;
+  $('lab-finish').hidden=!labBusy||!labSession||labMode()!=='pilot'||d.event==='stopping';
+  $('lab-finish').disabled=labFinishing;
+  $('lab-finish').textContent=labFinishing?'Finishing block…':'Stop after this block';
+  if(d.event==='done'){$('lab-progress').value=1;$('lab-eta').textContent='Done'}
+  document.querySelectorAll('#lab-panel input,#lab-panel select').forEach(e=>e.disabled=labBusy);
+  if(!labBusy){
+    $('lab-consent').checked=false;$('lab-resume').checked=false;
+    $('lab-repeat').checked=false;
+    $('lab-startup').value=labSavedMode;
+    $('lab-session').hidden=true;labSession=null;labFinishing=false;
+    if(d.event==='paused'||d.event==='enrollment_limit')$('lab-live').hidden=true;
+    if(d.event!=='done')$('lab-eta').textContent='—';
+  }
+  labOptions();
+  if(labTest()==='reference'&&d.event==='done'){
+    $('lab-measure').hidden=$('lab-report').hidden=false;
+    $('lab-headline').textContent='Reference benchmark submitted';
+    const r=labTrials.reference;
+    const stats=r?Math.round(r.speed).toLocaleString()+' tok/s, '+r.reserved.toFixed(2)+' GiB peak, loss '+r.loss.toFixed(3)+'. ':'';
+    $('lab-verdict').textContent=stats+'SENECA checks both updates separately.';
+  }
+  if(['recommended','submitted','full_checks','checks_unavailable'].includes(d.event)){
+    $('lab-measure').hidden=$('lab-report').hidden=false;
+    const title=$('lab-headline'),note=$('lab-verdict');
+    if(d.event==='recommended'&&labTrials[d.case]){
+      const top=labTrials[d.case];
+      title.textContent='Recommended profile: '+labProfiles[d.case];
+      note.textContent=Math.round(top.speed).toLocaleString()+' tok/s, '+top.reserved.toFixed(2)+' GiB peak, loss '+top.loss.toFixed(3);
+    }
+    if(d.event==='submitted'){
+      title.textContent=d.steps+' of '+d.total+' updates submitted';
+      note.textContent='Verification runs separately. Check back after upload.';
+    }
+    if(d.event==='checks_unavailable'){
+      if(!title.textContent)title.textContent='Last Async test';
+      note.textContent='No receipt available. Check again later.';
+    }
+    if(d.event==='full_checks'){
+      title.textContent=d.accepted+' of '+d.total+' verified and applied'+(d.pending?', '+d.pending+' awaiting checks':'');
+      const items=[];
+      if(d.rejected)items.push(d.rejected+' mismatched');
+      if(d.failed)items.push(d.failed+' incomplete');
+      if(d.delayed)items.push(d.delayed+' delayed');
+      if(d.cosine!=null&&d.ratio!=null)items.push('Lowest similarity '+d.cosine.toFixed(4),'Largest norm ratio '+d.ratio.toFixed(3));
+      if(d.pending)items.push('Check back later. No need to keep the app open.');
+      note.textContent=items.join(', ');
+    }
+  }
+  if(d.event==='done')$('lab-live').hidden=true;
+  const stage=d.total===24||d.total===600?d.total+' microsteps, ':'';
+  if(d.event==='stage'){
+    $('lab-live').hidden=false;
+    $('lab-measure').hidden=false;
+    $('lab-stage').textContent=(memoryLabel?memoryLabel+', ':d.total===40?'Async, ':'')+(labProfiles[d.case]||d.case||'Live measurements');
+    $('lab-progress').value=0;$('lab-steps').textContent='';
+    if(stage)$('lab-stage').textContent=stage+$('lab-stage').textContent;
+    for(const key of ['rate','memory','loss','eta'])$('lab-'+key).textContent='—';
+  }
+  if(d.event==='progress'||d.event==='result'){
+    if(d.event==='result')labTrials[d.total===600?'reference':d.case]=d;
+    $('lab-live').hidden=false;
+    $('lab-measure').hidden=false;
+    if(d.speed)$('lab-rate').textContent=Math.round(d.speed).toLocaleString();
+    if(d.reserved!=null)$('lab-memory').textContent=d.reserved.toFixed(2);
+    if(d.loss!=null)$('lab-loss').textContent=d.loss.toFixed(4);
+    if(d.total&&d.steps!=null){
+      $('lab-progress').value=d.steps/d.total;
+      $('lab-steps').textContent=d.steps+' / '+d.total;
+      if(d.speed)$('lab-eta').textContent=Math.ceil((d.total-d.steps)*8192/d.speed/60)+' min';
+    }
+  }
+  if(d.event==='result'||d.event==='skipped'){
+    $('lab-breakdown').hidden=false;
+    const li=document.createElement('li');
+    if(d.event==='skipped')li.textContent='FLA unavailable. Using Torch.';
+    else li.textContent=stage+(labProfiles[d.case]||d.case)+', '+Math.round(d.speed)+' tok/s, '+d.reserved.toFixed(2)+' GiB, CE '+d.loss.toFixed(4);
+    $('lab-summary').appendChild(li);
+    if(memoryLabel)li.textContent=memoryLabel+', '+li.textContent;
+  }
+}
+$('lab-panel').addEventListener('change',e=>{
+  if(e.target.name==='lab-mode'||['lab-reference','lab-startup','lab-repeat'].includes(e.target.id)){
+    if(e.target.name==='lab-mode'){$('lab-reference').checked=false;$('lab-startup').value=labSavedMode;$('lab-repeat').checked=false}
+    $('lab-consent').checked=false;$('lab-status').textContent='';
+    clearLabReadings();
+  }
+  labOptions();
+});
+$('lab-run').onclick=()=>{
+  const mode=labTest()==='pilot'?$('lab-startup').value:labTest();
+  const consent=mode==='speed'||$('lab-consent').checked;
+  if(labBusy||$('lab-run').disabled||!consent)return;
+  clearLabReadings();
+  const args=[mode,$('lab-when').value,Number($('lab-budget').value),$('lab-resume').checked,consent];
+  if(labTest()==='pilot'){
+    labSavedMode=labPreference(mode);
+    try{localStorage.setItem('seneca-async-start',labSavedMode)}catch(e){}
+    if($('lab-repeat').checked)args.push(true);
+  }
+  callApi('lab_queue',...args);
+};
+for(const answer of ['yes','no'])$('lab-'+answer).onclick=()=>{
+  if(!labChoice||!labBusy)return;
+  $('lab-offer').hidden=true;
+  callApi('lab_setup_answer',labChoice,answer==='yes');labChoice=null;
+};
+$('lab-refresh').onclick=()=>{
+  if(labBusy||labActive||labMode()!=='pilot')return;
+  clearLabReadings();
+  labRefresh=true;
+  callApi('lab_queue','receipt','now',Number($('lab-budget').value),false,true);
+};
+$('lab-results').onclick=()=>{
+  if(window.__CROWD_WEB__)window.open(window.__CROWD_WEB__.labResults,'_blank','noopener,noreferrer');
+  else callApi('lab_results');
+};
+$('lab-stop').onclick=()=>callApi('lab_cancel');
+$('lab-finish').onclick=()=>{
+  if(!labBusy||labFinishing||!labSession)return;
+  $('lab-finish').disabled=true;
+  callApi('lab_finish_block');
+};
+function labReady(){
+  if(canCall('lab_queue')){
+    $('lab-nav').hidden=false;
+    $('lab-host').hidden=!window.__CROWD_WEB__;
+    if(!PAGES.includes('lab'))PAGES.push('lab');
+    labOptions();
+    if(!window.__CROWD_WEB__)callApi('lab_status'); // browsers replay the current job over SSE
+  }
+}
+window.addEventListener('pywebviewready',labReady);labReady();
+
 let page='overview';
 try{const p=localStorage.getItem('crowdgpt-dz-page');if(PAGES.includes(p))page=p}catch(e){}
 function showPage(p){
@@ -1734,10 +2125,22 @@ $('dz-user').addEventListener('click',()=>showPage('settings'));
 function renderAll(){renderPage();[renderUser,renderTop,renderPipe,renderSide,renderWon,renderStreak,renderStrip,renderLog,renderNetwork,renderPredAcc,renderModel].forEach(f=>{try{f()}catch(e){console.warn('[dash]',f.name,e)}});requestAnimationFrame(drawGraph)}
 
 function onEvent(ev,data){
+  if(ev==='lab'){labEvent(data);return}
+  if(ev==='started'||ev==='stopped'||ev==='status'||ev==='logged_out'){
+    const wasActive=labActive;
+    labActive=ev==='started'||(ev==='status'&&data!=='idle');
+    if(!labBusy&&wasActive!==labActive)$('lab-when').value=labActive?'after':'now';
+    if(ev==='logged_out'){
+      clearLabReadings();$('lab-consent').checked=false;$('lab-speed').checked=true;$('lab-reference').checked=false;
+      $('lab-startup').value=labSavedMode;$('lab-repeat').checked=false;
+      $('lab-resume').checked=false;
+    }
+    labOptions();
+  }
   if(ev==='dash'){S.dash=data;renderAll();return}
   if(ev==='gpu_live'){S.gpuLive=data;renderSide();return}
   if(ev==='started'||ev==='stopped'){S.loss=[];S.stats=null;if(page==='overview')renderLossChart();return}
-  if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;if(data==='idle'){S.loss=[];S.stats=null}renderTop();renderPipe();renderStrip();if(data==='idle'&&page==='overview')renderLossChart();return}
+  if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;const fresh=data==='idle'||data==='waiting'||data==='downloading'||data==='preparing';if(fresh){S.loss=[];S.stats=null}renderTop();renderPipe();renderStrip();if(fresh&&page==='overview')renderLossChart();return}
   if(ev==='task'){const o=S.cur;
     if(o&&data&&o.taskId!==data.taskId&&o.end){const r=curRes();S.prev=o.end==='submitted'?{taskId:o.taskId,chunk:o.chunk,k:['ok','part','bad'].includes(r)?r:'pend'}:null}
     S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();if(page==='overview'&&lossMode==='live')renderLossChart();return}
@@ -1746,7 +2149,7 @@ function onEvent(ev,data){
     const loss=Number(data.loss),step=Number(data.step);
     S.stats={step:step,target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left),loss:isFinite(loss)?loss:null,
       next_token_ce:Number.isFinite(data.next_token_ce)?data.next_token_ce:null};
-    if(ev==='stats'&&S.status==='training'&&isFinite(loss)&&loss>0){if(!S.loss.length||step!==S.loss[S.loss.length-1][0])S.loss.push([step,loss]);else S.loss[S.loss.length-1][1]=loss;if(S.loss.length>6000)S.loss=S.loss.filter((p,i)=>i%2===0)}
+    if(ev==='stats'&&S.status==='training')pushLossPoint(step,loss);
     renderTop();renderPipe();$('dz-l-tr').style.visibility=S.stats.target>0?'visible':'hidden';
     if(lossMode==='live'&&page==='overview'&&!lossRaf)lossRaf=requestAnimationFrame(()=>{lossRaf=0;if(page==='overview'&&lossMode==='live')renderLossChart()});
     return}

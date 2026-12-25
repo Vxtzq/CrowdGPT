@@ -4,6 +4,66 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.54 - 2026-12-25
+
+### Changed
+- SENECA Lab now reuses a saved GPU profile or runs one short check before Async. Choose Direct to skip benchmarks or Optimise to compare settings. The lab skips the FP32 test once a BF16 profile works (#497).
+- SENECA Lab can now repeat Async sessions with your permission or stop after uploading the current block. It remembers your startup choice, estimates remaining GPU time and shows verification progress as you train (#498).
+- SENECA Lab uses simpler labels and removes the centred dots between results and progress details (#500).
+- A temporary release signing key is accepted for updates until 1 January 2027 (#503).
+
+### Fixed
+- In-flight delta uploads are now drained before headless early-exit aborts and UI watchdog restarts, avoiding lost work when a round has already finished (#483).
+- Heartbeat round-status polling now uses orchestrator failover when the primary coordinator is unreachable, and failover loops no longer sleep after the final failed attempt (#485).
+- Profiler section stack and fact updates are now synchronised under the profiler lock, and unexpected sampling errors no longer stop the background sampler thread (#486).
+- Cohort head pre-degradation is now re-evaluated after optimizer offload is enabled, so CUDA cards that fit the pool batch size with offloaded optimizer state keep the head on GPU and run parallel cohort batches instead of falling back to serial single-row execution (#489).
+- The training progress bar keeps its remaining-time label readable when less than a minute is left, including when the bar is narrow (#502).
+
+### Security
+- Downloaded model weights are now always checked against their published SHA-256 before they are used (#501).
+
+## 4.53 - 2026-12-25
+
+### New
+- SENECA Lab is available in the Web UI when it requires a web token. You can run Speed and Async tests on the host GPU and reconnect to see progress and results (#493).
+- You can now include the full 24 and 600 microstep benchmark in SENECA Lab’s Speed test. The client asks before sending results for private comparison (#494).
+
+### Changed
+- SENECA Lab tests memory settings locally before three 40-microstep Async blocks and retries with the original plan if a tuned block runs out of memory (#495).
+
+## 4.52 - 2026-12-25
+
+### New
+- SENECA Lab offers two optional desktop tests. Speed recommends a local GPU profile. Async submits complete SPK3 and Q4 updates to a separate lab model. A second GPU checks each update before it can be applied. The client checks FLA and Triton and asks before installing separate dependencies (#488).
+- The Windows and Linux installer can now download the SENECA test launcher in advance. You can untick the box to download it when you first use the lab. Tests and result sharing remain optional (#492).
+
+## 4.51 - 2026-12-24
+
+### New
+- In Flash mode on Linux and on Macs with Apple silicon, the client now downloads crowdgpt-rs with each signed release and trains with it once a short check passes on the GPU, and keeps Burn otherwise. On Linux with an NVIDIA card the installer adds about 600 MB of CUDA libraries for it, and existing Flash installs get them with Repair (#475).
+
+### Changed
+- Added custom Metal Gated DeltaNet kernels (`gdn_v6`) on Apple Silicon MPS for Crowd-v1.7, using zero-spill direct-Morton 16 KiB `BV=32` state recurrence and fused causal-QK, negated-`dw`, dual-K `dA`, and dual-output `a_inv` GEMMs to cut activation memory by ~500 MiB/block and speed up DeltaNet layers (~2.9×) with exact fp32 math (`CROWDGPT_GDN_METAL=0` disables) (#426).
+- Optimized `mlx_metal` attention on Apple Silicon MPS with register-resident `BK=16, WN=2` forward tiles for `head_dim=96` and a 2-buffer SLC-tiled backward with fused `P`/`dS` GEMM epilogues, upper-triangle early-exit/skips, direct-Morton `64×48` `dQ`/`dK`/`dV` GEMMs, and fused `sdpa_vjp_prep` (`-25.5%` forward, `-37.7%` backward at `T=4096`) (#427).
+- Added a contiguous-BMM (`S=16, KS=4096`) + fused Metal CE/Z-loss/MTP vocabulary head on Apple Silicon MPS for Crowd-v1.7, cutting full Main+MTP head time from ~1,923 ms (unfused) / ~1,621 ms (PyTorch fused) to ~1,170 ms at 0.48 GiB peak memory while preserving exact fp32 math (`CROWDGPT_BMM_HEAD_METAL=0` disables) (#428).
+- Added an activation-lean fused Metal SwiGLU + Down `custom_op` on Apple Silicon MPS for Crowd-v1.6 and Crowd-v1.7, recomputing `silu(gate) * up` during backward instead of saving it (~3.72 GiB saved under `torch.compile` / ~7.44 GiB eager on v1.7 661M) with zero graph breaks and exact fp32 math (`CROWDGPT_LEAN_SWIGLU_METAL=0` disables) (#429).
+- Apple Silicon Macs running Crowd-v1.7 now store large saved activations in bfloat16 when activation checkpointing would otherwise be needed, keeping all compute in FP32 while reducing memory use and checkpoint recomputation. Strict FP32 cross-check cohorts are unaffected, and `CROWDGPT_BF16_SAVED_ACTS=0` disables the behaviour (#431).
+- Apple Silicon Macs now use a Metal 8-bit AdamW optimiser matching CUDA's 8-bit AdamW, cutting about 3.7 GiB of memory on Crowd-v1.7 so 16 GB Macs can keep every block on the GPU instead of streaming from RAM. Pools requiring FP32 AdamW still downgrade cleanly, and `CROWDGPT_MPS_ADAMW8BIT=0` disables it (#432).
+- Training in fp32 on NVIDIA cards can be noticeably faster. When a model is built the client now times PyTorch's attention against its own and keeps the faster one, which on some cards makes each step about a fifth quicker (#472).
+
+### Fixed
+- The standalone installer now resolves the real Python interpreter from the installed virtual environment or uv when running or registering uninstallers, instead of pointing them at the installer executable itself (#461).
+- Installing with --no-integrate now points the installed application directory at the repository folder, preventing Flash and Everything installs from failing during finalisation (#462).
+- Windows AMD ROCm detection now falls back to built-in WMI matching in standalone builds and recognises discrete Radeon PRO and AI PRO graphics cards alongside Radeon RX models (#463).
+- Windows CrowdGPT.pyw launchers and Start Menu or Desktop shortcuts now quote paths safely, fixing installs in folders containing apostrophes or dollar signs (#464).
+- Background Hugging Face weight prefetching now skips downloading engram weights when the current task declares zero engram parameters (#467).
+- Dashboard polling no longer writes stale account data into the cache after switching accounts and backs off failed endpoint retries exponentially up to the normal cooldown interval (#468).
+- Host-RAM budgeting, offload placement planning, and VRAM batch sizing now use actual Crowd-v1.7 model dimensions instead of legacy Crowd-v1.6 estimates (#469).
+- Compile warmup now matches Crowd-v1.7 value-residual block signatures, prefers a resident value-residual full-attention block when compiling, and checks for Triton before predicting Inductor compilation on CUDA (#470).
+- Crowd-v1.7 row-streaming memory budget failures now raise CohortMemoryAbort and streamed block zero uses activation checkpointing when training (#471).
+- The web UI now normalises login redirect paths to local single-slash targets and rejects web tokens containing characters unsafe for HTTP cookie headers (#477).
+- The HiveMind evaluation adapter now enforces streaming request-body size limits on /eval and /gate instead of buffering oversized payloads in memory first (#478).
+
 ## 4.50 - 2026-12-23
 
 ### New

@@ -461,9 +461,15 @@ def release_line(number: str) -> tuple:
     return version_key(number)[:2]
 
 
-def toc_items(versions: list, lang: str) -> list:
+def _li(*classes) -> str:
+    names = " ".join(c for c in classes if c)
+    return f'<li class="{names}">' if names else "<li>"
+
+
+def toc_items(versions: list, lang: str, prefix: str = "", cls: str = "") -> list:
     """The side list. One line per release line for the newest RECENT_LINES, each pointing at its
-    newest version, then the rest grouped by major number (a range for the current major)."""
+    newest version, then the rest grouped by major number (a range for the current major).
+    The server's list uses the same layout, with its own anchor prefix and class."""
     L = LANGS[lang]
     lines = []
     for v in versions:
@@ -474,12 +480,12 @@ def toc_items(versions: list, lang: str) -> list:
     items = []
     for key, vs in lines[:RECENT_LINES]:
         label = ".".join(str(n) for n in key)
-        items.append(f'<li><a href="#{anchor(vs[0].number)}">{label}{L["sep"]}'
+        items.append(f'{_li(cls)}<a href="#{anchor(vs[0].number, prefix)}">{label}{L["sep"]}'
                      f'{nice_date(vs[0].day, lang, short=True)}</a></li>')
     rest = [v for _, vs in lines[RECENT_LINES:] for v in vs]
     if not rest:
         return items
-    items.append(f'<li class="rel-toc-head">{html.escape(L["toc_older"])}</li>')
+    items.append(f'{_li(cls, "rel-toc-head")}{html.escape(L["toc_older"])}</li>')
     listed = {key[0] for key, _ in lines[:RECENT_LINES]}
     groups = []
     for v in rest:
@@ -495,7 +501,7 @@ def toc_items(versions: list, lang: str) -> list:
             label = vs[0].number
         else:
             label = f"{vs[-1].number} \u2013 {vs[0].number}"
-        items.append(f'<li><a href="#{anchor(vs[0].number)}">{label} '
+        items.append(f'{_li(cls)}<a href="#{anchor(vs[0].number, prefix)}">{label} '
                      f'<span class="rel-toc-count">({len(vs)})</span></a></li>')
     return items
 
@@ -509,9 +515,9 @@ def server_parts(server: list, lang: str) -> tuple:
                for i, v in enumerate(server)]
     link = f'<a href="{SERVER_GITHUB}/commits/main">{L["older_link"]}</a>'
     blocks.append(f'<p class="rel-older">{L["server_older"].format(link=link)}</p>')
-    toc = [f'<li class="rel-toc-server rel-toc-head">{html.escape(L["server"])}</li>']
-    toc += [f'<li class="rel-toc-server"><a href="#{anchor(v.number, "server-")}">{v.number}{L["sep"]}'
-            f'{nice_date(v.day, lang, short=True)}</a></li>' for v in server]
+    # The label only shows where the browser cannot switch tabs, so it has its own class.
+    toc = [f'<li class="rel-toc-server rel-toc-head rel-toc-label">{html.escape(L["server"])}</li>']
+    toc += toc_items(server, lang, prefix="server-", cls="rel-toc-server")
     return blocks, toc
 
 

@@ -106,6 +106,60 @@ class Sections(unittest.TestCase):
         self.assertTrue(any(" step " in text for _e, text in lines))
         self.assertIn(str(self.path), lines[-1][1])
 
+    def test_concurrent_sections_notes_and_sampling_stay_thread_safe(self):
+        import threading
+        errors = []
+        stop = threading.Event()
+        p = profiler.begin(path=self.path, memory=lambda: {"allocated": GB, "reserved": GB}, interval=0.001)
+        self.addCleanup(profiler.end, p)
+
+        def sampler():
+            try:
+                while not stop.is_set():
+                    p.sample()
+            except Exception as exc:
+                errors.append(exc)
+
+        th = threading.Thread(target=sampler, daemon=True)
+        th.start()
+        try:
+            for i in range(400):
+                with profiler.section("step"):
+                    with profiler.section("step.forward"):
+                        profiler.note(iteration=i)
+        finally:
+            stop.set()
+            th.join(5.0)
+        report = profiler.end(p)
+        self.assertEqual(errors, [])
+        self.assertEqual(report["sections"]["step"]["calls"], 400)
+        self.assertEqual(report["sections"]["step.forward"]["calls"], 400)
+        self.assertEqual(report["facts"]["iteration"], 399)
+
+    def test_sampler_thread_survives_unexpected_sample_error(self):
+        import threading
+        calls = []
+        recovered = threading.Event()
+        p = profiler.Profiler(self.path, memory=lambda: {"allocated": GB}, interval=0.005)
+        real_sample = p.sample
+
+        def flaky_sample():
+            calls.append(1)
+            if len(calls) == 2:
+                raise RuntimeError("unexpected sampler failure")
+            res = real_sample()
+            if len(calls) >= 3:
+                recovered.set()
+            return res
+
+        p.sample = flaky_sample
+        p.start()
+        try:
+            self.assertTrue(recovered.wait(2.0), "sampler thread stopped after an exception")
+        finally:
+            p.finish()
+        self.assertGreaterEqual(len(calls), 3)
+
 
 class NeverBreaksTheRound(unittest.TestCase):
     """A profiler problem must never take a round down nor skip its clean-up (heartbeat, memory)."""

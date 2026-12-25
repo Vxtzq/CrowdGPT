@@ -2,12 +2,12 @@
 import json, logging, os, threading, time
 from crowdgpt.client.core import storage, ui_prefs, filelog, config, jsonsafe
 
-from crowdgpt.client.app import api_account, api_devices, api_training, api_updates, dash_glue
+from crowdgpt.client.app import api_account, api_devices, api_training, api_updates, dash_glue, lab
 
 log = logging.getLogger("client")
 
 
-class Api(api_devices.DeviceSettings, api_account.AccountActions, api_training.TrainingControl, api_updates.UpdateActions):
+class Api(api_devices.DeviceSettings, api_account.AccountActions, api_training.TrainingControl, api_updates.UpdateActions, lab.DesktopLab):
     def __init__(self):
         self._window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
         self.stop_after_current_event = threading.Event()
@@ -49,6 +49,10 @@ class Api(api_devices.DeviceSettings, api_account.AccountActions, api_training.T
         self._sinks = [*self._sinks, sink]  # copy-on-write: emit() iterates a stable snapshot
 
     def emit(self, ev, data):
+        if ev == 'lab_cooldown':
+            if self._lab:
+                self._lab.cooldown()
+            return
         if not self._sinks: return
         if ev in ('log', 'status'):
             filelog._FILE_EVENTS.info("[%s] %s", ev, data)

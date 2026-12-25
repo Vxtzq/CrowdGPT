@@ -75,7 +75,7 @@ def seed_blob(mod, cache_dir, role, cid, size, content):
     return p
 
 
-def _run_fetch(mod, cache_dir, md, write_download_bytes=None, rec=None, calls=None, loads=None):
+def _run_fetch(mod, cache_dir, md, write_download_bytes=None, rec=None, calls=None, loads=None, heads=None):
     """Call the real fetch_weights_from_hf with every network touch replaced by a fake.
 
     Returns (iw, ie, recorder, download_calls, load_calls, check_snapshots). ``rec``/``calls``/
@@ -107,7 +107,7 @@ def _run_fetch(mod, cache_dir, md, write_download_bytes=None, rec=None, calls=No
             "part_files": [p.name for p in cache_dir.rglob("*.part")],
             "events": list(rec.events),
         })
-        return {MODEL_URL: (MODEL_CID, MODEL_SIZE), ENGRAM_URL: (ENGRAM_CID, ENGRAM_SIZE)}.get(url, (None, None))
+        return (heads or {MODEL_URL: (MODEL_CID, MODEL_SIZE), ENGRAM_URL: (ENGRAM_CID, ENGRAM_SIZE)}).get(url, (None, None))
 
     def fake_load(path, expected_numel, label="weights"):
         loads.append({"path": Path(path), "label": label, "expected_numel": expected_numel})
@@ -481,6 +481,91 @@ class HfEndpointTest(unittest.TestCase):
         endpoint, _ = CLIENT.config._parse_modeldata_endpoint("hf-mirror.com")
         with mock.patch.object(CLIENT.config, "MODELDATA_ENDPOINT", endpoint), self.assertRaises(RuntimeError):
             CLIENT.weights._require_hf_url("hf-mirror.com/Vxtzq/m/resolve/r/model_bf16.safetensors", "model")
+
+
+class WeightHashAlwaysChecked(unittest.TestCase):
+    """A new weight download is always checked against a SHA-256, even when the task names none (#171)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="verify-sha-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.cache = self.tmp / "checkpoints"
+        patcher = mock.patch.object(CLIENT.storage, "CHECKPOINT_DIR", self.cache)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.good = {"model": hashlib.sha256(DOWNLOAD_BYTE * MODEL_SIZE).hexdigest(),
+                     "engram": hashlib.sha256(DOWNLOAD_BYTE * ENGRAM_SIZE).hexdigest()}
+
+    def test_without_a_published_sha_the_download_is_checked_against_the_hf_etag(self):
+        heads = {MODEL_URL: (self.good["model"], MODEL_SIZE), ENGRAM_URL: (self.good["engram"], ENGRAM_SIZE)}
+        _, _, _, calls, loads, _ = _run_fetch(CLIENT, self.cache, make_md(), heads=heads)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(loads), 2)
+
+    def test_without_a_published_sha_a_bad_download_is_refused(self):
+        heads = {MODEL_URL: (self.good["model"], MODEL_SIZE), ENGRAM_URL: (self.good["engram"], ENGRAM_SIZE)}
+        calls, loads = [], []
+        with self.assertRaises(RuntimeError) as ctx:
+            _run_fetch(CLIENT, self.cache, make_md(), heads=heads, calls=calls, loads=loads,
+                       write_download_bytes=lambda dest: b"P" * (MODEL_SIZE if "model" in dest.name else ENGRAM_SIZE))
+        self.assertIn("SHA-256 mismatch", str(ctx.exception))
+        self.assertEqual(loads, [])
+        self.assertFalse(blob_path(CLIENT, "model", self.good["model"], MODEL_SIZE).exists())
+
+    def test_with_no_hash_at_all_nothing_is_downloaded(self):
+        heads = {MODEL_URL: (None, MODEL_SIZE), ENGRAM_URL: (None, ENGRAM_SIZE)}
+        calls = []
+        with self.assertRaises(RuntimeError) as ctx:
+            _run_fetch(CLIENT, self.cache, make_md(), heads=heads, calls=calls)
+        self.assertIn("no SHA-256", str(ctx.exception))
+        self.assertEqual(calls, [])
+
+    def test_an_etag_that_is_not_a_sha256_does_not_count(self):
+        heads = {MODEL_URL: ("0123456789" * 4, MODEL_SIZE), ENGRAM_URL: ("0123456789" * 4, ENGRAM_SIZE)}
+        calls = []
+        with self.assertRaises(RuntimeError):
+            _run_fetch(CLIENT, self.cache, make_md(), heads=heads, calls=calls)
+        self.assertEqual(calls, [])
+
+    def test_the_published_sha_still_wins(self):
+        heads = {MODEL_URL: ("c" * 64, MODEL_SIZE), ENGRAM_URL: ("d" * 64, ENGRAM_SIZE)}
+        _, _, _, calls, loads, _ = _run_fetch(
+            CLIENT, self.cache, make_md(model_sha=self.good["model"], engram_sha=self.good["engram"]), heads=heads)
+        self.assertEqual((len(calls), len(loads)), (2, 2))
+
+    def _prefetch(self, heads, write=None):
+        calls = []
+        resp = mock.Mock(ok=True)
+        resp.json.return_value = {"sha": REVISION}
+
+        def fake_download(url, dest, emit, stop_evt, expected_size=None, label="file"):
+            calls.append(label)
+            Path(dest).parent.mkdir(parents=True, exist_ok=True)
+            Path(dest).write_bytes(write(label) if write else DOWNLOAD_BYTE * int(expected_size or 0))
+            return Path(dest)
+
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, {"CROWDGPT_PREFETCH": "1"}))
+            stack.enter_context(mock.patch.object(CLIENT.config, "ENGRAM_ACTIVE", True))
+            stack.enter_context(mock.patch.object(CLIENT.upload, "_wait_for_upload", return_value=True))
+            stack.enter_context(mock.patch.object(CLIENT.weights.requests, "get", return_value=resp))
+            stack.enter_context(mock.patch.object(CLIENT.weights, "_hf_head_identity",
+                                                  side_effect=lambda url: heads["model" if "model_bf16" in url else "engram"]))
+            stack.enter_context(mock.patch.object(CLIENT.download, "_download_file_with_progress", side_effect=fake_download))
+            CLIENT.weights.prefetch_latest_hf_weights(se=None, emit=None, need_engram=True)
+        return calls
+
+    def test_prefetch_keeps_a_file_only_when_it_matches_its_etag(self):
+        heads = {"model": (self.good["model"], MODEL_SIZE), "engram": (self.good["engram"], ENGRAM_SIZE)}
+        calls = self._prefetch(heads, write=lambda label: DOWNLOAD_BYTE * MODEL_SIZE if "model" in label else b"P" * ENGRAM_SIZE)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(blob_path(CLIENT, "model", self.good["model"], MODEL_SIZE).exists())
+        self.assertFalse(blob_path(CLIENT, "engram", self.good["engram"], ENGRAM_SIZE).exists(),
+                         "a prefetched file that fails its hash would count as cached for the next task")
+
+    def test_prefetch_without_an_etag_downloads_nothing(self):
+        calls = self._prefetch({"model": (None, MODEL_SIZE), "engram": (None, ENGRAM_SIZE)})
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

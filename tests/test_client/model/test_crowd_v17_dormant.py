@@ -1118,6 +1118,146 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             C.crowd_v17.CrowdV17("MPS", fake_mps, model_cfg=cfg, gpu_layers=9, sl=32, deltanet_kernel="torch")
         self.assertEqual(captured["act_bytes"], 4)
 
+    def test_mps_ckpt_plan_accounts_for_metal_gdn_and_lean_swiglu(self):
+        cfg = {
+            "dim": 1536, "mlpHidden": 4352, "vocabSize": 65536,
+            "useDeltanet": True, "mtpWeight": 0.2, "zLossWeight": 1e-4,
+        }
+
+        def plan(budget, u8=True, act_bytes=4, is_mps=True, bf16_saved_acts=False,
+                 metal_gdn=False, lean_swiglu=False, dn_kernel="torch"):
+            return C.crowd_v17._v17_initial_ckpt_plan(
+                cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+                u8=u8, act_bytes=act_bytes, offload=False, budget_gb=budget,
+                deltanet_kernel=dn_kernel, is_mps=is_mps,
+                bf16_saved_acts=bf16_saved_acts,
+                metal_gdn=metal_gdn, lean_swiglu=lean_swiglu,
+            )
+
+        # Conservative pure-PyTorch defaults remain unchanged when flags are False.
+        self.assertEqual(plan(47.0, u8=False), (8, True))
+        self.assertEqual(plan(47.0, u8=True), (6, True))
+
+        # 64 GB Mac (47 GiB, 8-bit AdamW) fits all 28 blocks un-checkpointed in exact FP32
+        # once deltanet_metal and swiglu_metal are accounted for.
+        self.assertEqual(plan(47.0, u8=True, metal_gdn=True, lean_swiglu=True), (0, True))
+        # 48 GB Mac (35 GiB, 8-bit AdamW) fits 0/28 with BF16 saved activations.
+        self.assertEqual(
+            plan(35.0, u8=True, bf16_saved_acts=True, metal_gdn=True, lean_swiglu=True),
+            (0, True),
+        )
+        # 16 GB Mac (11 GiB, bs=2) stays safely at full checkpointing.
+        self.assertEqual(plan(11.0, u8=True, metal_gdn=True, lean_swiglu=True), (28, True))
+
+        # Across 24-64 GB Mac budgets, enabling Metal GDN + lean SwiGLU strictly lowers
+        # checkpoint count, and each individual kernel credit is non-increasing.
+        for budget in (17.0, 23.0, 26.0, 35.0, 47.0):
+            with self.subTest(budget=budget):
+                c_none, _ = plan(budget, u8=True)
+                c_sw, _ = plan(budget, u8=True, lean_swiglu=True)
+                c_gdn, _ = plan(budget, u8=True, metal_gdn=True)
+                c_both, _ = plan(budget, u8=True, metal_gdn=True, lean_swiglu=True)
+                self.assertLessEqual(c_sw, c_none)
+                self.assertLessEqual(c_gdn, c_none)
+                self.assertLessEqual(c_both, c_sw)
+                self.assertLessEqual(c_both, c_gdn)
+                self.assertLess(c_both, c_none)
+
+                # BF16 saved-activation stacking stays strictly <= FP32 and <= pure-torch BF16.
+                c_bf_torch, _ = plan(budget, u8=True, bf16_saved_acts=True)
+                c_bf_metal, _ = plan(budget, u8=True, bf16_saved_acts=True, metal_gdn=True, lean_swiglu=True)
+                self.assertLessEqual(c_bf_metal, c_both)
+                self.assertLessEqual(c_bf_metal, c_bf_torch)
+
+        # Monotonic with budget across all Metal/BF16 combinations.
+        budgets = [b / 2.0 for b in range(20, 97)]
+        for u8 in (True, False):
+            for bf16 in (False, True):
+                for mg in (False, True):
+                    for ls in (False, True):
+                        prev = 28
+                        for budget in budgets:
+                            ck, loss_ck = plan(
+                                budget, u8=u8, bf16_saved_acts=bf16, metal_gdn=mg, lean_swiglu=ls,
+                            )
+                            self.assertTrue(loss_ck)
+                            self.assertLessEqual(ck, prev)
+                            prev = ck
+
+        # Non-MPS (CUDA/ROCm) and 2-byte activation plans ignore Metal kernel flags.
+        self.assertEqual(
+            plan(30.0, u8=True, act_bytes=2, is_mps=False, metal_gdn=True, lean_swiglu=True),
+            plan(30.0, u8=True, act_bytes=2, is_mps=False),
+        )
+        self.assertEqual(
+            plan(30.0, u8=True, act_bytes=2, is_mps=True, metal_gdn=True, lean_swiglu=True),
+            plan(30.0, u8=True, act_bytes=2, is_mps=True),
+        )
+
+    def test_crowd_v17_wires_metal_flags_into_mps_planner_and_honors_env_disable(self):
+        cfg = _small_v17_cfg(
+            dim=192, nHeads=2, nKvHeads=2, headDim=96, mlpHidden=256,
+            deltanetChunkSize=64, maxSeqLen=64,
+        )
+        fake_mps = type("_FakeMpsDev", (), {"type": "mps"})()
+
+        def run_build(env_overrides, *, dev=fake_mps, bn="MPS", dn_kernel="torch",
+                      gdn_ok=True, sw_ok=True, plan_ret=(0, True)):
+            calls = []
+
+            def spy_plan(*args, **kwargs):
+                calls.append(dict(kwargs))
+                return plan_ret
+
+            with mock.patch.object(C.crowd_v17.deltanet_metal, "_GDN_METAL_OK", gdn_ok), \
+                 mock.patch.object(C.crowd_v17.swiglu_metal, "_SWIGLU_METAL_OK", sw_ok), \
+                 mock.patch.dict(os.environ, env_overrides, clear=False), \
+                 mock.patch.object(C.crowd_v17, "_v17_initial_ckpt_plan", side_effect=spy_plan), \
+                 mock.patch.object(C.crowd_v17.CrowdV17, "_place_modules"), \
+                 mock.patch.object(C.crowd_v17, "_v17_build_rope_tables",
+                                   return_value=(torch.ones(64, 48), torch.zeros(64, 48))):
+                model = C.crowd_v17.CrowdV17(
+                    bn, dev, model_cfg=cfg, gpu_layers=9, sl=64, deltanet_kernel=dn_kernel,
+                )
+            return model, calls
+
+        # Both Metal kernels available and enabled -> passed as True; ckpt=0 skips bf16_saved_acts.
+        m, calls = run_build({"CROWDGPT_GDN_METAL": "1", "CROWDGPT_LEAN_SWIGLU_METAL": "1", "CROWDGPT_BF16_SAVED_ACTS": "auto"})
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0]["metal_gdn"])
+        self.assertTrue(calls[0]["lean_swiglu"])
+        self.assertFalse(m.bf16_saved_acts)
+
+        # Env disables independently flip each planner flag off (including on the bf16 re-plan call).
+        _, calls_no_gdn = run_build(
+            {"CROWDGPT_GDN_METAL": "0", "CROWDGPT_LEAN_SWIGLU_METAL": "1", "CROWDGPT_BF16_SAVED_ACTS": "auto"},
+            plan_ret=(4, True),
+        )
+        self.assertEqual(len(calls_no_gdn), 2)
+        for kw in calls_no_gdn:
+            self.assertFalse(kw["metal_gdn"])
+            self.assertTrue(kw["lean_swiglu"])
+
+        _, calls_no_sw = run_build(
+            {"CROWDGPT_GDN_METAL": "1", "CROWDGPT_LEAN_SWIGLU_METAL": "0", "CROWDGPT_BF16_SAVED_ACTS": "auto"},
+            plan_ret=(4, True),
+        )
+        for kw in calls_no_sw:
+            self.assertTrue(kw["metal_gdn"])
+            self.assertFalse(kw["lean_swiglu"])
+
+        # Strict fla cohort or CPU/non-MPS backend never claims Metal planner credits.
+        _, calls_fla = run_build({"CROWDGPT_GDN_METAL": "1", "CROWDGPT_LEAN_SWIGLU_METAL": "1"}, dn_kernel="fla")
+        self.assertFalse(calls_fla[0]["metal_gdn"])
+        self.assertTrue(calls_fla[0]["lean_swiglu"])
+
+        _, calls_cpu = run_build(
+            {"CROWDGPT_GDN_METAL": "1", "CROWDGPT_LEAN_SWIGLU_METAL": "1"},
+            dev=torch.device("cpu"), bn="CPU",
+        )
+        self.assertFalse(calls_cpu[0]["metal_gdn"])
+        self.assertFalse(calls_cpu[0]["lean_swiglu"])
+
     def test_v17_fla_requires_triton_3_3_and_blackwell_3_7_1(self):
         fake_dev = type("_FakeCudaDev", (), {"type": "cuda"})()
         cases = [

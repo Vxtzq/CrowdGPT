@@ -31,6 +31,8 @@ def wait_for_round(srv, h, se, emit, stop_after=None):
                     if round_number != last_cutoff_round:
                         emit("log", f"Round {round_number} reached the upload cutoff. Waiting for the next round.")
                         last_cutoff_round = round_number
+                if getattr(getattr(emit, "__self__", None), "_lab", None):
+                    emit('lab_cooldown', {})
                 emit('status', 'waiting'); show_wait()
                 for _ in range(30):
                     if se.is_set() or (stop_after is not None and stop_after.is_set()): hide(); return None

@@ -2,6 +2,7 @@
 
     python -m unittest discover -s tests -p test_update_refusals.py -v
 """
+import datetime
 import hashlib
 import unittest
 from unittest import mock
@@ -69,6 +70,12 @@ class ReadingTheManifest(_Case):
         with self._read(), self.assertNoLogs("client", level="WARNING"):
             self.assertEqual(client._fetch_remote_version()[0], "99.0")
         self.assertEqual(client._LAST_REFUSAL, "")
+
+    def test_an_expired_key_is_ignored(self):
+        expired = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=1)
+        with mock.patch.object(client, "UPDATE_PUBKEY_EXPIRES", {release_signing.PUBLIC_KEY: expired}):
+            with self._read():
+                self.assertRefused(client._fetch_remote_version, "signature")
 
     def test_the_network_being_down_is_not_a_refusal(self):
         def down(*a, **k): raise ConnectionError("network unreachable")

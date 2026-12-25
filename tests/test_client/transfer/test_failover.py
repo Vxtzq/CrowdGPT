@@ -132,12 +132,13 @@ class GetFailover(unittest.TestCase):
             calls.append(url)
             raise OSError("refused")
 
-        with _env(B), mock.patch.object(client.time, "sleep"), \
+        with _env(B), mock.patch.object(client.time, "sleep") as sleep, \
              mock.patch.object(client.requests, "get", side_effect=fake_get):
             with self.assertRaises(RuntimeError) as cm:
                 client.transport._get_with_failover(A, "/fl/round_status", retries=2)
         self.assertIn("/fl/round_status", str(cm.exception))
         self.assertEqual(calls, [f"{A}/fl/round_status", f"{B}/fl/round_status"])
+        self.assertEqual(sleep.call_count, 1, "must not sleep after the final failed attempt")
 
     def test_stop_already_set_never_requests(self):
         stop = threading.Event()
@@ -255,6 +256,49 @@ class CallersUseFailover(unittest.TestCase):
         b_call = next(kwargs for url, kwargs in calls
                       if url.startswith(B) and "/fl/heartbeat" in url)
         self.assertEqual(b_call["params"], {"taskId": "task-9"})
+
+    def test_heartbeat_round_status_moves_off_a_dead_primary(self):
+        stop = threading.Event()
+        events = _Events()
+        hb = client.heartbeat.HeartbeatManager(A, {}, 1, stop, events)
+        calls = []
+
+        def fake_get(url, **kwargs):
+            calls.append(url)
+            if url.startswith(A):
+                raise OSError("connection refused")
+            if "/fl/heartbeat" in url:
+                return _Reply(200, {"status": "ok"})
+            hb.shutdown.set()
+            return _Reply(200, {**ROUND_OK, "current_round": 2})
+
+        with _env(B), mock.patch.object(client.time, "sleep"), \
+             mock.patch.object(client.requests, "get", side_effect=fake_get):
+            hb._r()
+
+        self.assertTrue(hb.should_stop())
+        self.assertIn(f"{B}/fl/round_status", calls)
+
+    def test_heartbeat_blocked_reason_lookup_moves_off_a_dead_primary(self):
+        stop = threading.Event()
+        events = _Events()
+        hb = client.heartbeat.HeartbeatManager(A, {}, 1, stop, events)
+        calls = []
+
+        def fake_get(url, **kwargs):
+            calls.append(url)
+            if url.startswith(A) or url.startswith(B):
+                raise OSError("connection refused")
+            if "/fl/heartbeat" in url:
+                return _Reply(200, {"status": "blocked"})
+            return _Reply(403, {"detail": "subnet temporarily blacklisted"})
+
+        with _env(B, C), mock.patch.object(client.time, "sleep"), \
+             mock.patch.object(client.requests, "get", side_effect=fake_get):
+            hb._r()
+
+        self.assertIn(f"{C}/fl/round_status", calls)
+        self.assertIn("subnet temporarily blacklisted", hb.rejected or "")
 
     def test_post_rotates_on_a_failed_attempt(self):
         calls = []

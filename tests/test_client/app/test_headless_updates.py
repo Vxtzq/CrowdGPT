@@ -117,5 +117,54 @@ class Refused426(unittest.TestCase):
         self.assertIn("426", client.tui._HEADLESS_EXIT_MESSAGES[7])
 
 
+class EarlyExitUploadDrain(unittest.TestCase):
+    """Headless early exits inside the round loop must still drain an in-flight upload."""
+
+    def _run_early_exit(self, round_exc, *, setup_side_effect=None, low_vram_ok=False):
+        joins = []
+        args = argparse.Namespace(
+            password=None, token="t", anon=False, user=None, backend="cpu",
+            vram_gb=None, no_tokenizer=True, dry_run=False, rounds=0,
+            no_update=True, server="http://x", debug=False,
+        )
+        bs = client.backend_setup
+        setup_fn = setup_side_effect if setup_side_effect is not None else (lambda *a: None)
+        with mock.patch.object(bs, "_do_backend_setup", side_effect=setup_fn), \
+             mock.patch.object(bs, "_gpu_preflight", lambda *a: True), \
+             mock.patch.object(client.vram_budget, "apply_vram_override", lambda *a: None), \
+             mock.patch.object(client.headless, "_install_stop_signal_handlers", lambda *a: None), \
+             mock.patch.object(client.low_vram, "_low_vram_fallback_ok", lambda: low_vram_ok), \
+             mock.patch.object(client.upload, "_join_upload", lambda se=None, timeout=None: joins.append(timeout)), \
+             mock.patch.object(client.rounds, "run_single_round_wrapper", side_effect=round_exc):
+            rc = client.headless._run_headless(args, lambda *a: None)
+        return rc, joins
+
+    def test_auth_rejected_drains_upload(self):
+        rc, joins = self._run_early_exit(client.errors.AuthRejected("expired"))
+        self.assertEqual(rc, 2)
+        self.assertEqual(joins, [None])
+
+    def test_arch_incompatible_drains_upload(self):
+        rc, joins = self._run_early_exit(client.errors.ArchIncompatible("mismatch"))
+        self.assertEqual(rc, 6)
+        self.assertEqual(joins, [None])
+
+    def test_low_vram_fallback_setup_failure_drains_upload(self):
+        calls = []
+
+        def setup(*_a):
+            calls.append(1)
+            if len(calls) > 1:
+                raise RuntimeError("fallback setup failed")
+
+        rc, joins = self._run_early_exit(
+            client.errors.CohortMemoryAbort("oom"),
+            setup_side_effect=setup,
+            low_vram_ok=True,
+        )
+        self.assertEqual(rc, 3)
+        self.assertEqual(joins, [None])
+
+
 if __name__ == "__main__":
     unittest.main()

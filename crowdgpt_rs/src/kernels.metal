@@ -139,92 +139,90 @@ kernel void k_embed_bwd(device const float* dx [[buffer(0)]], device float* gwte
 // ---------------------------------------------------------------------------
 // RoPE and layout transforms
 // ---------------------------------------------------------------------------
-kernel void k_rope_fwd(device float* out [[buffer(0)]], device const float* in [[buffer(1)]], device const float* cos_tab [[buffer(2)]], device const float* sin_tab [[buffer(3)]], constant int& B [[buffer(4)]], constant int& T [[buffer(5)]], constant int& H [[buffer(6)]], constant int& Dh [[buffer(7)]], constant int& rnd [[buffer(8)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]]) {
+kernel void k_rope_fwd(device float* out [[buffer(0)]], device const float* in [[buffer(1)]], device const float* cos_tab [[buffer(2)]], device const float* sin_tab [[buffer(3)]], constant int& B [[buffer(4)]], constant int& T [[buffer(5)]], constant int& H [[buffer(6)]], constant int& Dh [[buffer(7)]], constant int& rnd [[buffer(8)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]], uint lsz [[threads_per_threadgroup]]) {
     int row = (int)tg;
-    int d = (int)lid;
-    if (d >= Dh) return;
     int bt = row / H, h = row - bt * H;
     int b = bt / T, t = bt - b * T;
     device const float* src = in + (int64_t)row * Dh;
-    float v = src[d];
     int hlf = Dh >> 1;
-    float other = (d < hlf) ? src[d + hlf] : src[d - hlf];
-    if (rnd) { v = bf16_rne(v); other = bf16_rne(other); }
-    float rot = (d < hlf) ? -other : other;
-    float c = cos_tab[t * Dh + d], s = sin_tab[t * Dh + d];
-    int64_t o = (((int64_t)b * H + h) * T + t) * Dh + d;
-    float y = v * c + rot * s;
-    out[o] = rnd ? bf16_rne(y) : y;
+    for (int d = (int)lid; d < Dh; d += (int)lsz) {
+        float v = src[d];
+        float other = (d < hlf) ? src[d + hlf] : src[d - hlf];
+        if (rnd) { v = bf16_rne(v); other = bf16_rne(other); }
+        float rot = (d < hlf) ? -other : other;
+        float c = cos_tab[t * Dh + d], s = sin_tab[t * Dh + d];
+        int64_t o = (((int64_t)b * H + h) * T + t) * Dh + d;
+        float y = v * c + rot * s;
+        out[o] = rnd ? bf16_rne(y) : y;
+    }
 }
-kernel void k_rope_bwd_flat(device float* out [[buffer(0)]], device const float* grad_in [[buffer(1)]], device const float* cos_tab [[buffer(2)]], device const float* sin_tab [[buffer(3)]], constant int& B [[buffer(4)]], constant int& T [[buffer(5)]], constant int& H [[buffer(6)]], constant int& Dh [[buffer(7)]], constant int& rnd [[buffer(8)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]]) {
+kernel void k_rope_bwd_flat(device float* out [[buffer(0)]], device const float* grad_in [[buffer(1)]], device const float* cos_tab [[buffer(2)]], device const float* sin_tab [[buffer(3)]], constant int& B [[buffer(4)]], constant int& T [[buffer(5)]], constant int& H [[buffer(6)]], constant int& Dh [[buffer(7)]], constant int& rnd [[buffer(8)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]], uint lsz [[threads_per_threadgroup]]) {
     int row = (int)tg;
-    int d = (int)lid;
-    if (d >= Dh) return;
     int bt = row / H, h = row - bt * H;
     int b = bt / T, t = bt - b * T;
     device const float* g = grad_in + (((int64_t)b * H + h) * T + t) * Dh;
     int hlf = Dh >> 1;
-    float v = g[d];
-    float other = (d < hlf) ? g[d + hlf] : g[d - hlf];
-    if (rnd) { v = bf16_rne(v); other = bf16_rne(other); }
-    float rot = (d < hlf) ? -other : other;
-    float c = cos_tab[t * Dh + d], s = sin_tab[t * Dh + d];
-    out[(int64_t)row * Dh + d] = v * c - rot * s;
+    for (int d = (int)lid; d < Dh; d += (int)lsz) {
+        float v = g[d];
+        float other = (d < hlf) ? g[d + hlf] : g[d - hlf];
+        if (rnd) { v = bf16_rne(v); other = bf16_rne(other); }
+        float rot = (d < hlf) ? -other : other;
+        float c = cos_tab[t * Dh + d], s = sin_tab[t * Dh + d];
+        out[(int64_t)row * Dh + d] = v * c - rot * s;
+    }
 }
-kernel void k_kv_expand(device float* out [[buffer(0)]], device const float* in [[buffer(1)]], constant int& B [[buffer(2)]], constant int& T [[buffer(3)]], constant int& Nkv [[buffer(4)]], constant int& H [[buffer(5)]], constant int& Dh [[buffer(6)]], constant int& nrep [[buffer(7)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]]) {
+kernel void k_kv_expand(device float* out [[buffer(0)]], device const float* in [[buffer(1)]], constant int& B [[buffer(2)]], constant int& T [[buffer(3)]], constant int& Nkv [[buffer(4)]], constant int& H [[buffer(5)]], constant int& Dh [[buffer(6)]], constant int& nrep [[buffer(7)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]], uint lsz [[threads_per_threadgroup]]) {
     int row = (int)tg;
-    int d = (int)lid;
-    if (d >= Dh) return;
     int bt = row / H, h = row - bt * H;
     int b = bt / T, t = bt - b * T;
     int g = h / nrep;
-    int64_t src = (((int64_t)b * Nkv + g) * T + t) * Dh + d;
-    out[(((int64_t)b * H + h) * T + t) * Dh + d] = in[src];
+    int64_t sbase = (((int64_t)b * Nkv + g) * T + t) * Dh;
+    int64_t dbase = (((int64_t)b * H + h) * T + t) * Dh;
+    for (int d = (int)lid; d < Dh; d += (int)lsz) out[dbase + d] = in[sbase + d];
 }
-kernel void k_expand_flat(device float* out [[buffer(0)]], device const float* in [[buffer(1)]], constant int& B [[buffer(2)]], constant int& T [[buffer(3)]], constant int& Nkv [[buffer(4)]], constant int& H [[buffer(5)]], constant int& Dh [[buffer(6)]], constant int& nrep [[buffer(7)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]]) {
+kernel void k_expand_flat(device float* out [[buffer(0)]], device const float* in [[buffer(1)]], constant int& B [[buffer(2)]], constant int& T [[buffer(3)]], constant int& Nkv [[buffer(4)]], constant int& H [[buffer(5)]], constant int& Dh [[buffer(6)]], constant int& nrep [[buffer(7)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]], uint lsz [[threads_per_threadgroup]]) {
     int row = (int)tg;
-    int d = (int)lid;
-    if (d >= Dh) return;
     int bt = row / H, h = row - bt * H;
     int b = bt / T, t = bt - b * T;
     int g = h / nrep;
-    int64_t src = (((int64_t)b * T + t) * Nkv + g) * Dh + d;
-    out[(((int64_t)b * H + h) * T + t) * Dh + d] = in[src];
+    int64_t sbase = (((int64_t)b * T + t) * Nkv + g) * Dh;
+    int64_t dbase = (((int64_t)b * H + h) * T + t) * Dh;
+    for (int d = (int)lid; d < Dh; d += (int)lsz) out[dbase + d] = in[sbase + d];
 }
-kernel void k_k_reduce_rope_bwd_flat(device float* out [[buffer(0)]], device const float* grad_in [[buffer(1)]], device const float* cos_tab [[buffer(2)]], device const float* sin_tab [[buffer(3)]], constant int& B [[buffer(4)]], constant int& T [[buffer(5)]], constant int& Nkv [[buffer(6)]], constant int& H [[buffer(7)]], constant int& Dh [[buffer(8)]], constant int& nrep [[buffer(9)]], constant int& rnd [[buffer(10)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]]) {
+kernel void k_k_reduce_rope_bwd_flat(device float* out [[buffer(0)]], device const float* grad_in [[buffer(1)]], device const float* cos_tab [[buffer(2)]], device const float* sin_tab [[buffer(3)]], constant int& B [[buffer(4)]], constant int& T [[buffer(5)]], constant int& Nkv [[buffer(6)]], constant int& H [[buffer(7)]], constant int& Dh [[buffer(8)]], constant int& nrep [[buffer(9)]], constant int& rnd [[buffer(10)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]], uint lsz [[threads_per_threadgroup]]) {
     int row = (int)tg;
-    int d = (int)lid;
-    if (d >= Dh) return;
     int bt = row / Nkv, g = row - bt * Nkv;
     int b = bt / T, t = bt - b * T;
     int hlf = Dh >> 1;
-    int dp = (d < hlf) ? d + hlf : d - hlf;
-    float acc = 0.f, accp = 0.f;
-    for (int r = 0; r < nrep; r++) {
-        int h = g * nrep + r;
-        device const float* p = grad_in + (((int64_t)b * H + h) * T + t) * Dh;
-        float vd = p[d], vp = p[dp];
-        if (rnd) { vd = bf16_rne(vd); vp = bf16_rne(vp); }
-        acc += vd;
-        accp += vp;
+    for (int d = (int)lid; d < Dh; d += (int)lsz) {
+        int dp = (d < hlf) ? d + hlf : d - hlf;
+        float acc = 0.f, accp = 0.f;
+        for (int r = 0; r < nrep; r++) {
+            int h = g * nrep + r;
+            device const float* p = grad_in + (((int64_t)b * H + h) * T + t) * Dh;
+            float vd = p[d], vp = p[dp];
+            if (rnd) { vd = bf16_rne(vd); vp = bf16_rne(vp); }
+            acc += vd;
+            accp += vp;
+        }
+        float rot = (d < hlf) ? -accp : accp;
+        float c = cos_tab[t * Dh + d], s = sin_tab[t * Dh + d];
+        out[(int64_t)row * Dh + d] = acc * c - rot * s;
     }
-    float rot = (d < hlf) ? -accp : accp;
-    float c = cos_tab[t * Dh + d], s = sin_tab[t * Dh + d];
-    out[(int64_t)row * Dh + d] = acc * c - rot * s;
 }
-kernel void k_v_reduce_flat(device float* out [[buffer(0)]], device const float* grad_in [[buffer(1)]], constant int& B [[buffer(2)]], constant int& T [[buffer(3)]], constant int& Nkv [[buffer(4)]], constant int& H [[buffer(5)]], constant int& Dh [[buffer(6)]], constant int& nrep [[buffer(7)]], constant int& rnd [[buffer(8)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]]) {
+kernel void k_v_reduce_flat(device float* out [[buffer(0)]], device const float* grad_in [[buffer(1)]], constant int& B [[buffer(2)]], constant int& T [[buffer(3)]], constant int& Nkv [[buffer(4)]], constant int& H [[buffer(5)]], constant int& Dh [[buffer(6)]], constant int& nrep [[buffer(7)]], constant int& rnd [[buffer(8)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]], uint lsz [[threads_per_threadgroup]]) {
     int row = (int)tg;
-    int d = (int)lid;
-    if (d >= Dh) return;
     int bt = row / Nkv, g = row - bt * Nkv;
     int b = bt / T, t = bt - b * T;
-    float acc = 0.f;
-    for (int r = 0; r < nrep; r++) {
-        int h = g * nrep + r;
-        float v = grad_in[(((int64_t)b * H + h) * T + t) * Dh + d];
-        acc += rnd ? bf16_rne(v) : v;
+    for (int d = (int)lid; d < Dh; d += (int)lsz) {
+        float acc = 0.f;
+        for (int r = 0; r < nrep; r++) {
+            int h = g * nrep + r;
+            float v = grad_in[(((int64_t)b * H + h) * T + t) * Dh + d];
+            acc += rnd ? bf16_rne(v) : v;
+        }
+        out[(int64_t)row * Dh + d] = acc;
     }
-    out[(int64_t)row * Dh + d] = acc;
 }
 kernel void k_oh_to_flat(device float* out [[buffer(0)]], device const float* in [[buffer(1)]], constant int& B [[buffer(2)]], constant int& T [[buffer(3)]], constant int& H [[buffer(4)]], constant int& Dh [[buffer(5)]], constant int& rnd [[buffer(6)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]], uint lsz [[threads_per_threadgroup]]) {
     int row = (int)tg;
@@ -364,16 +362,21 @@ kernel void k_softmax_causal_bwd(device float* dp [[buffer(0)]], device const fl
 // SwiGLU
 // ---------------------------------------------------------------------------
 kernel void k_swiglu_fwd(device float* out [[buffer(0)]], device const float* w1 [[buffer(1)]], device const float* w2 [[buffer(2)]], constant int64_t& n [[buffer(3)]], constant int& bf16 [[buffer(4)]], uint gid [[thread_position_in_grid]], uint gsz [[threads_per_grid]]) {
+    const bool rin = (bf16 & 2) != 0;
     for (int64_t i = gid; i < n; i += gsz) {
-        float a = w1[i];
+        float a = rin ? bf16_rne(w1[i]) : w1[i];
+        float b = rin ? bf16_rne(w2[i]) : w2[i];
         float s = a / (1.f + exp(-a));
-        if (bf16) { s = bf16_rne(s); out[i] = bf16_rne(s * w2[i]); }
-        else out[i] = s * w2[i];
+        if (bf16) { s = bf16_rne(s); out[i] = bf16_rne(s * b); }
+        else out[i] = s * b;
     }
 }
 kernel void k_swiglu_bwd(device float* w1_io [[buffer(0)]], device float* w2_io [[buffer(1)]], device const float* da [[buffer(2)]], constant int64_t& n [[buffer(3)]], constant int& bf16 [[buffer(4)]], uint gid [[thread_position_in_grid]], uint gsz [[threads_per_grid]]) {
+    const bool rin = (bf16 & 2) != 0, rda = (bf16 & 4) != 0;
     for (int64_t i = gid; i < n; i += gsz) {
-        float x = w1_io[i], y = w2_io[i], g = da[i];
+        float x = rin ? bf16_rne(w1_io[i]) : w1_io[i];
+        float y = rin ? bf16_rne(w2_io[i]) : w2_io[i];
+        float g = rda ? bf16_rne(da[i]) : da[i];
         float sig = 1.f / (1.f + exp(-x));
         float s = x * sig;
         float ds = sig * (1.f + x * (1.f - sig));
@@ -534,31 +537,33 @@ kernel void k_rope_interleaved_fwd(device float* out [[buffer(0)]], device const
     int row = (int)tg;
     int bt = row / H, h = row - bt * H;
     int b = bt / T, t = bt - b * T;
-    device const float* src = in + (int64_t)row * Dh;
-    int half = Dh >> 1;
-    for (int j = (int)lid; j < half; j += (int)lsz) {
+    int hlf = Dh >> 1;
+    int64_t base = (((int64_t)b * H + h) * T + t) * Dh;
+    device const float* src = in + base;
+    device float* dst = out + base;
+    for (int j = (int)lid; j < hlf; j += (int)lsz) {
         float x1 = src[2 * j], x2 = src[2 * j + 1];
         if (rnd) { x1 = bf16_rne(x1); x2 = bf16_rne(x2); }
-        float c = cos_tab[t * half + j], s = sin_tab[t * half + j];
+        float c = cos_tab[t * hlf + j], s = sin_tab[t * hlf + j];
         if (rnd) { c = bf16_rne(c); s = bf16_rne(s); }
         float y1 = rnd ? bf16_rne(x1 * c) - bf16_rne(x2 * s) : x1 * c - x2 * s;
         float y2 = rnd ? bf16_rne(x1 * s) + bf16_rne(x2 * c) : x1 * s + x2 * c;
-        int64_t o = (((int64_t)b * H + h) * T + t) * Dh;
-        out[o + 2 * j] = rnd ? bf16_rne(y1) : y1;
-        out[o + 2 * j + 1] = rnd ? bf16_rne(y2) : y2;
+        dst[2 * j] = rnd ? bf16_rne(y1) : y1;
+        dst[2 * j + 1] = rnd ? bf16_rne(y2) : y2;
     }
 }
 kernel void k_rope_interleaved_bwd_flat(device float* out [[buffer(0)]], device const float* grad_in [[buffer(1)]], device const float* cos_tab [[buffer(2)]], device const float* sin_tab [[buffer(3)]], constant int& B [[buffer(4)]], constant int& T [[buffer(5)]], constant int& H [[buffer(6)]], constant int& Dh [[buffer(7)]], constant int& rnd [[buffer(8)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]], uint lsz [[threads_per_threadgroup]]) {
     int row = (int)tg;
     int bt = row / H, h = row - bt * H;
     int b = bt / T, t = bt - b * T;
-    device const float* g = grad_in + (((int64_t)b * H + h) * T + t) * Dh;
-    int half = Dh >> 1;
-    device float* dst = out + (int64_t)row * Dh;
-    for (int j = (int)lid; j < half; j += (int)lsz) {
+    int hlf = Dh >> 1;
+    int64_t base = (((int64_t)b * H + h) * T + t) * Dh;
+    device const float* g = grad_in + base;
+    device float* dst = out + base;
+    for (int j = (int)lid; j < hlf; j += (int)lsz) {
         float g1 = g[2 * j], g2 = g[2 * j + 1];
         if (rnd) { g1 = bf16_rne(g1); g2 = bf16_rne(g2); }
-        float c = cos_tab[t * half + j], s = sin_tab[t * half + j];
+        float c = cos_tab[t * hlf + j], s = sin_tab[t * hlf + j];
         if (rnd) { c = bf16_rne(c); s = bf16_rne(s); }
         dst[2 * j] = rnd ? bf16_rne(bf16_rne(g1 * c) + bf16_rne(g2 * s)) : g1 * c + g2 * s;
         dst[2 * j + 1] = rnd ? bf16_rne(bf16_rne(g2 * c) - bf16_rne(g1 * s)) : -g1 * s + g2 * c;
@@ -897,10 +902,10 @@ kernel void k_reduce_heads_hm(device float* out [[buffer(0)]], device const floa
     }
 }
 kernel void k_make_rope_tables(device float* cos_tab [[buffer(0)]], device float* sin_tab [[buffer(1)]], constant int& T [[buffer(2)]], constant int& Dh [[buffer(3)]], constant float& base [[buffer(4)]], uint gid [[thread_position_in_grid]], uint gsz [[threads_per_grid]]) {
-    int half = Dh >> 1;
-    int total = T * half;
+    int hlf = Dh >> 1;
+    int total = T * hlf;
     for (int idx = (int)gid; idx < total; idx += (int)gsz) {
-        int t = idx / half, j = idx - t * half;
+        int t = idx / hlf, j = idx - t * hlf;
         float inv = 1.f / pow(base, (float)(2 * j) / (float)Dh);
         float e = (float)t * inv;
         cos_tab[idx] = cos(e);
@@ -1064,22 +1069,18 @@ kernel void k_dn_qscaled_grad(device float* dqn [[buffer(0)]], device float* dgc
     dgcum[(int64_t)m * CS + r] += dot * eg;
 }
 
-kernel void k_dn_kdecay_grad_plain(device float* dk [[buffer(0)]], device const float* dKd [[buffer(1)]], device const float* g_cum [[buffer(2)]], device const float* kd_exp [[buffer(3)]], device const float* kd_flag [[buffer(4)]], device float* dG_add [[buffer(5)]], constant int& M [[buffer(6)]], constant int& CS [[buffer(7)]], constant int& HD [[buffer(8)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]]) {
+kernel void k_dn_kdecay_grad_plain(device float* dk [[buffer(0)]], device const float* dKd [[buffer(1)]], device const float* g_cum [[buffer(2)]], device const float* kd_exp [[buffer(3)]], device const float* kd_flag [[buffer(4)]], device float* dG_add [[buffer(5)]], constant int& M [[buffer(6)]], constant int& CS [[buffer(7)]], constant int& HD [[buffer(8)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]], uint lsz [[threads_per_threadgroup]]) {
     int m = (int)tg;
     if (m >= M) return;
     int64_t mbase = (int64_t)m * CS * HD;
     for (int r = 0; r < CS; r++) {
         float eg = kd_exp[(int64_t)m * CS + r];
         float flag = kd_flag[(int64_t)m * CS + r];
-        float dot = 0.f;
-        for (int d = (int)lid; d < HD; d += 64) {
+        for (int d = (int)lid; d < HD; d += (int)lsz) {
             int64_t p = mbase + (int64_t)r * HD + d;
             dk[p] += dKd[p] * eg;
-            dot += dKd[p] * g_cum[mbase + (int64_t)r * HD + d] * eg;
         }
-        // single-thread reduction to avoid full block_sum in a loop: use atomic in dG per row
         if (lid == 0) {
-            // slow but simple: recompute dot serially
             float s = 0.f;
             for (int d2 = 0; d2 < HD; d2++) { int64_t p = mbase + (int64_t)r * HD + d2; s += dKd[p] * g_cum[mbase + (int64_t)r * HD + d2] * eg; }
             dG_add[(int64_t)m * CS + r] -= s * flag;
@@ -1154,9 +1155,9 @@ kernel void k_dn_cdec_dot(device float* out [[buffer(0)]], device const float* a
     s = block_sum(s, sh, lid, lsz);
     if (lid == 0) out[bb] = s;
 }
-kernel void k_dn_add_last(device float* dgcum [[buffer(0)]], device const float* vals [[buffer(1)]], constant int& c [[buffer(2)]], constant int& nchunk [[buffer(3)]], constant int& bh [[buffer(4)]], constant int& CS [[buffer(5)]], uint tg [[threadgroup_position_in_grid]]) {
+kernel void k_dn_add_last(device float* dgcum [[buffer(0)]], device const float* vals [[buffer(1)]], constant int& c [[buffer(2)]], constant int& nchunk [[buffer(3)]], constant int& bh [[buffer(4)]], constant int& CS [[buffer(5)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]]) {
     int b = (int)tg;
-    if (b >= bh) return;
+    if (b >= bh || lid != 0) return;
     dgcum[((int64_t)c * bh + b) * CS + CS - 1] += vals[b];
 }
 kernel void k_dn_state_update_strided(device float* out [[buffer(0)]], device const float* gs_o [[buffer(1)]], device const float* prev [[buffer(2)]], device const float* cdecay [[buffer(3)]], constant int& batch [[buffer(4)]], constant int& hd2 [[buffer(5)]], constant int64_t& bstride [[buffer(6)]], constant int& cstride [[buffer(7)]], uint gid [[thread_position_in_grid]], uint gsz [[threads_per_grid]]) {
@@ -1193,7 +1194,7 @@ kernel void k_zero_chunk_tail(device float* dgcum [[buffer(0)]], constant int& M
     dgcum[(int64_t)m * CS + CS - 1] = 0.f;
 }
 
-kernel void k_dn_rhs_bwd(device float* dk [[buffer(0)]], device float* dv [[buffer(1)]], device float* dbeta [[buffer(2)]], device float* dgcum [[buffer(3)]], device const float* d_rhsw [[buffer(4)]], device const float* d_rhsu [[buffer(5)]], device const float* k_c [[buffer(6)]], device const float* v_c [[buffer(7)]], device const float* gcum [[buffer(8)]], device const float* bt [[buffer(9)]], constant int& B [[buffer(10)]], constant int& CS [[buffer(11)]], constant int& HD [[buffer(12)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]]) {
+kernel void k_dn_rhs_bwd(device float* dk [[buffer(0)]], device float* dv [[buffer(1)]], device float* dbeta [[buffer(2)]], device float* dgcum [[buffer(3)]], device const float* d_rhsw [[buffer(4)]], device const float* d_rhsu [[buffer(5)]], device const float* k_c [[buffer(6)]], device const float* v_c [[buffer(7)]], device const float* gcum [[buffer(8)]], device const float* bt [[buffer(9)]], constant int& B [[buffer(10)]], constant int& CS [[buffer(11)]], constant int& HD [[buffer(12)]], uint tg [[threadgroup_position_in_grid]], uint lid [[thread_position_in_threadgroup]], uint lsz [[threads_per_threadgroup]]) {
     int b = (int)tg;
     if (b >= B) return;
     int64_t base = (int64_t)b * CS * HD;
@@ -1201,22 +1202,12 @@ kernel void k_dn_rhs_bwd(device float* dk [[buffer(0)]], device float* dv [[buff
     for (int r = 0; r < CS; r++) {
         float btv = bt[rb + r];
         float eg = exp(gcum[rb + r]);
-        float sb = 0.f, sg = 0.f;
-        for (int d = (int)lid; d < HD; d += 64) {
+        for (int d = (int)lid; d < HD; d += (int)lsz) {
             int64_t p = base + (int64_t)r * HD + d;
-            float kw = k_c[p], vv = v_c[p];
             float drw = d_rhsw[p], dru = d_rhsu[p];
             dv[p] += dru * btv;
             dk[p] += drw * btv * eg;
-            sb += drw * eg * kw + dru * vv;
-            sg += drw * btv * eg * kw;
         }
-        if (lid == 0) {
-            // serial recompute is too expensive; use threadgroup reduction instead:
-            dbeta[rb + r] += 0.f;
-        }
-        // reduction across threads using shared
-        // (implemented via block_sum below in a simpler single-thread fallback)
         if (lid == 0) {
             float sb2 = 0.f, sg2 = 0.f;
             for (int d = 0; d < HD; d++) {
