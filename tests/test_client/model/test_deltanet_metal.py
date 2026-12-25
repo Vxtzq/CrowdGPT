@@ -65,6 +65,24 @@ class DeltaNetMetalGuardTest(unittest.TestCase):
                 h = mock.Mock(device=mock.Mock(type="mps"), dtype=dtype, shape=shape)
                 self.assertFalse(deltanet_metal.can_use(h, cs, hd, eps, w), (shape, dtype, cs, hd, eps))
 
+    def test_can_plan_matches_runtime_guards(self):
+        cfg = {"useDeltanet": True, "deltanetChunkSize": 64, "headDim": 96, "rmsNormEps": 1e-6}
+        with mock.patch.object(deltanet_metal, "_GDN_METAL_OK", True), \
+             mock.patch.dict(os.environ, {"CROWDGPT_GDN_METAL": "1"}):
+            self.assertTrue(deltanet_metal.can_plan(cfg, 4096, 4, is_mps=True))
+            self.assertFalse(deltanet_metal.can_plan(cfg, 4096, 4, is_mps=False))
+            self.assertFalse(deltanet_metal.can_plan(cfg, 4096, 2, is_mps=True))
+            self.assertFalse(deltanet_metal.can_plan(cfg, 96, 4, is_mps=True))
+            self.assertFalse(deltanet_metal.can_plan(cfg, 32, 4, is_mps=True))
+            self.assertFalse(deltanet_metal.can_plan({**cfg, "useDeltanet": False}, 4096, 4, is_mps=True))
+            self.assertFalse(deltanet_metal.can_plan({**cfg, "headDim": 64}, 4096, 4, is_mps=True))
+            self.assertFalse(deltanet_metal.can_plan({**cfg, "deltanetChunkSize": 32}, 4096, 4, is_mps=True))
+            self.assertFalse(deltanet_metal.can_plan({**cfg, "rmsNormEps": 1e-5}, 4096, 4, is_mps=True))
+            with mock.patch.dict(os.environ, {"CROWDGPT_GDN_METAL": "0"}):
+                self.assertFalse(deltanet_metal.can_plan(cfg, 4096, 4, is_mps=True))
+        with mock.patch.object(deltanet_metal, "_GDN_METAL_OK", False):
+            self.assertFalse(deltanet_metal.can_plan(cfg, 4096, 4, is_mps=True))
+
 
 @_ON_MPS
 class DeltaNetMetalMpsTest(unittest.TestCase):

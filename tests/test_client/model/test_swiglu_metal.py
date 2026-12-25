@@ -56,6 +56,20 @@ class SwiGLUMetalGuardTest(unittest.TestCase):
                 self.assertFalse(swiglu_metal.can_use(h, down_odd))
                 self.assertFalse(swiglu_metal.can_use(h, down_wrap))
 
+    def test_can_plan_matches_runtime_guards(self):
+        cfg = {"mlpHidden": 4352}
+        with mock.patch.object(swiglu_metal, "_SWIGLU_METAL_OK", True), \
+             mock.patch.dict(os.environ, {"CROWDGPT_LEAN_SWIGLU_METAL": "1"}):
+            self.assertTrue(swiglu_metal.can_plan(cfg, 4, is_mps=True))
+            self.assertFalse(swiglu_metal.can_plan(cfg, 4, is_mps=False))
+            self.assertFalse(swiglu_metal.can_plan(cfg, 2, is_mps=True))
+            self.assertFalse(swiglu_metal.can_plan({"mlpHidden": 126}, 4, is_mps=True))
+            self.assertFalse(swiglu_metal.can_plan({"mlpHidden": 0}, 4, is_mps=True))
+            with mock.patch.dict(os.environ, {"CROWDGPT_LEAN_SWIGLU_METAL": "0"}):
+                self.assertFalse(swiglu_metal.can_plan(cfg, 4, is_mps=True))
+        with mock.patch.object(swiglu_metal, "_SWIGLU_METAL_OK", False):
+            self.assertFalse(swiglu_metal.can_plan(cfg, 4, is_mps=True))
+
 
 @_ON_MPS
 class SwiGLUMetalMpsTest(unittest.TestCase):
