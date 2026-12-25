@@ -4,6 +4,24 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.54 - 2026-12-25
+
+### Changed
+- SENECA Lab now reuses a saved GPU profile or runs one short check before Async. Choose Direct to skip benchmarks or Optimise to compare settings. The lab skips the FP32 test once a BF16 profile works (#497).
+- SENECA Lab can now repeat Async sessions with your permission or stop after uploading the current block. It remembers your startup choice, estimates remaining GPU time and shows verification progress as you train (#498).
+- SENECA Lab uses simpler labels and removes the centred dots between results and progress details (#500).
+- A temporary release signing key is accepted for updates until 1 January 2027 (#503).
+
+### Fixed
+- In-flight delta uploads are now drained before headless early-exit aborts and UI watchdog restarts, avoiding lost work when a round has already finished (#483).
+- Heartbeat round-status polling now uses orchestrator failover when the primary coordinator is unreachable, and failover loops no longer sleep after the final failed attempt (#485).
+- Profiler section stack and fact updates are now synchronised under the profiler lock, and unexpected sampling errors no longer stop the background sampler thread (#486).
+- Cohort head pre-degradation is now re-evaluated after optimizer offload is enabled, so CUDA cards that fit the pool batch size with offloaded optimizer state keep the head on GPU and run parallel cohort batches instead of falling back to serial single-row execution (#489).
+- The training progress bar keeps its remaining-time label readable when less than a minute is left, including when the bar is narrow (#502).
+
+### Security
+- Downloaded model weights are now always checked against their published SHA-256 before they are used (#501).
+
 ## 4.53 - 2026-12-25
 
 ### New
