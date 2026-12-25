@@ -329,7 +329,6 @@ const lb = $('#lb'); if (lb && window.PEOPLE) {
   for (const i of $$('#period input')) i.onchange = () => { period = i.value; size = 15; list() }
   for (const i of $$('#measure input')) i.onchange = () => { measure = i.value; size = 15; pickMeasure(); list() }
   who.oninput = () => { size = 15; list() }; more.onclick = () => { size += 50; list() }; more.hidden = true; say.textContent = tr('Loading the list'); pickMeasure()
-  $('#coders').replaceChildren(...P.code.map(n => el('li', {}, el('a', { href: 'https://github.com/' + encodeURIComponent(n), textContent: n, target: '_blank', rel: 'noopener' }))))
   const row = u => [u.username, u.tokens ?? u.totalTokens, u.submissions ?? u.contributions, u.power ? 1 : 0], get = async p => { const r = await fetch(API + p, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(r.status); return r.json() }
   Promise.all([get('/api/leaderboard/daily?days=1&limit=1000'), get('/api/leaderboard/daily?days=7&limit=1000'), get('/api/leaderboard')]).then(([a, b, c]) => { P.day = a.leaderboard.map(row); P.week = b.leaderboard.map(row); P.all = c.map(row).sort((x, y) => y[1] - x[1]) }).catch(e => console.info('Showing the saved list:', e.message)).finally(() => { ready = true; list() })
   // speed per person from the public log: tokens a second of each result, from its pool's start to its
@@ -348,6 +347,7 @@ const lb = $('#lb'); if (lb && window.PEOPLE) {
     for (const [u, a] of got) speeds[u] = [Math.round(a.reduce((s, x) => s + x, 0) / a.length), a.length]
   }).catch(() => {}).finally(() => { speedReady = true; if (measure === 'speed') list() })
 }
+{ const box = $('#coders'); if (box && window.PEOPLE) box.replaceChildren(...window.PEOPLE.code.map(n => el('li', {}, el('a', { href: 'https://github.com/' + encodeURIComponent(n), textContent: n, target: '_blank', rel: 'noopener' })))) }
 
 // ---- giving text: sent only from the real address, never from a draft
 const give = $('#give'); if (give) {
@@ -384,7 +384,7 @@ const news = $('.news'); if (news) {
 { const on = $('.side [aria-current]'), box = on?.closest('.side'); if (box && box.scrollHeight > box.clientHeight) box.scrollTop += on.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3 }
 
 // ---- addresses of the previous site
-if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'status/', contributors: 'status/', leaderboard: 'status/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to + 'index.html') }
+if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'status/', contributors: 'people/', leaderboard: 'leaderboard/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to + 'index.html') }
 // ---- languages: the menu opens under its button, and a choice made there is kept for the next pages (see the start of each page)
 const pick = $('.lang-open'); if (pick) {
   const box = $('#langs'); box.addEventListener('beforetoggle', e => { if (e.newState !== 'open') return; const b = pick.getBoundingClientRect(); box.style.top = b.bottom + 6 + 'px'; box.style.right = root.clientWidth - b.right + 'px' })
