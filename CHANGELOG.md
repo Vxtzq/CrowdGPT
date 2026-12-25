@@ -4,6 +4,16 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.55 - 2026-12-25
+
+### Changed
+- Fresh installations with NVIDIA GPUs of compute capability 8.0 or newer and driver 580 or newer now use the cu130 PyTorch wheel index on Windows and Linux. Existing installations and older or mixed-GPU setups stay on cu124 (#481).
+- Crowd-v1.7's Apple Silicon memory planner now accounts for the activations saved by the Metal Gated DeltaNet and lean SwiGLU kernels. Macs with 24-64 GB of unified memory checkpoint fewer layers automatically, allowing 48 GB and 64 GB machines to train faster without sacrificing memory headroom (#499).
+
+### Fixed
+- Fixed `crowdgpt-rs` on Apple Silicon Macs where Metal shader compilation failed at startup and `--check` always rejected the GPU. Crowd-v1.7 RoPE layout and Metal buffer handling were also corrected so `rs-metal` matches PyTorch numerically and runs across long sessions (#506).
+- Training with crowdgpt-rs in the Linux window no longer loses VRAM to the dashboard, preventing the Rust trainer from running out of memory after a few steps. The current-task loss chart now restarts after a failed attempt instead of mixing retries (#507).
+
 ## 4.54 - 2026-12-25
 
 ### Changed
