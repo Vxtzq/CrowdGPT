@@ -42,6 +42,10 @@ def _hf_head_identity(url):
         return cid, (int(sz) if sz and str(sz).isdigit() else None)
     except Exception: return None, None
 
+def _etag_sha256(cid):
+    """The X-Linked-Etag Hugging Face sends for an LFS file is its SHA-256. Any other ETag is not."""
+    return cid.lower() if cid and re.fullmatch(r"[0-9A-Fa-f]{64}", cid) else None
+
 def _weight_blob_path(role, cid, size, revision):
     d = storage.CHECKPOINT_DIR / "hf_weights" / "blobs"; d.mkdir(parents=True, exist_ok=True)
     key = cid or ("rev-" + re.sub(r"[^0-9A-Za-z]", "", str(revision or "main"))[:40])
@@ -74,7 +78,8 @@ def fetch_weights_from_hf(md, se, emit):
     engram_url = engram_info.get("url") or f"{config.MODELDATA_ENDPOINT}/{repo_id}/resolve/{revision}/engram_bf16.safetensors"
     _require_hf_url(model_url, "model_bf16.safetensors")
     if need_engram: _require_hf_url(engram_url, "engram_bf16.safetensors")
-    # SHA-256 published by the coordinator (from the HF LFS listing); None/absent -> not verified
+    # SHA-256 published by the coordinator (from the HF LFS listing). When it sends none, the
+    # X-Linked-Etag of the file is that same hash. A download with neither is never used.
     expected_sha = {"model": (model_info.get("sha256") or "").lower() or None,
                     "engram": (engram_info.get("sha256") or "").lower() or None}
     jobs = []     # (role, url, path, size, label, cached)
@@ -90,18 +95,20 @@ def fetch_weights_from_hf(md, se, emit):
         cached = path.exists() and ((size is not None and path.stat().st_size == int(size)) or (size is None and path.stat().st_size > 10_000_000))
         jobs.append((role, url, path, size, label, cached, cid))
     need = [j for j in jobs if not j[5]]
+    for role, url, path, size, label, cached, cid in need:
+        if not (expected_sha.get(role) or _etag_sha256(cid)):
+            raise RuntimeError(f"{label}: no SHA-256 to check a download against, so it was not downloaded")
     if need:
         emit("status", "downloading"); emit("overlay_show", {"title_key": "dl_weights", "indeterminate": False})
         emit("log", f"Downloading {', '.join(j[4] for j in need)} from Hugging Face...")
         for role, url, path, size, label, cached, cid in need:
             download._download_file_with_progress(url, path, emit, se, expected_size=size, label=label)
-            want = expected_sha.get(role)
-            if want:
-                got = transport._sha256_file(path)
-                if got != str(want).lower():
-                    try: path.unlink()
-                    except OSError: pass
-                    raise RuntimeError(f"{label} SHA-256 mismatch: expected {want}, got {got}")
+            want = expected_sha.get(role) or _etag_sha256(cid)
+            got = transport._sha256_file(path)
+            if got != want:
+                try: path.unlink()
+                except OSError: pass
+                raise RuntimeError(f"{label} SHA-256 mismatch: expected {want}, got {got}")
     hits = sum(1 for j in jobs if j[5])
     emit("log", f"Weight cache: {hits}/{len(jobs)} hit ({100 * hits // max(1, len(jobs))}%)")
     for role, url, path, size, label, cached, cid in jobs:
@@ -145,7 +152,12 @@ def prefetch_latest_hf_weights(se=None, emit=None, repo_id=None, need_engram=Non
             cid, size = _hf_head_identity(url)
             path = _weight_blob_path(role, cid, size, revision)
             if path.exists() and (size is None or path.stat().st_size == int(size)): continue
+            want = _etag_sha256(cid)
+            if not want: continue   # a file kept here counts as cached later, so only a checked one is kept
             download._download_file_with_progress(url, path, emit or (lambda *a, **k: None), se,
                                          expected_size=size, label=fn)
+            if transport._sha256_file(path) != want:
+                try: path.unlink()
+                except OSError: pass
     except Exception as e:
         log.debug(f"prefetch skipped: {e}")
