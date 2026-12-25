@@ -4,6 +4,12 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.52 - 2026-12-25
+
+### New
+- SENECA Lab offers two optional desktop tests. Speed recommends a local GPU profile. Async submits complete SPK3 and Q4 updates to a separate lab model. A second GPU checks each update before it can be applied. The client checks FLA and Triton and asks before installing separate dependencies (#488).
+- The Windows and Linux installer can now download the SENECA test launcher in advance. You can untick the box to download it when you first use the lab. Tests and result sharing remain optional (#492).
+
 ## 4.51 - 2026-12-24
 
 ### New
