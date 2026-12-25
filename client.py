@@ -124,7 +124,7 @@ os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:False")
 # asked for. One worker still answers any lazy compile; the other 31 are pure overhead.
 os.environ.setdefault("TORCHINDUCTOR_COMPILE_THREADS", "1")
 
-import sys, io, re, base64, hashlib, logging, shutil, subprocess, time
+import sys, io, re, base64, datetime, hashlib, logging, shutil, subprocess, time
 _DOCTOR_ONLY = __name__ == "__main__" and "--doctor" in sys.argv[1:]
 if _DOCTOR_ONLY:
     sys.dont_write_bytecode = True
@@ -151,9 +151,14 @@ VERSION_SIG_URL = VERSION_URL + ".sig"
 UPDATE_PUBKEYS = [
     "rVmzV5syTbiv3okEACObqUyZDNa1S5iWZHKpTJJs8kc=",
     "ZF5A5Wt9+Gwib8hlPYH0Uqxk+gdhmMadETKy+60NT5A=",
+    "gkFAgImPNQ8FZqzsZKaPncdUpfmmsmxEpeaip9pThus=",
 ]
 
 _ED_P = 2 ** 255 - 19
+# Temporary 7-day release key created on 2026-12-25; ignored once this UTC instant passes.
+UPDATE_PUBKEY_EXPIRES = {
+    "gkFAgImPNQ8FZqzsZKaPncdUpfmmsmxEpeaip9pThus=": datetime.datetime(2027, 1, 1, 20, 2, 49, tzinfo=datetime.timezone.utc),
+}
 _ED_L = 2 ** 252 + 27742317777372353535851937790883648493
 _ED_D = (-121665 * pow(121666, _ED_P - 2, _ED_P)) % _ED_P
 _ED_I = pow(2, (_ED_P - 1) // 4, _ED_P)
@@ -241,7 +246,10 @@ def _parse_version(v):
 def _verify_manifest(manifest_bytes, sig_text, pubkeys=None):
     try: sig = base64.b64decode(str(sig_text).strip(), validate=True)
     except Exception: return False
+    now = datetime.datetime.now(datetime.timezone.utc)
     for k in (UPDATE_PUBKEYS if pubkeys is None else pubkeys):
+        exp = UPDATE_PUBKEY_EXPIRES.get(k)
+        if exp is not None and now >= exp: continue
         try:
             if ed25519_verify(base64.b64decode(k), manifest_bytes, sig): return True
         except Exception: continue
