@@ -279,8 +279,15 @@ class BoardTests(unittest.TestCase):
 
     def test_you_outside_the_top_come_separately(self):
         b = cd.build_board(self.ROWS, "u17", "tokens", "submissions", top=5)
-        self.assertEqual(b["me"], {"r": 18, "name": "u17", "tokens": 983, "n": 13, "me": True})
+        self.assertEqual(b["me"], {"r": 18, "name": "u17", "tokens": 983, "n": 13, "me": True, "power": False})
         self.assertEqual(b["of"], 30)
+
+    def test_power_users_are_flagged_both_in_the_top_and_apart(self):
+        rows = [{"username": "a", "tokens": 100, "submissions": 1},
+                {"username": "p", "tokens": 50, "submissions": 1, "power": True}]
+        b = cd.build_board(rows, "p", "tokens", "submissions", top=1)
+        self.assertFalse(b["rows"][0]["power"])
+        self.assertEqual(b["me"], {"r": 2, "name": "p", "tokens": 50, "n": 1, "me": True, "power": True})
 
     def test_no_rows(self):
         self.assertIsNone(cd.build_board(None, "me", "tokens", "submissions"))
@@ -879,11 +886,11 @@ class PollTests(unittest.TestCase):
         dash.poll()
         snap = dash.snapshot()
         self.assertEqual([r["name"] for r in snap["board"]["today"]["rows"]], ["a", "me"])
-        self.assertEqual(snap["board"]["all"]["rows"][0], {"r": 1, "name": "me", "tokens": 5000, "n": 93, "me": True})
+        self.assertEqual(snap["board"]["all"]["rows"][0], {"r": 1, "name": "me", "tokens": 5000, "n": 93, "me": True, "power": False})
         # the website's Weekly tab: the last 7 days from the same endpoint
         week = dict(snap["board"]["week"]["rows"][0])
         rate = week.pop("rate")
-        self.assertEqual(week, {"r": 1, "name": "me", "tokens": 3000, "n": 30, "me": True})
+        self.assertEqual(week, {"r": 1, "name": "me", "tokens": 3000, "n": 30, "me": True, "power": False})
         self.assertAlmostEqual(rate, 3000 / cd.period_seconds("week", dash.week_at), places=6)
         self.assertEqual(snap["board"]["week"]["total"]["tokens"], 5000)
         self.assertEqual([r["round"] for r in snap["rounds"]], [10, 11])
