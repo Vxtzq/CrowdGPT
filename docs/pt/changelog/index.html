@@ -30,7 +30,7 @@
 <section class="rel rel-next" aria-labelledby="next">
 <h2 id="next"><span class="rel-num">Próxima versão</span><span class="rel-badge upcoming">Ainda não publicada</span><a class="anchor" href="#next" aria-label="Ligação para a versão Próxima versão">#</a></h2>
 <h3 class="rel-kind">Alterado</h3>
-<ul lang="en"><li>Fresh installations with NVIDIA GPUs of compute capability 8.0 or newer and driver 580 or newer now use the cu130 PyTorch wheel index on Windows and Linux. Existing installations and older or mixed-GPU setups stay on cu124 (<a href="https://github.com/Vxtzq/CrowdGPT/pull/481">481</a>).</li></ul>
+<ul lang="en"><li>Fresh installations with NVIDIA GPUs of compute capability 8.0 or newer and driver 580 or newer now use the cu130 PyTorch wheel index on Windows and Linux. Existing installations and older or mixed-GPU setups stay on cu124 (<a href="https://github.com/Vxtzq/CrowdGPT/pull/481">481</a>).</li><li>Crowd-v1.7’s Apple Silicon memory planner now accounts for the activations saved by the Metal Gated DeltaNet and lean SwiGLU kernels. Macs with 24-64 GB of unified memory checkpoint fewer layers automatically, allowing 48 GB and 64 GB machines to train faster without sacrificing memory headroom (<a href="https://github.com/Vxtzq/CrowdGPT/pull/499">499</a>).</li></ul>
 <h3 class="rel-kind">Corrigido</h3>
 <ul lang="en"><li>Fixed <code>crowdgpt-rs</code> on Apple Silicon Macs where Metal shader compilation failed at startup and <code>--check</code> always rejected the GPU. Crowd-v1.7 RoPE layout and Metal buffer handling were also corrected so <code>rs-metal</code> matches PyTorch numerically and runs across long sessions (<a href="https://github.com/Vxtzq/CrowdGPT/pull/506">506</a>).</li></ul>
 </section>
