@@ -85,6 +85,8 @@ def _close_after_upload(api, window):
         window.destroy()
 
     def on_closing():
+        if getattr(api, "_lab", None):
+            api._lab.abort(closing=True)
         if closing.is_set() or not upload._upload_active():
             return True
         closing.set()
@@ -117,6 +119,7 @@ def run_gui(args):
             pass
     hw_warmup._load_hw_cache()
     api = jsapi.Api()
+    api._lab = jsapi.lab.Lab(api)
     api.server_url = args.server
     api.no_update = bool(args.no_update)
     api.no_tokenizer = bool(getattr(args, "no_tokenizer", False))   # callers may pass a partial namespace
@@ -174,5 +177,8 @@ def run_gui(args):
     try: window.events.closing += _close_after_upload(api, window)
     except AttributeError: pass                # a pywebview without the event closes at once, as before
     try: webviewlib.webview.start(debug=False, **icon_kwargs)
-    finally: dash_glue._dash_stop(api)            # the window is gone: stop both the overview dash and GPU box
+    finally:
+        if getattr(api, "_lab", None):
+            api._lab.abort(closing=True)
+        dash_glue._dash_stop(api)            # the window is gone: stop both the overview dash and GPU box
     return 0

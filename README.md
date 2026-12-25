@@ -42,7 +42,7 @@ Crowd-v1.7 has about 1.01B parameters: a 661M-parameter core and a 350M-paramete
 
 <p align="center">
   <img
-    src="./docs/benchmarks/benchv16.webp"
+    src="./docs/benchmarks/benchv17.webp"
     alt="Crowd-v1.6 benchmark results"
     width="100%"
     style="width: 100%; max-width: 100%; height: auto; display: block; border-radius: 12px;"
@@ -141,6 +141,11 @@ crowdgpt --headless --anon            # trains without an account
 crowdgpt --web --no-browser           # dashboard on http://127.0.0.1:8765
 ```
 
+For **SENECA Lab** in a browser, run `crowdgpt --web --no-browser --web-auth token`
+and open the private link printed at startup. After login, choose **SENECA Lab**
+to run Speed or Async on the client machine. [Web UI settings](DOCKER.md#seneca-lab)
+explain when the tab appears.
+
 | Option | Environment variable | Effect |
 |---|---|---|
 | `--user NAME --password ...` | `CROWDGPT_PASSWORD`, `CROWDGPT_TOKEN` | Credentials for a headless run; prefer the password prompt of `--login` |
@@ -153,6 +158,23 @@ crowdgpt --web --no-browser           # dashboard on http://127.0.0.1:8765
 | `--doctor` | | Read-only check of the install, hardware and network; `--json` for a report |
 
 `crowdgpt --help` lists every option. The rest are described on [Command line](https://crowdgpt.net/docs/command-line/), [Environment variables](https://crowdgpt.net/docs/environment-variables/) and [Several GPUs](https://crowdgpt.net/docs/several-gpus/).
+
+### Full SENECA benchmark
+
+In **SENECA Lab → Speed**, tick **Include the full benchmark**. Leaving this
+off keeps the short Speed test local. The client fetches the verified test
+package automatically and asks before installing optional dependencies.
+
+After calibration, the 24 and 600 microstep runs each start from the same
+checkpoint. The 600 microstep stage allows up to three hours per attempt.
+Check the monthly limit in **Options** before starting. Setup and transfers
+count towards it. If interrupted, select the same option again to retry the
+unfinished stage. A new run after submission gets a separate receipt.
+
+The full test asks for consent to send measurements and two compressed
+updates (around 170 MB) to SENECA for private comparison against the R9700.
+It can send limited diagnostics if a stage fails. It does not update the
+community model or publish the results.
 
 ### Updates
 
@@ -195,6 +217,12 @@ A release bumps `CLIENT_VERSION` in `client.py`, re-signs `docs/version.txt` wit
 ## Contributing
 
 Pull requests are welcome; [Contribute code](https://crowdgpt.net/docs/contribute-code/) describes the layout and the checks. A change that people will notice brings a short note in `changes/next/` ([changes/README.md](./changes/README.md)), which goes into [CHANGELOG.md](./CHANGELOG.md) and the [changelog page](https://www.crowdgpt.net/changelog/) when the next version is signed. Training data is added through pull requests as described in [docs/DATA.md](./docs/DATA.md). Report bugs with the issue template, including the client version and `logs/client.log`. Report security problems through GitHub's private vulnerability reporting, not in public issues. Questions go to [Discord](https://discord.gg/2Shwqj3Xpx).
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+Official Windows installer executables are built automatically on GitHub-hosted runners from `main` in this repository and signed through SignPath. See [docs/CODE_SIGNING_POLICY.md](./docs/CODE_SIGNING_POLICY.md) for team roles, build provenance, and privacy details.
 
 ## License
 

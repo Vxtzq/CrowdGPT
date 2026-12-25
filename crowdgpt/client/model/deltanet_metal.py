@@ -1508,11 +1508,35 @@ except Exception as _gdn_exc:  # pragma: no cover - old torch or registration cl
     _GDN_METAL_OK = False
 
 
+def _env_disabled():
+    return os.environ.get("CROWDGPT_GDN_METAL", "1").strip().lower() in ("0", "false", "no")
+
+
+def can_plan(cfg, sl, act_bytes, *, is_mps=True):
+    """True when the custom Metal Gated DeltaNet kernel will cover a planned MPS run."""
+    if not is_mps or not _GDN_METAL_OK or int(act_bytes or 0) != 4 or _env_disabled():
+        return False
+    if not isinstance(cfg, dict) or not bool(cfg.get("useDeltanet", True)):
+        return False
+    try:
+        cs = int(cfg.get("deltanetChunkSize", 64))
+        hd = int(cfg.get("headDim", 96))
+        eps = float(cfg.get("rmsNormEps", 1e-6))
+        seq_len = int(sl)
+    except (TypeError, ValueError):
+        return False
+    return (
+        cs == 64
+        and hd == 96
+        and abs(eps - 1e-6) < 1e-12
+        and seq_len >= 64
+        and seq_len % 64 == 0
+    )
+
+
 def can_use(h, chunk_size, head_dim, rms_eps, o_norm_w):
     """True when the custom Metal Gated DeltaNet kernel covers this call."""
-    if not _GDN_METAL_OK:
-        return False
-    if os.environ.get("CROWDGPT_GDN_METAL", "1").strip().lower() in ("0", "false", "no"):
+    if not _GDN_METAL_OK or _env_disabled():
         return False
     return (
         h.device.type == "mps"

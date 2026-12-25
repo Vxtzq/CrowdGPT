@@ -894,7 +894,8 @@ def _v17_count_eff_blocks(cfg, n_eff):
 
 def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, engram_on_gpu,
                            bs, sl, u8, act_bytes, offload, budget_gb, deltanet_kernel=None,
-                           *, is_mps=False, bf16_saved_acts=False):
+                           *, is_mps=False, bf16_saved_acts=False,
+                           metal_gdn=False, lean_swiglu=False):
     """Budget-aware DeltaNet-first selective activation checkpointing plan for CrowdV17.
 
     Returns ``(ckpt_blocks, use_loss_ckpt)`` where ``ckpt_blocks`` in ``[0, n_eff]`` is how
@@ -924,24 +925,36 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
             n_dn, n_attn = _v17_count_eff_blocks(cfg, n_eff)
             hybrid = n_dn > 0
             fused_dn = (attn_cd == 2 and deltanet_kernel == "fla")
+            use_metal_gdn = bool(metal_gdn and hybrid and not fused_dn and attn_cd == 4)
+            use_lean_swiglu = bool(lean_swiglu and attn_cd == 4)
             dn_cd = attn_cd if (not hybrid or fused_dn) else max(attn_cd, 4)
             res_cd = max(attn_cd, dn_cd) if hybrid else attn_cd
 
             attn_block_bytes = bs * sl * (10 * d + 2 * h_mlp) * attn_cd
             dn_block_bytes = bs * sl * (10 * d + 2 * h_mlp) * dn_cd
-            # Measured on M1 Max 661M fp32 (bs=2, sl=4096): compiled Attention saves ~0.79 GiB/blk
-            # (~1.1x), compiled torch DeltaNet ~1.64 GiB/blk (~2.2x), eager ~2.2 GiB/blk (~3.0x).
-            per_attn_block = int(1.5 * attn_block_bytes)
-            per_dn_block = int((2.5 if fused_dn else 3.2) * dn_block_bytes)
+            # Measured on M1 Max 661M fp32 (bs=2, sl=4096, block_bytes=0.734 GiB):
+            # - Pure-PyTorch compiled Attention saves ~0.786 GiB/blk (1.07x -> 1.50x),
+            #   compiled torch DeltaNet ~1.634 GiB/blk (2.23x -> 3.20x).
+            # - Activation-lean Metal SwiGLU (swiglu_metal) omits silu(g)*u (-0.133 GiB/blk
+            #   compiled, -0.266 GiB eager -> -0.25x credit on both block types: 1.25x Attn).
+            # - Custom Metal Gated DeltaNet (deltanet_metal) cuts saved DeltaNet tensors by
+            #   ~0.52 GiB/blk (~1.11 GiB std SwiGLU -> 2.15x; ~0.98 GiB w/ lean SwiGLU -> 1.90x),
+            #   preserving ~1.41-1.44x headroom above measured peak in every configuration.
+            swiglu_credit = 0.25 if use_lean_swiglu else 0.0
+            per_attn_block = int((1.5 - swiglu_credit) * attn_block_bytes)
+            if fused_dn:
+                per_dn_block = int(2.5 * dn_block_bytes)
+            else:
+                per_dn_block = int(((2.15 if use_metal_gdn else 3.2) - swiglu_credit) * dn_block_bytes)
             if bf16_saved_acts and attn_cd == 4:
                 # Measured on M1 Max 661M fp32 (bs=2, sl=4096) with BF16 saved-activation
-                # compression on un-checkpointed blocks: compiled Attention drops
-                # 0.786 -> 0.432 GiB/blk (0.55x) and compiled torch DeltaNet drops
-                # 1.634 -> 1.113 GiB/blk (0.68x). Factors 0.60 / 0.72 keep >= 1.5x
-                # headroom above measured peak; residual chain & FP32 workspace stay unchanged.
+                # compression on un-checkpointed blocks: Attention compresses to ~0.55-0.56x
+                # (0.60x budgeted), pure-PyTorch DeltaNet to 0.68x (0.72x budgeted), and
+                # deltanet_metal to 0.50x (contiguous >=4 MiB saved tensors -> 0.60x budgeted).
+                # Residual chain & FP32 workspace stay unchanged.
                 per_attn_block = int(per_attn_block * 0.60)
                 if not fused_dn:
-                    per_dn_block = int(per_dn_block * 0.72)
+                    per_dn_block = int(per_dn_block * (0.60 if use_metal_gdn else 0.72))
             ce_chunk = min(bs * sl, max(32, int(cfg.get("chunkedCeTokens", 1024) or 1024)))
             head_bytes = 2 * ce_chunk * vocab * 4 + vocab * d * attn_cd
             base_bytes = (
@@ -952,7 +965,7 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
             )
             spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
             ws_block_bytes = dn_block_bytes if hybrid else attn_block_bytes
-            spare -= 2 * int((3.0 if (not hybrid or fused_dn) else 4.0) * ws_block_bytes)
+            spare -= 2 * int((3.0 if (not hybrid or fused_dn or use_metal_gdn) else 4.0) * ws_block_bytes)
             if spare <= 0:
                 return n_eff, True
 
@@ -1096,6 +1109,11 @@ class CrowdV17(nn.Module):
         if planned_dn == "auto":
             planned_dn = "fla" if (planned_act_bytes == 2 and _v17_fla_compatible_for_device(device)) else "torch"
         is_mps = (device is not None and device.type == "mps")
+        use_metal_gdn = (
+            self.deltanet_kernel != "fla"
+            and deltanet_metal.can_plan(cfg, sl, planned_act_bytes, is_mps=is_mps)
+        )
+        use_lean_swiglu = swiglu_metal.can_plan(cfg, planned_act_bytes, is_mps=is_mps)
         self._allow_bf16_saved_acts = saved_act_compress.should_allow(
             device, planned_act_bytes, allow_bf16_saved_acts=allow_bf16_saved_acts,
         )
@@ -1107,6 +1125,8 @@ class CrowdV17(nn.Module):
             deltanet_kernel=planned_dn,
             is_mps=is_mps,
             bf16_saved_acts=False,
+            metal_gdn=use_metal_gdn,
+            lean_swiglu=use_lean_swiglu,
         )
         if self._allow_bf16_saved_acts and (saved_act_compress.env_mode() == "on" or fp32_ckpt > 0):
             bf16_ckpt, bf16_loss_ckpt = _v17_initial_ckpt_plan(
@@ -1117,6 +1137,8 @@ class CrowdV17(nn.Module):
                 deltanet_kernel=planned_dn,
                 is_mps=is_mps,
                 bf16_saved_acts=True,
+                metal_gdn=use_metal_gdn,
+                lean_swiglu=use_lean_swiglu,
             )
             if saved_act_compress.env_mode() == "on" or bf16_ckpt < fp32_ckpt:
                 self.bf16_saved_acts = True

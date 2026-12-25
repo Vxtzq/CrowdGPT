@@ -2,6 +2,7 @@
 import logging, os, sys, threading, time
 
 from crowdgpt.client.core import launcher
+from crowdgpt.client.transfer import upload
 
 log = logging.getLogger("client")
 
@@ -59,6 +60,9 @@ def _start_ui_health_watchdog(window, html_getter, api):
                         try: api.stop_event.set()
                         except Exception: pass
                         time.sleep(2.0)
+                        if upload._upload_active():
+                            log.info("[ui] waiting for in-flight upload to finish before restarting")
+                        upload._join_upload(getattr(api, "stop_event", None))
                         launcher._restart_self(resume_training=True)
                 api.emit('login_success', {'username': api.username or 'anonymous', 'autologin': True})
             try: api.get_backends()

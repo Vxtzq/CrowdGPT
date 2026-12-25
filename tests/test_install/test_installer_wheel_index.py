@@ -76,5 +76,81 @@ class FallbackUsesStagedVenvTest(unittest.TestCase):
             self.assertEqual(cmds, uv_cmds)
 
 
+class NvidiaSm80Cu130SelectionTest(unittest.TestCase):
+    def _make_api(self, os_name: str, arch: str = "x86_64"):
+        api = object.__new__(installer.InstallerAPI)
+        api.os_name = os_name
+        api.arch = arch
+        api.backend = None
+        api.torch_index = None
+        api.wheel_note = ""
+        api.log = lambda *a, **k: None
+        return api
+
+    def test_parse_compute_cap_majors(self):
+        self.assertEqual(installer._parse_compute_cap_majors("8.9\n"), [8])
+        self.assertEqual(installer._parse_compute_cap_majors("8.6\n8.9\n"), [8, 8])
+        self.assertEqual(installer._parse_compute_cap_majors("8.9\n6.1\n"), [8, 6])
+        self.assertEqual(installer._parse_compute_cap_majors("7.5\n"), [7])
+        self.assertEqual(installer._parse_compute_cap_majors("8.9\n[N/A]\n"), [])
+        self.assertEqual(installer._parse_compute_cap_majors(""), [])
+
+    def test_windows_sm80_plus_with_driver_580_selects_cu130(self):
+        cases = [
+            ("580.42", "NVIDIA GeForce RTX 4080", (0, "8.9\n"), "https://download.pytorch.org/whl/cu130"),
+            ("585.10", "NVIDIA GeForce RTX 3090\nNVIDIA GeForce RTX 4090", (0, "8.6\n8.9\n"), "https://download.pytorch.org/whl/cu130"),
+            ("575.64", "NVIDIA GeForce RTX 4080", (0, "8.9\n"), "https://download.pytorch.org/whl/cu124"),
+            ("580.42", "NVIDIA GeForce RTX 2080", (0, "7.5\n"), "https://download.pytorch.org/whl/cu124"),
+            ("580.42", "NVIDIA GeForce GTX 1080", (0, "6.1\n"), "https://download.pytorch.org/whl/cu124"),
+            ("580.42", "NVIDIA GeForce RTX 4080\nNVIDIA GeForce GTX 1080", (0, "8.9\n6.1\n"), "https://download.pytorch.org/whl/cu124"),
+            ("580.42", "NVIDIA GeForce RTX 4080", (1, ""), "https://download.pytorch.org/whl/cu124"),
+            ("580.42", "NVIDIA GeForce RTX 4080", (0, "8.9\n[N/A]\n"), "https://download.pytorch.org/whl/cu124"),
+        ]
+        for driver, gpu_name, cap_res, expected_index in cases:
+            with self.subTest(driver=driver, gpu=gpu_name, cap=cap_res):
+                api = self._make_api("Windows", "amd64")
+
+                def fake_capture(cmd):
+                    if "--query-gpu=driver_version" in cmd:
+                        return (0, driver + "\n")
+                    if "--query-gpu=name" in cmd:
+                        return (0, gpu_name + "\n")
+                    if "--query-gpu=compute_cap" in cmd:
+                        return cap_res
+                    raise AssertionError(f"unexpected cmd: {cmd}")
+
+                with mock.patch.object(api, "_find_nvidia_smi", return_value="nvidia-smi"), \
+                     mock.patch.object(installer, "run_capture", side_effect=fake_capture):
+                    self.assertTrue(api._detect_nvidia_windows())
+                self.assertEqual(api.backend, "nvidia")
+                self.assertEqual(api.torch_index, expected_index)
+
+    def test_linux_sm80_plus_with_driver_580_selects_cu130(self):
+        cases = [
+            ("580.42", (0, "8.9\n"), "https://download.pytorch.org/whl/cu130"),
+            ("580.42", (0, "8.0\n9.0\n"), "https://download.pytorch.org/whl/cu130"),
+            ("575.64", (0, "8.9\n"), "https://download.pytorch.org/whl/cu124"),
+            ("580.42", (0, "7.5\n"), "https://download.pytorch.org/whl/cu124"),
+            ("580.42", (0, "8.9\n7.5\n"), "https://download.pytorch.org/whl/cu124"),
+            ("580.42", (1, ""), "https://download.pytorch.org/whl/cu124"),
+        ]
+        for driver, cap_res, expected_index in cases:
+            with self.subTest(driver=driver, cap=cap_res):
+                api = self._make_api("Linux", "x86_64")
+
+                def fake_capture(cmd):
+                    if "--query-gpu=driver_version" in cmd:
+                        return (0, driver + "\n")
+                    if "--query-gpu=compute_cap" in cmd:
+                        return cap_res
+                    raise AssertionError(f"unexpected cmd: {cmd}")
+
+                with mock.patch.object(api, "_is_blackwell", return_value=False), \
+                     mock.patch.object(installer, "run_capture", side_effect=fake_capture):
+                    api._detect_nvidia(forced=False)
+                self.assertEqual(api.backend, "nvidia")
+                self.assertEqual(api.torch_index, expected_index)
+
+
 if __name__ == "__main__":
     unittest.main()

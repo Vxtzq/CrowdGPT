@@ -152,11 +152,26 @@ except Exception as _sw_exc:  # pragma: no cover - old torch or registration cla
     _SWIGLU_METAL_OK = False
 
 
+def _env_disabled():
+    return os.environ.get("CROWDGPT_LEAN_SWIGLU_METAL", "1").strip().lower() in ("0", "false", "no")
+
+
+def can_plan(cfg, act_bytes, *, is_mps=True):
+    """True when the activation-lean Metal SwiGLU+Down kernel will cover a planned MPS run."""
+    if not is_mps or not _SWIGLU_METAL_OK or int(act_bytes or 0) != 4 or _env_disabled():
+        return False
+    if not isinstance(cfg, dict):
+        return False
+    try:
+        h_mlp = int(cfg.get("mlpHidden", 4352))
+    except (TypeError, ValueError):
+        return False
+    return h_mlp >= 4 and h_mlp % 4 == 0
+
+
 def can_use(h, down_mod):
     """True when the activation-lean Metal SwiGLU+Down kernel covers ``(h, down_mod)``."""
-    if not _SWIGLU_METAL_OK:
-        return False
-    if os.environ.get("CROWDGPT_LEAN_SWIGLU_METAL", "1").strip().lower() in ("0", "false", "no"):
+    if not _SWIGLU_METAL_OK or _env_disabled():
         return False
     if type(down_mod) is not nn.Linear or down_mod.bias is not None:
         return False

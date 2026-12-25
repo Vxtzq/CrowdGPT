@@ -152,22 +152,31 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         if is_v17:
             batch_sizing._BS_STATE["declared_v17"] = int(_bs_est)
         batch_sizing._BS_STATE["downscales"] = 0
-        bs = _bs_est
-        predegrade = False
-        if cohort_mode and cc_bs and int(cc_bs) > 0:
-            predegrade = placement._cohort_predegrade(cc_bs, _bs_est)
-            if predegrade:
-                emit('log', f"[COHORT] target bs={cc_bs} exceeds local estimate (bs={_bs_est}); pre-degrading the head placement")
-            bs = int(cc_bs)
+        bs = int(cc_bs) if (cohort_mode and cc_bs and int(cc_bs) > 0) else _bs_est
 
         offload = offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit, model_cfg=model_cfg)
+
+        std_predegrade = False
+        predegrade = False
+        if cohort_mode and cc_bs and int(cc_bs) > 0:
+            std_predegrade = placement._cohort_predegrade(cc_bs, _bs_est)
+            predegrade = std_predegrade
+            if predegrade and offload:
+                _bs_est_offload = (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg, offload=True)
+                                   if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode, offload=True))
+                predegrade = placement._cohort_predegrade(cc_bs, _bs_est_offload)
+                if predegrade:
+                    emit('log', f"[COHORT] target bs={cc_bs} exceeds local estimate (bs={_bs_est_offload} with offload); pre-degrading the head placement")
+            elif predegrade:
+                emit('log', f"[COHORT] target bs={cc_bs} exceeds local estimate (bs={_bs_est}); pre-degrading the head placement")
 
         _allow_bf16_saved_acts = not (cohort_mode and cc_autocast == "fp32")
         with profiler.section("build"):
             model, bs = model_build.build_with_oom_retry(iw, ie, emit, bs, sl, _u8_override, _act_bytes_override,
                                                          predegrade, offload, cohort_mode, cc_bs, autocast=(ua, ad),
                                                          model_cfg=model_cfg, deltanet_kernel=cc_dn_kernel,
-                                                         allow_bf16_saved_acts=_allow_bf16_saved_acts)
+                                                         allow_bf16_saved_acts=_allow_bf16_saved_acts,
+                                                         fallback_predegrade=std_predegrade)
         if model is None: return
         # Host-RAM guard (dde7e3f; its call sites were lost in upstream's merge c78fea1). Release the
         # model-build transient (CPU-side construction copies freed by the device moves) before
@@ -234,7 +243,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 and as_ >= 2 and device_state.train_backend in ("CUDA", "ROCM", "XPU")):
             multi_runner = multigpu._MultiGpuMicrobatchRunner(
                 model, ladder, storage._MULTI_GPU_INDICES, device_state.train_backend, bs, sl,
-                _u8_override, _act_bytes_override, predegrade, emit,
+                _u8_override, _act_bytes_override,
+                predegrade if getattr(model, "optim_offload", False) else std_predegrade, emit,
             )
             if not multi_runner.active:
                 multi_runner.close(); multi_runner = None

@@ -4,6 +4,36 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.24 - 2026-12-25
+
+### New
+- Accounts with a long record of passed cross-checks are paired less often, down to a spot check on 10% of their tasks by default, and their solo tasks get cheap CPU checks. Existing accounts start with credit for the verified work they already did, and anonymous clients are always paired (#160).
+
+### Changed
+- A client that switches backend or loses a capability while it holds a task, such as moving from PyTorch CUDA to RS-CUDA, has that task released and is matched again. The coordinator used to keep handing it the same task it could not run (#164).
+
+### Fixed
+- The Krum distance sums sparse products in float64, the Engram tail reader checks the file size before it reads, and the solo check rejects non-finite base losses and margins and evaluates each candidate once (#147).
+
+### Security
+- Client addresses and delta file names are validated before they are used. Anonymous clients no longer show their address on the leaderboard or in proposals, rejected outliers never count toward the verified leaderboard or vote weight, and creating a proposal needs an account and is rate limited like voting (#159).
+- The evaluation service only reads checkpoints inside its allowed directories, checks the window count, and runs an evaluation off the event loop so `/health` keeps answering (#155).
+
+## 3.23 - 2026-12-24
+
+### Changed
+- docker-compose.yml caps what Docker keeps of the server's output at 5 files of 50 MB, like the server's own `server.log`. Docker kept all of it before, so a long-running container could fill the disk. It takes effect when the container is next recreated, as on any upgrade.
+
+## 3.22 - 2026-12-24
+
+### Fixed
+- The Docker build context now leaves out the server's state and secret files, such as `users.json`, the public log salt and its event logs, the leaderboard and dataset chunks, so `docker build` from a used working copy can't copy them into the image (#154).
+
+## 3.21 - 2026-12-24
+
+### Changed
+- The server is now an installable package in `src/crowdgpt_server`, started with the `crowdgpt-server` command. Checkpoints, accounts, logs and the rest of the state go in `CROWDGPT_HOME` when it is set, otherwise in the directory the server starts from, and no longer next to the source files. Docker needs no change. A systemd install has to follow the new upgrade steps in docs/DEPLOYMENT.md once (#108).
+
 ## 3.20 - 2026-12-23
 
 ### Changed

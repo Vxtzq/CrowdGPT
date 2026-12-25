@@ -43,7 +43,7 @@ class RenderHtmlTest(unittest.TestCase):
         self.assertNotIn("DirectML", html)
         self.assertNotIn("torch-directml", html)
         self.assertNotIn("window.pywebview.api.start_install();", html)
-        self.assertIn("window.pywebview.api.start_install(state.mode, LANG);", html)
+        self.assertIn("window.pywebview.api.start_install(state.mode, LANG, state.seneca);", html)
 
     def test_language_names_are_injected(self):
         html = installer._render_installer_html("", "", "ja")
@@ -51,10 +51,67 @@ class RenderHtmlTest(unittest.TestCase):
         self.assertIn("Deutsch", html)
 
 
+class SenecaInstallerTest(unittest.TestCase):
+    def test_only_visible_choice_can_enable_preload(self):
+        for supported in (True, False):
+            with mock.patch.object(installer, "_seneca_supported", return_value=supported):
+                html = installer._render_installer_html("", "", "en")
+                self.assertIn('id="install-seneca" checked', html)
+                self.assertEqual('class="seneca-option hidden"' in html, not supported)
+                self.assertIn("seneca.checked && seneca.getClientRects().length > 0", html)
+                for headless in (True, False):
+                    api = installer.InstallerAPI(".", None, False, False, headless)
+                    with mock.patch.object(installer.threading, "Thread"):
+                        api.start_install("full", "en", True)
+                        self.assertEqual(api._install_seneca, supported and not headless)
+                        api.start_install("flash", "en", "true")
+                        self.assertFalse(api._install_seneca)
+                        api.start_install("everything", "en")
+                        self.assertFalse(api._install_seneca)
+
+    def test_cache_failure_is_optional_but_cancel_is_respected(self):
+        api = installer.InstallerAPI(".", None, False, False, False)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        api.installed_app_dir = Path(temp.name)
+        api.installed_venv_py = Path("python")
+        api.subtitle = mock.Mock()
+        api.log = mock.Mock()
+        api.run = mock.Mock(side_effect=RuntimeError("offline"))
+        runner = api.installed_app_dir / "crowdgpt" / "client" / "app" / "lab_preload.py"
+        runner.parent.mkdir(parents=True)
+        runner.touch()
+        api._cache_seneca()
+        api.run.assert_not_called()
+        runner.with_name("lab_runner.py").touch()
+        api._cache_seneca()
+        api.run.assert_called_once_with(["python", "-I", "-B", str(runner), "--cache-only"])
+        self.assertIn("retry", api.log.call_args.args[0])
+        api.cancelled = True
+        with self.assertRaises(RuntimeError):
+            api._cache_seneca()
+
+    def test_preload_uses_runner_cache_and_cleans_scratch(self):
+        from crowdgpt.client.app import lab_preload
+
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(Path, "home", return_value=Path(work)):
+            cache = Path(work) / ".cache" / "crowdgpt-lab"
+
+            def package(folder, destination, check):
+                self.assertEqual(destination, cache)
+                self.assertEqual(folder.parent, cache)
+                check()
+                (folder / "start.py").write_text("raise AssertionError")
+                (destination / "pinned.zip").touch()
+
+            lab_preload.preload(package)
+            self.assertEqual(list(cache.iterdir()), [cache / "pinned.zip"])
+
+
 class TranslationsTest(unittest.TestCase):
     def test_every_language_has_required_keys_and_no_em_dash(self):
         required = {
-            "heading", "welcome", "flash_title", "flash_desc", "full_title", "full_desc",
+            "heading", "welcome", "seneca_title", "seneca_hint", "flash_title", "flash_desc", "full_title", "full_desc",
             "unavailable_device", "install_everything", "not_recommended",
             "mode_everything", "everything_short", "launch_burn",
             "copy_error", "copied", "existing_title", "existing_body",

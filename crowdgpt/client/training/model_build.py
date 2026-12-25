@@ -42,7 +42,8 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
 
 
 def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, predegrade, offload, cohort_mode, cc_bs, autocast=None,
-                         model_cfg=None, deltanet_kernel=None, allow_bf16_saved_acts=True):
+                         model_cfg=None, deltanet_kernel=None, allow_bf16_saved_acts=True,
+                         fallback_predegrade=None):
     """Build the model, halving the batch size on out-of-memory unless the pool fixes it.
 
     Returns (model, batch size). The model is None when the round has to be skipped.
@@ -64,7 +65,11 @@ def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, 
             if model: del model; model = None
             accel._clear_accel_cache(device_state.train_device)
             if offload:
-                offload = False; emit('log', "[OFFLOAD] model build OOM; retrying with the standard placement"); continue
+                offload = False
+                if fallback_predegrade is not None:
+                    predegrade = bool(fallback_predegrade)
+                emit('log', "[OFFLOAD] model build OOM; retrying with the standard placement")
+                continue
             if bs == 1 or (cohort_mode and cc_bs and bs <= int(cc_bs)):
                 emit('log', f"Model build OOM at bs={bs}; skipping this round (try a lower --vram-gb)"); break
             batch_sizing._BS_STATE["downscales"] += 1
