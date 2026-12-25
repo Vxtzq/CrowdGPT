@@ -41,7 +41,7 @@ class LabTests(unittest.TestCase):
             worker.join(3)
             self.assertFalse(worker.is_alive())
 
-    def test_explicit_consent_and_no_remote_methods(self):
+    def test_explicit_consent_and_no_public_methods(self):
         self.assertFalse(any(k.startswith('lab_') for k in web_app.WEB_API_METHODS))
         for mode,minutes,consent in [('speed',60,False),('unknown',60,True),('pilot',0,True),
                 ('pilot',True,True),('pilot',60,False),('controls',60,True),('all',60,True),('reference',60,True)]:

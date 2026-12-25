@@ -141,6 +141,11 @@ crowdgpt --headless --anon            # trains without an account
 crowdgpt --web --no-browser           # dashboard on http://127.0.0.1:8765
 ```
 
+For **SENECA Lab** in a browser, run `crowdgpt --web --no-browser --web-auth token`
+and open the private link printed at startup. After login, choose **SENECA Lab**
+to run Speed or Async on the client machine. [Web UI settings](DOCKER.md#seneca-lab)
+explain when the tab appears.
+
 | Option | Environment variable | Effect |
 |---|---|---|
 | `--user NAME --password ...` | `CROWDGPT_PASSWORD`, `CROWDGPT_TOKEN` | Credentials for a headless run; prefer the password prompt of `--login` |

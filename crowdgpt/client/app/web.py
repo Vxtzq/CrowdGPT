@@ -46,7 +46,8 @@ def start_web(api, cfg, token, html, login):
     and the URL to open in a browser."""
     sink = web_sink.WebSink(); api._add_sink(sink)
     boot = secrets.token_hex(8)  # names this process: a page that reconnects to another one reloads (web_app._WEB_SHIM)
-    page = web_app.render_web_html(html, {"auth": cfg.auth, "loopback": web_config.is_loopback(cfg.host), "boot": boot})
+    page = web_app.render_web_html(html, {"auth": cfg.auth, "loopback": web_config.is_loopback(cfg.host), "boot": boot},
+                                  lab=web_app.web_lab(api, token))
     app = web_app.create_web_app(api, {"html": page, "sink": sink, "token": token, "boot": boot,
                                "allowed_hosts": web_hosts.web_allowed_hosts(cfg.host, cfg.allowed_hosts)})
     server = WebServer(app, cfg.host, cfg.port)

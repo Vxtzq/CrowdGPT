@@ -292,6 +292,19 @@ In web mode the container logs in with your credentials or saved session and sta
 | `CROWDGPT_WEB_AUTOSTART` | `1` | Start training after login; `0` waits for **Start** in the page |
 | `CROWDGPT_WEB_ALLOWED_HOSTS` | empty | Extra comma-separated host names the page may be opened under (for a reverse proxy or DNS name); `*` turns the Host check off |
 
+### SENECA Lab
+
+**SENECA Lab** appears after login when CrowdGPT requires a Web UI token.
+Use `CROWDGPT_WEB_AUTH=token` (or `--web-auth token`) to require one even on
+loopback. The default `auto` also works when the client listens off loopback.
+An account login or a reverse proxy password alone does not enable Lab.
+
+The client machine runs the test and any downloads. Give the web token only
+to people you trust to use its GPU and approve optional software installation.
+**Speed** keeps measurements on that client. **Async** asks before sharing
+the profile and compressed updates with SENECA. Reopening the dashboard
+shows the latest job while the client is still running.
+
 ### Choosing where it listens
 
 The Compose file uses bridge networking, so it also runs rootless. Inside the container the web UI listens on `0.0.0.0` (`CROWDGPT_WEB_HOST` is fixed there), and `CROWDGPT_WEB_PUBLISH` decides which host address the port is published on. Because the container's bind is not loopback, `CROWDGPT_WEB_AUTH=auto` always asks for a token: open the `[web] open http://localhost:8765/?token=…` link from the logs once.
