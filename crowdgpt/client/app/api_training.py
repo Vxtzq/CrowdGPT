@@ -54,6 +54,7 @@ class TrainingControl:
         self.emit('started', {})
 
     def stop(self):
+        self._restart_pending = False
         if getattr(self,"_lab",None):
             self._lab.abort()
         self.stop_event.set()
@@ -76,6 +77,8 @@ class TrainingControl:
         self.emit('stopped', {})
         def _relaunch():
             t.join()
+            if not getattr(self, "_restart_pending", False) or getattr(self, "thread", None) is not t:
+                return
             self._restart_pending = False
             self.start()
         threading.Thread(target=_relaunch, daemon=True, name="restart-training").start()
