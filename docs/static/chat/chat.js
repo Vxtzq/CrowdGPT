@@ -163,6 +163,7 @@ const inputEl = $('#chat-input')
 const sendEl = $('#chat-send')
 const stopEl = $('#chat-stop')
 const maxTokensEl = $('#chat-max-tokens')
+const temperatureEl = $('#chat-temperature')
 const clearEl = $('#chat-clear')
 const statusEl = $('#chat-status')
 const statusTextEl = $('#chat-status-text')
@@ -235,7 +236,10 @@ function appendMessage(role, text = '', pending = false) {
   return body
 }
 
-function scrollLog() { logEl.scrollTop = logEl.scrollHeight }
+function scrollLog(force = false) {
+  const nearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 32
+  if (force || nearBottom) logEl.scrollTop = logEl.scrollHeight
+}
 
 function clearChat() {
   if (state.busy) return
@@ -547,6 +551,12 @@ function chosenMaxTokens() {
   return Math.max(16, Math.min(512, Math.round(n)))
 }
 
+function chosenTemperature() {
+  const raw = Number.parseFloat(String(temperatureEl?.value ?? '').replace(',', '.'))
+  const t = Number.isFinite(raw) ? raw : 0.8
+  return Math.round(Math.max(0, Math.min(2, t)) * 100) / 100
+}
+
 function promptIds(history, maxNew) {
   const tok = state.tokenizer
   let start = 0
@@ -600,12 +610,14 @@ async function generateReply(assistant, body, history) {
   const tok = state.tokenizer
   const model = state.model
   const maxNew = chosenMaxTokens()
+  const temperature = chosenTemperature()
   const ids = promptIds(history, maxNew)
   const THINK_START = 65480, THINK_END = 65481
   let inThink = false
   const thinkIds = [], answerIds = []
   let thinkBox = null, thinkSummary = null, thinkTextEl = null, answerEl = null
   const render = () => {
+    const stick = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 32
     const thinkText = tok.decodeIds(thinkIds).trim()
     const answerText = tok.decodeIds(answerIds).replace(/^\s+/, '')
     if (thinkText) {
@@ -633,13 +645,13 @@ async function generateReply(assistant, body, history) {
     answerEl.innerHTML = renderRich(answerText)
     answerEl.hidden = !answerText
     assistant.content = answerText.trim() || thinkText || ''
-    scrollLog()
+    if (stick) logEl.scrollTop = logEl.scrollHeight
   }
   for (let step = 0; step < maxNew; step++) {
     if (state.stopRequested) break
     setStatus(tr('generating', { n: step }), null)
     const logits = await model.nextLogits(ids)
-    const next = sampleToken(logits)
+    const next = sampleToken(logits, temperature)
     if (STOP_IDS.has(next)) break
     ids.push(next)
     if (next === THINK_START) inThink = true
@@ -724,10 +736,18 @@ clearEl.addEventListener('click', clearChat)
 try {
   const saved = Number.parseInt(localStorage.getItem('crowd_chat_max_tokens') || '', 10)
   if (maxTokensEl && Number.isFinite(saved)) maxTokensEl.value = String(Math.max(16, Math.min(512, saved)))
+  if (temperatureEl) {
+    const savedT = Number.parseFloat(String(localStorage.getItem('crowd_chat_temperature') || '').replace(',', '.'))
+    if (Number.isFinite(savedT)) temperatureEl.value = String(Math.min(2, Math.max(0, savedT)))
+  }
 } catch {}
 maxTokensEl?.addEventListener('change', () => {
   maxTokensEl.value = String(chosenMaxTokens())
   try { localStorage.setItem('crowd_chat_max_tokens', maxTokensEl.value) } catch {}
+})
+temperatureEl?.addEventListener('change', () => {
+  temperatureEl.value = String(chosenTemperature())
+  try { localStorage.setItem('crowd_chat_temperature', temperatureEl.value) } catch {}
 })
 for (const btn of document.querySelectorAll('[data-prompt]')) {
   btn.addEventListener('click', () => {
