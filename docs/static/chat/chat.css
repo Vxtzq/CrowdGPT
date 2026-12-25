@@ -10,7 +10,7 @@
 .chat-mark{flex:none}.chat-mark .b{fill:var(--blue)}.chat-mark .y{fill:var(--yellow)}.chat-mark .g{fill:var(--both)}
 .chat-model{font:600 16px/1.2 var(--text);letter-spacing:-.01em}
 .chat-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--rule);border-radius:999px;background:var(--paper);color:var(--soft);font:500 12px/1.2 var(--text);white-space:nowrap}
-.chat-chip i{width:7px;height:7px;border-radius:50%;background:var(--rule);flex:none}
+.chat-chip i{width:8px;height:8px;border-radius:2px;background:var(--rule);flex:none}
 .chat-chip[data-b=webgpu]{color:var(--both);border-color:var(--both)}
 .chat-chip[data-b=webgpu] i{background:var(--both)}
 .chat-chip[data-b=wasm]{color:var(--ink)}
