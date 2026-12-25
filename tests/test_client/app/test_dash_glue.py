@@ -187,6 +187,19 @@ class GpuLiveTests(unittest.TestCase):
             self.assertEqual(client.dash_glue._gpu_live_reading("cuda", 0), {"used_gb": 9.8, "total_gb": 11.0, "temp_c": 71})
         self.assertIn("--query-gpu=uuid,memory.used,memory.total,temperature.gpu", run.call_args[0][0])
 
+    def test_idle_cuda_reading_does_not_initialize_torch_cuda(self):
+        out = "GPU-1b2c3d4e-0000-1111-2222-333344445555, 10035, 11264, 71\n"
+        fake = mock.MagicMock()
+        fake.cuda.is_initialized.return_value = False
+        with mock.patch.object(client.dash_glue, "torch", fake), \
+             mock.patch.object(client.client_headers, "_LAST_AUTOCAST", None), \
+             mock.patch.object(client.dash_glue.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
+             mock.patch.object(client.dash_glue.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=out)):
+            self.assertEqual(client.dash_glue._gpu_live_reading("cuda", 0),
+                             {"used_gb": 9.8, "total_gb": 11.0, "temp_c": 71})
+        fake.cuda.is_available.assert_not_called()
+        fake.cuda.get_device_properties.assert_not_called()
+
     def test_burn_backends_report_nvidia_memory_and_precision(self):
         out = "GPU-1b2c3d4e-0000-1111-2222-333344445555, 10035, 11264, 71\n"
         with mock.patch.object(client.client_headers, "_LAST_AUTOCAST", None), \

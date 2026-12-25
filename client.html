@@ -1358,6 +1358,13 @@ window.clearLiveLoss=function(redraw){
 };
 const PREF_ACTIVITY='crowdgpt-show-activity',PREF_LMODE='crowdgpt-dz-loss-mode';
 let showActivity=false,lossMode='all',lossRaf=0;
+function pushLossPoint(step,loss){
+  if(!isFinite(loss)||loss<=0)return;
+  if(S.loss.length&&step<S.loss[S.loss.length-1][0])S.loss=[];
+  if(!S.loss.length||step!==S.loss[S.loss.length-1][0])S.loss.push([step,loss]);
+  else S.loss[S.loss.length-1][1]=loss;
+  if(S.loss.length>6000)S.loss=S.loss.filter((p,i)=>i%2===0);
+}
 try{if(localStorage.getItem(PREF_ACTIVITY)==='1')showActivity=true;
   const lm=localStorage.getItem(PREF_LMODE);if(lm==='all'||lm==='live')lossMode=lm}catch(e){}
 function applyDisplayPrefs(){
@@ -2133,7 +2140,7 @@ function onEvent(ev,data){
   if(ev==='dash'){S.dash=data;renderAll();return}
   if(ev==='gpu_live'){S.gpuLive=data;renderSide();return}
   if(ev==='started'||ev==='stopped'){S.loss=[];S.stats=null;if(page==='overview')renderLossChart();return}
-  if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;if(data==='idle'){S.loss=[];S.stats=null}renderTop();renderPipe();renderStrip();if(data==='idle'&&page==='overview')renderLossChart();return}
+  if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;const fresh=data==='idle'||data==='waiting'||data==='downloading'||data==='preparing';if(fresh){S.loss=[];S.stats=null}renderTop();renderPipe();renderStrip();if(fresh&&page==='overview')renderLossChart();return}
   if(ev==='task'){const o=S.cur;
     if(o&&data&&o.taskId!==data.taskId&&o.end){const r=curRes();S.prev=o.end==='submitted'?{taskId:o.taskId,chunk:o.chunk,k:['ok','part','bad'].includes(r)?r:'pend'}:null}
     S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();if(page==='overview'&&lossMode==='live')renderLossChart();return}
@@ -2142,7 +2149,7 @@ function onEvent(ev,data){
     const loss=Number(data.loss),step=Number(data.step);
     S.stats={step:step,target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left),loss:isFinite(loss)?loss:null,
       next_token_ce:Number.isFinite(data.next_token_ce)?data.next_token_ce:null};
-    if(ev==='stats'&&S.status==='training'&&isFinite(loss)&&loss>0){if(!S.loss.length||step!==S.loss[S.loss.length-1][0])S.loss.push([step,loss]);else S.loss[S.loss.length-1][1]=loss;if(S.loss.length>6000)S.loss=S.loss.filter((p,i)=>i%2===0)}
+    if(ev==='stats'&&S.status==='training')pushLossPoint(step,loss);
     renderTop();renderPipe();$('dz-l-tr').style.visibility=S.stats.target>0?'visible':'hidden';
     if(lossMode==='live'&&page==='overview'&&!lossRaf)lossRaf=requestAnimationFrame(()=>{lossRaf=0;if(page==='overview'&&lossMode==='live')renderLossChart()});
     return}
