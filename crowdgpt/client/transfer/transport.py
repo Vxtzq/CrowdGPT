@@ -131,7 +131,8 @@ def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=Non
     urls = orchestrator_urls(srv)
     current = urls[0]
     last = None
-    for attempt in range(max(1, int(retries))):
+    attempts = max(1, int(retries))
+    for attempt in range(attempts):
         if se is not None and se.is_set():
             raise KeyboardInterrupt("Stop requested")
         try:
@@ -142,13 +143,14 @@ def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=Non
             nxt = _failover_url(current, urls)
             if nxt != current:
                 if emit is not None:
-                    emit('log', f"GET retry {attempt + 1}/{retries} on {nxt}: {exc}")
+                    emit('log', f"GET retry {attempt + 1}/{attempts} on {nxt}: {exc}")
                 current = nxt
             elif emit is not None:
-                emit('log', f"GET retry {attempt + 1}/{retries}: {exc}")
+                emit('log', f"GET retry {attempt + 1}/{attempts}: {exc}")
             if se is not None and se.is_set():
                 raise KeyboardInterrupt("Stop requested")
-            time.sleep(min(2, 2 ** attempt))
+            if attempt + 1 < attempts:
+                time.sleep(min(2, 2 ** attempt))
     raise RuntimeError(f"GET {path} failed on every orchestrator: {last}")
 
 
