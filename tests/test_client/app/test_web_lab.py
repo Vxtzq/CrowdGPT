@@ -39,7 +39,7 @@ class WebLab(unittest.TestCase):
         guarded = self.browser(self.token)
         self.api._lab = None
         no_runner = self.browser(self.token)
-        for action in ("lab_queue", "lab_setup_answer", "lab_cancel"):
+        for action in ("lab_queue", "lab_setup_answer", "lab_cancel", "lab_finish_block"):
             path = "/api/" + action
             self.assertEqual(public.post(path, json=[]).status_code, 404)
             self.assertEqual(guarded.post(path, json=[]).status_code, 401)
@@ -130,6 +130,15 @@ class LabReplay(unittest.TestCase):
         emit("done")
         self.assertEqual(events(), ["starting", "result", "stage", "skipped", "recommended", "done"])
         self.assertEqual(events(8), ["recommended", "done"])
+        emit("starting", mode="pilot", repeat=True)
+        emit("session")
+        emit("stage")
+        emit("progress")
+        emit("verification")
+        self.assertEqual(events(), ["starting", "session", "stage", "progress", "verification"])
+        emit("finishing")
+        emit("verification")
+        self.assertEqual(events(), ["starting", "session", "stage", "finishing", "verification"])
         emit("starting", mode="receipt")
         emit("full_checks")
         emit("done")

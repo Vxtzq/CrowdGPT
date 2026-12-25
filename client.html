@@ -547,7 +547,8 @@ body.dashboard-active #view-dashboard{height:100%}
 .lab-top,.lab-fields{justify-content:space-between}
 .lab-top label{font-weight:600}
 #lab-results{color:var(--accent);border:0;background:transparent;cursor:pointer}
-#lab-panel select,#lab-stop{color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:9px 10px;text-align:left;cursor:pointer;width:auto;max-width:100%;font:inherit}
+#lab-panel select,#lab-stop,#lab-finish{color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:9px 10px;text-align:left;cursor:pointer;width:auto;max-width:100%;font:inherit}
+#lab-session,#lab-verified{margin:8px 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #lab-modes{display:flex;gap:4px;padding:4px;margin-top:8px;border:1px solid var(--border);border-radius:10px}
 #lab-modes label{flex:1;cursor:pointer;position:relative}
 #lab-modes input[type=radio]{position:absolute;opacity:0}
@@ -782,6 +783,7 @@ body.dashboard-active #view-dashboard{height:100%}
             </label>
           </div>
           <p id="lab-details"></p>
+          <label class="lab-check" id="lab-repeat-label" hidden><input id="lab-repeat" type="checkbox" autocomplete="off">Continue with another Async session while time and slots remain</label>
           <small id="lab-download"><span id="lab-host" hidden>Tests and downloads run on the machine hosting CrowdGPT. </span>Requires native BF16. First download up to 2.1 GB. We check FLA and Triton before testing and ask before installing anything.</small>
           <details id="lab-options">
             <summary>Options <span id="lab-options-label"></span></summary>
@@ -804,12 +806,15 @@ body.dashboard-active #view-dashboard{height:100%}
           <label class="lab-check" id="lab-consent-label" hidden><input id="lab-consent" type="checkbox"><span id="lab-sharing"></span></label>
           <div class="lab-actions">
             <button type="button" id="lab-run" disabled>Run local test</button>
-            <button type="button" id="lab-stop" hidden>Cancel test</button>
+            <button type="button" id="lab-finish" hidden>Stop after this block</button>
+            <button type="button" id="lab-stop" hidden>Cancel now</button>
             <span id="lab-status" role="status"></span>
           </div>
           <button type="button" id="lab-refresh" hidden>Check last Async result</button>
         </div>
         <div id="lab-measure" class="dz-card" hidden>
+          <div id="lab-session" hidden></div>
+          <div id="lab-verified" role="status" hidden></div>
           <div id="lab-report" role="status" hidden><b id="lab-headline"></b><div id="lab-verdict"></div></div>
           <div id="lab-live" hidden>
           <div class="lab-top"><b id="lab-stage">Live measurements</b><span id="lab-steps"></span></div>
@@ -1625,6 +1630,8 @@ const labState={idle:'',idle_wait:'Waiting for an idle window',queued:'Waiting f
  offer:'Waiting for your choice',installing:'Setting up a separate SENECA environment…',torch_only:'Continuing with Torch',
  no_runtime:'No compatible GPU setup. Check your driver, BF16 support and disk space.',
  profile_failed:'GPU profile failed. Try Optimize or check your VRAM limit.',
+ session:'Preparing Async',finishing:'Stopping after this block',paused:'Stopped at a block boundary. Reopen Async to continue.',
+ enrollment_limit:'No further slots or daily limit reached. Previous uploads are saved.',
  stage:'Preparing GPU…',progress:'Running',result:'Stage complete',skipped:'FLA unavailable. Using Torch.',upload:'Sending update…',submitted:'Submitted for GPU review',
  done:'Test finished',saved:'Already submitted',incomplete:'Incomplete · diagnostic sent',failed:'Could not finish. Check setup, free space and the lab release.',
  unavailable:'Study unavailable, full or interrupted',limit:'Monthly limit reached',cancelled:'Cancelled',stopping:'Stopping…',
@@ -1632,6 +1639,19 @@ const labState={idle:'',idle_wait:'Waiting for an idle window',queued:'Waiting f
 const labProfiles={'torch-matched':'Torch BF16','torch-production':'Torch FP32','torch-tuned':'Torch tuned',
  'torch-lean':'Torch low memory','fla-matched':'FLA BF16','fla-tuned':'FLA tuned','fla-lean':'FLA low memory'};
 let labBusy=false,labActive=false,labChoice=null,labRefresh=false,labTrials={};
+let labSavedMode='pilot',labSession=null,labFinishing=false;
+function labPreference(mode){
+  return ['pilot_direct','pilot_optimize'].includes(mode)?mode:'pilot';
+}
+try{labSavedMode=labPreference(localStorage.getItem('seneca-async-start'))}catch(e){}
+function labSessionText(fraction=0){
+  if(!labSession)return;
+  const info=$('lab-session'),s=labSession;
+  info.hidden=false;
+  const left=s.eta?Math.ceil(s.eta*(1-fraction/(s.total-s.steps))/60):0;
+  info.textContent='Session '+s.session+' · Block '+(s.steps+1)+' of '+s.total+
+    (left>0?' · ~'+left+' min of GPU time left in this session':'');
+}
 function labTest(){
   return labMode()==='speed'&&$('lab-reference').checked?'reference':labMode();
 }
@@ -1639,6 +1659,7 @@ function labOptions(){
   const test=labTest(),local=test==='speed',when=$('lab-when'),budget=$('lab-budget');
   $('lab-reference-label').hidden=test==='pilot';
   $('lab-startup-wrap').hidden=test!=='pilot';
+  $('lab-repeat-label').hidden=test!=='pilot';
   if(!labBusy){
     when.querySelector('[value=now]').disabled=labActive;
     when.querySelector('[value=after]').disabled=!labActive;
@@ -1656,6 +1677,9 @@ function labOptions(){
     intro+' A lab GPU repeats each of your three blocks. Only matching updates reach the test model.';
   $('lab-consent-label').hidden=local;
   $('lab-sharing').textContent='Send my BF16 profile and 3 × 40 microsteps of updates to SENECA. Enrolled testers can download verified updates and model snapshots. Diagnostics stay local. Allow 14 GiB free, up to 340 MB up and 11.3 GB down, plus setup and retries.';
+  if(test==='pilot'&&$('lab-repeat').checked){
+    $('lab-sharing').textContent+=' I agree to repeat these uploads. Data limits apply per session. Up to two new public tickets per network in 24 hours. Stop after any block.';
+  }
   $('lab-options-label').textContent=when.selectedOptions[0].text+' · '+budget.selectedOptions[0].text+'/month';
   $('lab-refresh').hidden=test!=='pilot'||labBusy||labActive;
   if(test==='reference'){
@@ -1674,6 +1698,8 @@ function labOptions(){
 }
 function clearLabReadings(){
   labTrials={};
+  labSession=null;labFinishing=false;
+  $('lab-session').hidden=$('lab-verified').hidden=true;
   for(const key of ['live','report','breakdown','offer'])$('lab-'+key).hidden=true;
   $('lab-breakdown').open=false;
   $('lab-headline').textContent='';$('lab-verdict').textContent='';
@@ -1682,6 +1708,7 @@ function clearLabReadings(){
   for(const key of ['rate','memory','loss','eta'])$('lab-'+key).textContent='—';
 }
 function labEvent(d){
+  if(d.preferred&&!d.busy)labSavedMode=labPreference(d.preferred);
   if(window.__CROWD_WEB__ && d.mode){
     clearLabReadings();
     labRefresh=d.mode==='receipt';
@@ -1696,11 +1723,25 @@ function labEvent(d){
   }
   labBusy=!!d.busy;
   if(d.mode){
+    $('lab-repeat').checked=d.repeat===true;
     $('lab-reference').checked=d.mode==='reference';
     $('lab-startup').value=['pilot_direct','pilot_optimize'].includes(d.mode)?d.mode:'pilot';
     if(d.mode==='reference')$('lab-speed').checked=true;
   }
-  $('lab-status').textContent=d.event==='done'&&labMode()==='pilot'?(labRefresh?'':'Uploads complete'):labState[d.event]||'';
+  if(d.event!=='verification')$('lab-status').textContent=d.event==='done'&&labMode()==='pilot'?(labRefresh?'':'Uploads complete'):labState[d.event]||'';
+  if(d.event==='session'){
+    labSession={session:d.session,steps:d.steps,total:d.total,eta:d.eta};
+    $('lab-measure').hidden=false;
+    labSessionText();
+  }
+  if(d.event==='progress'&&d.total===40)labSessionText(d.steps/d.total);
+  if(d.event==='verification'){
+    const names={A:'passed',P:'pending',R:'mismatched',F:'incomplete'};
+    const blocks=[...(d.phase||'')].map((s,i,a)=>(d.total-a.length+i+1)+' '+(names[s]||'unknown'));
+    $('lab-measure').hidden=$('lab-verified').hidden=false;
+    $('lab-verified').textContent=d.accepted+' of '+d.total+' verified · '+blocks.join(' · ');
+  }
+  if(d.finishing||d.event==='finishing')labFinishing=true;
   if(d.event==='progress'&&d.steps===0)$('lab-status').textContent='Preparing GPU · first compilation can take several minutes';
   if(!labBusy)labRefresh=false;
   $('lab-offer').hidden=d.event!=='offer';
@@ -1713,11 +1754,17 @@ function labEvent(d){
     $('lab-no').hidden=d.phase!=='torch';
   }
   $('lab-stop').hidden=!labBusy;$('lab-run').hidden=labBusy;
+  $('lab-finish').hidden=!labBusy||!labSession||labMode()!=='pilot'||d.event==='stopping';
+  $('lab-finish').disabled=labFinishing;
+  $('lab-finish').textContent=labFinishing?'Finishing block…':'Stop after this block';
   if(d.event==='done'){$('lab-progress').value=1;$('lab-eta').textContent='Done'}
   document.querySelectorAll('#lab-panel input,#lab-panel select').forEach(e=>e.disabled=labBusy);
   if(!labBusy){
     $('lab-consent').checked=false;$('lab-resume').checked=false;
-    $('lab-startup').value='pilot';
+    $('lab-repeat').checked=false;
+    $('lab-startup').value=labSavedMode;
+    $('lab-session').hidden=true;labSession=null;labFinishing=false;
+    if(d.event==='paused'||d.event==='enrollment_limit')$('lab-live').hidden=true;
     if(d.event!=='done')$('lab-eta').textContent='—';
   }
   labOptions();
@@ -1788,8 +1835,8 @@ function labEvent(d){
   }
 }
 $('lab-panel').addEventListener('change',e=>{
-  if(e.target.name==='lab-mode'||e.target.id==='lab-reference'||e.target.id==='lab-startup'){
-    if(e.target.name==='lab-mode'){$('lab-reference').checked=false;$('lab-startup').value='pilot'}
+  if(e.target.name==='lab-mode'||['lab-reference','lab-startup','lab-repeat'].includes(e.target.id)){
+    if(e.target.name==='lab-mode'){$('lab-reference').checked=false;$('lab-startup').value=labSavedMode;$('lab-repeat').checked=false}
     $('lab-consent').checked=false;$('lab-status').textContent='';
     clearLabReadings();
   }
@@ -1800,7 +1847,13 @@ $('lab-run').onclick=()=>{
   const consent=mode==='speed'||$('lab-consent').checked;
   if(labBusy||$('lab-run').disabled||!consent)return;
   clearLabReadings();
-  callApi('lab_queue',mode,$('lab-when').value,Number($('lab-budget').value),$('lab-resume').checked,consent);
+  const args=[mode,$('lab-when').value,Number($('lab-budget').value),$('lab-resume').checked,consent];
+  if(labTest()==='pilot'){
+    labSavedMode=labPreference(mode);
+    try{localStorage.setItem('seneca-async-start',labSavedMode)}catch(e){}
+    if($('lab-repeat').checked)args.push(true);
+  }
+  callApi('lab_queue',...args);
 };
 for(const answer of ['yes','no'])$('lab-'+answer).onclick=()=>{
   if(!labChoice||!labBusy)return;
@@ -1809,6 +1862,7 @@ for(const answer of ['yes','no'])$('lab-'+answer).onclick=()=>{
 };
 $('lab-refresh').onclick=()=>{
   if(labBusy||labActive||labMode()!=='pilot')return;
+  clearLabReadings();
   labRefresh=true;
   callApi('lab_queue','receipt','now',Number($('lab-budget').value),false,true);
 };
@@ -1817,6 +1871,11 @@ $('lab-results').onclick=()=>{
   else callApi('lab_results');
 };
 $('lab-stop').onclick=()=>callApi('lab_cancel');
+$('lab-finish').onclick=()=>{
+  if(!labBusy||labFinishing||!labSession)return;
+  $('lab-finish').disabled=true;
+  callApi('lab_finish_block');
+};
 function labReady(){
   if(canCall('lab_queue')){
     $('lab-nav').hidden=false;
@@ -2061,7 +2120,7 @@ function onEvent(ev,data){
     if(!labBusy&&wasActive!==labActive)$('lab-when').value=labActive?'after':'now';
     if(ev==='logged_out'){
       clearLabReadings();$('lab-consent').checked=false;$('lab-speed').checked=true;$('lab-reference').checked=false;
-      $('lab-startup').value='pilot';
+      $('lab-startup').value=labSavedMode;$('lab-repeat').checked=false;
       $('lab-resume').checked=false;
     }
     labOptions();

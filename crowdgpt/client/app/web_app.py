@@ -65,7 +65,7 @@ WEB_API_METHODS = frozenset({"get_backends", "set_gpu", "set_vram", "set_backend
                              "register", "login_anon", "start", "stop", "stop_after_current", "logout", "repair"})
 # Progress and decisions arrive on the authenticated event stream. Never
 # expose lab_results (it opens a browser on the machine doing the work).
-WEB_LAB_METHODS = frozenset({"lab_queue", "lab_cancel", "lab_setup_answer"})
+WEB_LAB_METHODS = frozenset({"lab_queue", "lab_cancel", "lab_setup_answer", "lab_finish_block"})
 
 def web_lab(api, token):
     return getattr(api, "_lab", None) if token else None
