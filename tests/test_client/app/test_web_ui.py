@@ -598,6 +598,49 @@ def _page_line(prefix):
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlLabTests(unittest.TestCase):
+    def test_reference_is_optional_and_sharing_consent_never_carries_over(self):
+        source = _TEMPLATE[_TEMPLATE.index("function labMode()"):_TEMPLATE.index("for(const answer of ['yes','no'])")]
+        setup = """
+const assert = require('node:assert/strict');
+const window = {}, calls = [], controls = {};
+const $ = id => controls[id] ??= {checked:false, value:'now', selectedOptions:[{text:''}],
+    querySelector(){return {}}, replaceChildren(){}, addEventListener(name,fn){this[name]=fn}};
+function callApi(...args){calls.push(args)}
+$('lab-budget').value = '120';
+function change(id,checked){
+    $(id).checked = checked;
+    $('lab-panel').change({target:{id,name:id==='lab-async'?'lab-mode':''}});
+}
+"""
+        script = """
+labOptions();
+const run = $('lab-run');
+run.onclick();
+assert.deepEqual(calls.pop(), ['lab_queue','speed','now',120,false,true]);
+change('lab-reference', true);
+assert(run.disabled && $('lab-refresh').hidden && !$('lab-consent-label').hidden);
+assert.match($('lab-sharing').textContent, /170 MB/);
+run.onclick();
+assert.equal(calls.length, 0);
+change('lab-consent', true);
+run.onclick();
+assert.deepEqual(calls.pop(), ['lab_queue','reference','now',120,false,true]);
+change('lab-async', true);
+assert(run.disabled && !$('lab-consent').checked && $('lab-reference-label').hidden);
+assert.match($('lab-sharing').textContent, /340 MB/);
+assert.doesNotMatch($('lab-sharing').textContent, /170 MB/);
+change('lab-consent', true);
+change('lab-async', false);
+assert(!$('lab-reference').checked && !$('lab-consent').checked);
+change('lab-reference', true);
+assert(run.disabled);
+"""
+        result = _node_eval(setup + source + script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
 class ClientHtmlAuthRequests(unittest.TestCase):
     def test_auth_requests_wait_for_result_and_recover_from_transport_failure(self):
         functions = ("async function invokeApi", "function setPendingAuth", "async function submitAuth")

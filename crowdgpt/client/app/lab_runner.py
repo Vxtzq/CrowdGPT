@@ -18,7 +18,7 @@ import zipfile
 URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.3/SENECA-Lab.zip"
 DIGEST = "e7584d020a80910c1e51473b95b21d081529a3131cae762b7e61cc9e68dbfefa"
 MAXIMUM = 8 * 1024**2
-MODES = ("speed", "pilot", "receipt")
+MODES = ("speed", "pilot", "receipt", "reference")
 EVENTS = ("setup", "download", "stage", "progress", "result", "skipped", "submitted", "full_checks", "upload",
           "offer","installing","torch_only","recommended","checks","checks_unavailable","no_runtime",
           "incomplete", "saved", "done", "cancelled", "unavailable", "failed")
@@ -164,8 +164,12 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None):
             entry = package(Path(tmp),cache,check)
             check()
             setup = "ask" if replies is not None and mode!="receipt" else "existing"
-            cmd = [sys.executable,"-I","-B","-u","-X","utf8",str(entry),"--desktop",
-                   "pilot_receipt" if mode=="receipt" else mode,setup,"consent-v1"]
+            cmd = [sys.executable,"-I","-B","-u","-X","utf8"]
+            if mode == "reference":
+                cmd.extend([str(Path(__file__).with_name("lab_reference.py").resolve()), str(entry), setup])
+            else:
+                cmd.extend([str(entry), "--desktop", "pilot_receipt" if mode=="receipt" else mode,
+                            setup, "consent-v1"])
             with subprocess.Popen(cmd,cwd=entry.parent,env=environment(vram_gb),stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                                   start_new_session=os.name!="nt",
@@ -173,12 +177,20 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None):
                 last = []
 
                 def read():
+                    stage = None
                     for line in iter(proc.stdout.readline,b""):
                         try:
                             record = message(line)
                         except (ValueError,TypeError,OverflowError):
                             continue
                         if record:
+                            # The same profile can run at 16, 24 and 600 steps.
+                            # Keep the stage length on each result for Web UI replay.
+                            if mode == "reference":
+                                if record["event"] == "stage":
+                                    stage = record.get("total")
+                                elif record["event"] == "result" and stage is not None:
+                                    record["total"] = stage
                             last[:] = [record["event"]]
                             notify(record)
 

@@ -44,10 +44,26 @@ class LabTests(unittest.TestCase):
     def test_explicit_consent_and_no_public_methods(self):
         self.assertFalse(any(k.startswith('lab_') for k in web_app.WEB_API_METHODS))
         for mode,minutes,consent in [('speed',60,False),('unknown',60,True),('pilot',0,True),
-                ('pilot',True,True),('pilot',60,False),('controls',60,True),('all',60,True),('reference',60,True)]:
+                ('pilot',True,True),('pilot',60,False),('controls',60,True),('all',60,True),
+                ('reference',60,False),('reference',60,1),('reference',0,True)]:
             self.api.lab_queue(mode,'now',minutes,False,consent)
             self.assertFalse(self.job.busy())
         self.run_lab.assert_not_called()
+
+    def test_reference_needs_consent_and_can_wait_for_a_safe_boundary(self):
+        self.running()
+        self.api.lab_queue('reference','now',120,False,True)
+        self.assertFalse(self.job.busy())
+        self.api.lab_queue('reference','after',120,False,False)
+        self.assertFalse(self.api.stop_after_current_event.is_set())
+        self.api.lab_queue('reference','after',120,False,True)
+        self.assertTrue(self.api.stop_after_current_event.is_set())
+        self.run_lab.assert_not_called()
+        self.job.boundary = True
+        self.job.training_ended()
+        self.wait()
+        self.run_lab.assert_called_once()
+        self.assertEqual(self.run_lab.call_args.args[:2], ('reference',120))
 
     def test_immediate_never_resumes(self):
         self.api.start = mock.Mock()
@@ -152,6 +168,51 @@ class LabTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
+    def test_reference_uses_private_folders_and_preserves_stage_lengths(self):
+        # Simulate the pinned kit in the real isolated subprocess. No network or GPU.
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            script = root/'start.py'
+            script.write_text("""
+import sys
+from pathlib import Path
+FOLDER = Path(__file__).parent
+sys.path.insert(0, str(FOLDER))
+def check_kit():
+    (FOLDER/'checked').touch()
+def upload(ticket, archive):
+    print('Sending to SENECA 100.0%', end='', flush=True)
+    return 'queued'
+""", encoding='ascii')
+            (root/'desktop.py').write_text("""
+import json
+def main(app, args):
+    assert args == ['reference', 'existing', 'consent-v1']
+    folder = app.FOLDER
+    folder.mkdir(exist_ok=True)
+    assert (folder.parent.parent/'checked').is_file()
+    for n in (16, 24, 600):
+        print('LAB '+json.dumps(dict(event='stage',case='fla-tuned',total=n)))
+        print('LAB '+json.dumps(dict(event='result',case='fla-tuned',speed=4096,loss=4,reserved=10)))
+    assert app.upload(None, None)=='queued'
+    (folder/'received.txt').touch()
+    print('LAB '+json.dumps(dict(event='done')))
+""", encoding='ascii')
+            (root/'received.txt').write_text('standalone', encoding='ascii')
+            pending = root/'desktop-reference'/'1'
+            pending.mkdir(parents=True)
+            (pending/'progress').touch()
+            with mock.patch.object(Path,'home',return_value=root), \
+                    mock.patch.object(lab_runner,'package',return_value=script):
+                for index in (1, 2):
+                    events = []
+                    status = lab_runner.run('reference',30,threading.Event(),events.append)
+                    self.assertEqual(status, 'done')
+                    self.assertEqual([r['total'] for r in events if r['event']=='result'], [16,24,600])
+                    self.assertTrue((pending.parent/str(index)/'received.txt').is_file())
+            self.assertTrue((pending/'progress').is_file())
+            self.assertEqual((root/'received.txt').read_text('ascii'), 'standalone')
+
     def test_setup_answer_reaches_child_without_closing_cancel_pipe(self):
         import queue
         for choice in (True,False):
