@@ -766,7 +766,7 @@ body.dashboard-active #view-dashboard{height:100%}
           </div>
           <div id="lab-modes" role="radiogroup" aria-labelledby="lab-label" aria-describedby="lab-details">
             <label><input id="lab-speed" type="radio" name="lab-mode" value="speed" checked><span>Speed</span></label>
-            <label><input id="lab-async" type="radio" name="lab-mode" value="pilot"><span>Async</span></label>
+            <label><input id="lab-async" type="radio" name="lab-mode" value="pilot"><span>Async · 3 × 40</span></label>
           </div>
           <p id="lab-details"></p>
           <small id="lab-download">Requires native BF16. First download up to 2.1 GB. We check FLA and Triton before testing and ask before installing anything.</small>
@@ -1628,7 +1628,7 @@ function labOptions(){
   $('lab-details').textContent=local?'Find a fast setting that fits your GPU memory. Results stay on this computer.':
     'Train three short blocks. A lab GPU repeats each block. Only matching updates reach the test model. You can close the app after upload.';
   $('lab-consent-label').hidden=local;
-  $('lab-sharing').textContent='Share my profile and compressed updates with SENECA. Other testers can download verified updates. Allow up to 340 MB up and 570 MB down, plus initial setup.';
+  $('lab-sharing').textContent='Send my BF16 profile and 3 × 40 microsteps of updates to SENECA. Enrolled testers can download verified updates and model snapshots. Allow 14 GiB free, up to 340 MB up and 11.3 GB down, plus setup and retries.';
   $('lab-options-label').textContent=when.selectedOptions[0].text+' · '+budget.selectedOptions[0].text+'/month';
   $('lab-refresh').hidden=local||labBusy||labActive;
   if(!labBusy){
@@ -1700,7 +1700,7 @@ function labEvent(d){
   if(d.event==='stage'){
     $('lab-live').hidden=false;
     $('lab-measure').hidden=false;
-    $('lab-stage').textContent=(d.total===8?'Async · ':'')+(labProfiles[d.case]||d.case||'Live measurements');
+    $('lab-stage').textContent=(d.total===40?'Async · ':'')+(labProfiles[d.case]||d.case||'Live measurements');
     $('lab-progress').value=0;$('lab-steps').textContent='';
     for(const key of ['rate','memory','loss','eta'])$('lab-'+key).textContent='—';
   }
