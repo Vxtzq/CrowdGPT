@@ -1531,6 +1531,24 @@ def _rocm_torch_index(rocm_ver: str) -> str:
     if vmaj == 5: return "https://download.pytorch.org/whl/rocm5.7"
     return "https://download.pytorch.org/whl/rocm6.1"
 
+def _parse_compute_cap_majors(raw: str) -> list[int]:
+    """Parse major compute capabilities from ``nvidia-smi --query-gpu=compute_cap``.
+
+    Returns an empty list when output is empty or any non-empty line is unreadable,
+    so mixed or partial outputs fall back conservatively to cu124.
+    """
+    majors: list[int] = []
+    for line in (raw or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        m = re.fullmatch(r"(\d+)(?:\.\d+)?", line)
+        if not m:
+            return []
+        majors.append(int(m.group(1)))
+    return majors
+
+
 # Must match the SetCurrentProcessExplicitAppUserModelID() call in client.py.
 WINDOWS_APP_ID = "Vxtzq.CrowdGPT.1"
 
@@ -2517,6 +2535,9 @@ class InstallerAPI:
             if not major:
                 self.torch_index = "https://download.pytorch.org/whl/cu124"
                 self.wheel_note = "NVIDIA (driver unreadable) -> cu124"
+            elif major >= 580 and self._nvidia_all_sm80_plus(smi):
+                self.torch_index = "https://download.pytorch.org/whl/cu130"
+                self.wheel_note = f"NVIDIA SM 8.0+ (driver {driver}) -> cu130"
             elif major >= 525:
                 self.torch_index = "https://download.pytorch.org/whl/cu124"
                 self.wheel_note = f"NVIDIA driver {driver} -> cu124"
@@ -2695,6 +2716,14 @@ class InstallerAPI:
                 return True
         return False
 
+    def _nvidia_all_sm80_plus(self, smi: str = "nvidia-smi") -> bool:
+        """True when every reported NVIDIA GPU has compute capability >= 8.0 (Ampere+)."""
+        rc, out = run_capture([smi, "--query-gpu=compute_cap", "--format=csv,noheader"])
+        if rc != 0 or not out.strip():
+            return False
+        majors = _parse_compute_cap_majors(out)
+        return bool(majors) and min(majors) >= 8
+
     def _is_blackwell(self) -> bool:
         if not which("nvidia-smi"):
             return False
@@ -2805,6 +2834,10 @@ class InstallerAPI:
             self.backend = "nvidia"
             self.torch_index = "https://download.pytorch.org/whl/cu124"
             self.wheel_note = "NVIDIA (driver unknown) -> cu124"
+        elif major >= 580 and self._nvidia_all_sm80_plus():
+            self.backend = "nvidia"
+            self.torch_index = "https://download.pytorch.org/whl/cu130"
+            self.wheel_note = f"NVIDIA SM 8.0+ (driver {driver}) -> cu130"
         elif major >= 525:
             self.backend = "nvidia"
             self.torch_index = "https://download.pytorch.org/whl/cu124"
