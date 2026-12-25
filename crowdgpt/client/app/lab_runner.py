@@ -16,10 +16,10 @@ import zipfile
 
 # Roll this pin only through the usual signed CrowdGPT release process.
 URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.3/SENECA-Lab.zip"
-DIGEST = "a6fe800fdc8ae8a1b853fac8b3f859dc8191816ba1e7991ea16d5b120d5b6004"
+DIGEST = "e7584d020a80910c1e51473b95b21d081529a3131cae762b7e61cc9e68dbfefa"
 MAXIMUM = 8 * 1024**2
-MODES = ("speed", "controls", "receipt")
-EVENTS = ("setup", "download", "stage", "progress", "result", "skipped", "exchange", "upload",
+MODES = ("speed", "pilot", "receipt")
+EVENTS = ("setup", "download", "stage", "progress", "result", "skipped", "submitted", "full_checks", "upload",
           "offer","installing","torch_only","recommended","checks","checks_unavailable","no_runtime",
           "incomplete", "saved", "done", "cancelled", "unavailable", "failed")
 
@@ -90,7 +90,7 @@ def message(line):
     if not isinstance(data, dict) or data.get("event") not in EVENTS:
         return None
     clean = {"event": data["event"]}
-    for key in ("speed","reserved","loss","steps","total","lag","weight","failed","pending","space","cosine"):
+    for key in ("speed","reserved","loss","steps","total","lag","weight","failed","pending","space","cosine","ratio","accepted","rejected","delayed"):
         value = data.get(key)
         low, high = (-1,1) if key=="cosine" else (0,1e9)
         if type(value) in (float,int) and math.isfinite(value) and low <= value <= high:
@@ -165,7 +165,7 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None):
             check()
             setup = "ask" if replies is not None and mode!="receipt" else "existing"
             cmd = [sys.executable,"-I","-B","-u","-X","utf8",str(entry),"--desktop",
-                   mode,setup,"consent-v1"]
+                   "pilot_receipt" if mode=="receipt" else mode,setup,"consent-v1"]
             with subprocess.Popen(cmd,cwd=entry.parent,env=environment(vram_gb),stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                                   start_new_session=os.name!="nt",

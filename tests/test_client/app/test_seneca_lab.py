@@ -43,8 +43,8 @@ class LabTests(unittest.TestCase):
 
     def test_explicit_consent_and_no_remote_methods(self):
         self.assertFalse(any(k.startswith('lab_') for k in web_app.WEB_API_METHODS))
-        for mode,minutes,consent in [('speed',60,False),('unknown',60,True),('controls',0,True),
-                ('controls',True,True),('controls',60,False),('pilot',60,True),('all',60,True),('reference',60,True)]:
+        for mode,minutes,consent in [('speed',60,False),('unknown',60,True),('pilot',0,True),
+                ('pilot',True,True),('pilot',60,False),('controls',60,True),('all',60,True),('reference',60,True)]:
             self.api.lab_queue(mode,'now',minutes,False,consent)
             self.assertFalse(self.job.busy())
         self.run_lab.assert_not_called()
@@ -61,7 +61,7 @@ class LabTests(unittest.TestCase):
     def test_after_drains_upload_and_resumes_only_by_request(self):
         self.running()
         self.api.start = mock.Mock()
-        self.api.lab_queue('controls','after',120,True,True)
+        self.api.lab_queue('pilot','after',120,True,True)
         self.assertTrue(self.api.stop_after_current_event.is_set())
         self.assertFalse(self.api.stop_event.is_set())
         self.run_lab.assert_not_called()
@@ -76,11 +76,11 @@ class LabTests(unittest.TestCase):
     def test_queued_cancel_releases_only_own_request(self):
         self.running()
         self.api.stop_after_current_event.set()
-        self.api.lab_queue('controls','after',60,False,True)
+        self.api.lab_queue('pilot','after',60,False,True)
         self.api.lab_cancel()
         self.assertTrue(self.api.stop_after_current_event.is_set())
         self.api.stop_after_current_event.clear()
-        self.api.lab_queue('controls','after',60,False,True)
+        self.api.lab_queue('pilot','after',60,False,True)
         self.api.lab_cancel()
         self.assertFalse(self.api.stop_after_current_event.is_set())
         self.run_lab.assert_not_called()
@@ -100,7 +100,7 @@ class LabTests(unittest.TestCase):
         self.api.start = mock.Mock()
         self.run_lab.return_value = 'failed'
         self.api.lab_queue('speed','after',60,True,True)
-        self.api.lab_queue('controls','after',60,True,True)
+        self.api.lab_queue('pilot','after',60,True,True)
         self.job.boundary = True
         self.job.training_ended()
         self.wait()
@@ -109,7 +109,7 @@ class LabTests(unittest.TestCase):
 
     def test_queued_job_does_not_run_on_training_exception(self):
         self.running()
-        self.api.lab_queue('controls','after',60,False,True)
+        self.api.lab_queue('pilot','after',60,False,True)
         self.job.training_ended()
         self.assertFalse(self.job.busy())
         self.run_lab.assert_not_called()
@@ -125,7 +125,7 @@ class LabTests(unittest.TestCase):
 
     def test_setup_permission_is_one_shot_and_bound_to_prompt(self):
         self.running()
-        self.api.lab_queue('controls','after',60,False,True)
+        self.api.lab_queue('pilot','after',60,False,True)
         self.api.lab_setup_answer(None,True)
         self.job.publish({"event":"offer"})
         first = self.job.state["choice"]
@@ -137,7 +137,7 @@ class LabTests(unittest.TestCase):
         self.assertIs(self.job.replies.get_nowait(),False)
         self.assertTrue(self.job.replies.empty())
         self.api.lab_cancel()
-        self.api.lab_queue('controls','after',60,False,True)
+        self.api.lab_queue('pilot','after',60,False,True)
         self.job.publish({"event":"offer"})
         self.api.lab_setup_answer(first,True)
         self.assertTrue(self.job.replies.empty())
@@ -186,6 +186,15 @@ class RunnerTests(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             lab_runner.unpack(Path(work),data)
+
+    def test_full_check_receipt_keeps_only_metrics(self):
+        message = lab_runner.message(
+            b'LAB {"event":"full_checks","accepted":1,"total":3,"delayed":1,"pending":1,'
+            b'"rejected":1,"failed":0,"cosine":-1.0,"ratio":1.4,"ticket":"unused"}')
+        self.assertEqual(message, dict(event='full_checks', accepted=1, total=3, delayed=1,
+                                       pending=1, rejected=1, failed=0, cosine=-1., ratio=1.4))
+        self.assertEqual(lab_runner.message(b'LAB {"event":"full_checks","cosine":null,"ratio":null}'),
+                         dict(event='full_checks'))
 
     def test_environment_and_output(self):
         self.assertEqual(lab_runner.message(b'LAB {"event":"skipped","case":"fla-matched","phase":"unavailable"}'),

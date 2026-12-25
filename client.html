@@ -766,7 +766,7 @@ body.dashboard-active #view-dashboard{height:100%}
           </div>
           <div id="lab-modes" role="radiogroup" aria-labelledby="lab-label" aria-describedby="lab-details">
             <label><input id="lab-speed" type="radio" name="lab-mode" value="speed" checked><span>Speed</span></label>
-            <label><input id="lab-async" type="radio" name="lab-mode" value="controls"><span>Async</span></label>
+            <label><input id="lab-async" type="radio" name="lab-mode" value="pilot"><span>Async</span></label>
           </div>
           <p id="lab-details"></p>
           <small id="lab-download">Requires native BF16. First download up to 2.1 GB. We check FLA and Triton before testing and ask before installing anything.</small>
@@ -1604,18 +1604,18 @@ drawGraph=function(){
 // ---------- pages ----------
 const PAGES=['overview','contrib','network','board','settings'];
 // The native bridge owns consent, execution, cancellation and accounting.
-function labMode(){return $('lab-async').checked?'controls':'speed'}
+function labMode(){return $('lab-async').checked?'pilot':'speed'}
 const labState={idle:'',idle_wait:'Waiting for an idle window',queued:'Waiting for this task to finish',starting:'Verifying test package…',
  draining:'Waiting for upload',setup:'Checking GPU, FLA and Triton…',download:'Checking model and sample…',
  offer:'Waiting for your choice',installing:'Setting up a separate SENECA environment…',torch_only:'Continuing with Torch',
  no_runtime:'No compatible GPU setup. Check your driver, BF16 support and disk space.',
- stage:'Preparing GPU…',progress:'Running',result:'Stage complete',skipped:'FLA unavailable. Using Torch.',upload:'Sending update…',exchange:'Update accepted',
+ stage:'Preparing GPU…',progress:'Running',result:'Stage complete',skipped:'FLA unavailable. Using Torch.',upload:'Sending update…',submitted:'Submitted for GPU review',
  done:'Test finished',saved:'Already submitted',incomplete:'Incomplete · diagnostic sent',failed:'Could not finish. Check setup, free space and the lab release.',
  unavailable:'Study unavailable, full or interrupted',limit:'Monthly limit reached',cancelled:'Cancelled',stopping:'Stopping…',
  refused:'Check training status. Finish Burn or cancel existing stop requests first.'};
 const labProfiles={'torch-matched':'Torch BF16','torch-production':'Torch FP32','torch-tuned':'Torch tuned',
  'torch-lean':'Torch low memory','fla-matched':'FLA BF16','fla-tuned':'FLA tuned','fla-lean':'FLA low memory'};
-let labBusy=false,labActive=false,labChoice=null,labRefresh=false,labDelayed=0,labTrials={};
+let labBusy=false,labActive=false,labChoice=null,labRefresh=false,labTrials={};
 function labOptions(){
   const local=labMode()==='speed',when=$('lab-when'),budget=$('lab-budget');
   if(!labBusy){
@@ -1626,9 +1626,9 @@ function labOptions(){
     if(!labActive)$('lab-resume').checked=false;
   }
   $('lab-details').textContent=local?'Find a fast setting that fits your GPU memory. Results stay on this computer.':
-    'Send three small updates to see how delays affect a shared test model. A free lab GPU can repeat the work and compare results later.';
+    'Train three short blocks. A lab GPU repeats each block. Only matching updates reach the test model. You can close the app after upload.';
   $('lab-consent-label').hidden=local;
-  $('lab-sharing').textContent='Send SENECA my GPU and software details, settings, timings, loss and updates for testing and replay. Other testers can receive the updated control weights.';
+  $('lab-sharing').textContent='Share my profile and compressed updates with SENECA. Other testers can download verified updates. Allow up to 340 MB up and 570 MB down, plus initial setup.';
   $('lab-options-label').textContent=when.selectedOptions[0].text+' · '+budget.selectedOptions[0].text+'/month';
   $('lab-refresh').hidden=local||labBusy||labActive;
   if(!labBusy){
@@ -1641,7 +1641,7 @@ function labOptions(){
   $('lab-run').disabled=labBusy||(!local&&!$('lab-consent').checked);
 }
 function clearLabReadings(){
-  labTrials={};labDelayed=0;
+  labTrials={};
   for(const key of ['live','report','breakdown','offer'])$('lab-'+key).hidden=true;
   $('lab-breakdown').open=false;
   $('lab-headline').textContent='';$('lab-verdict').textContent='';
@@ -1651,7 +1651,7 @@ function clearLabReadings(){
 }
 function labEvent(d){
   labBusy=!!d.busy;
-  $('lab-status').textContent=labRefresh&&d.event==='done'?'':labState[d.event]||'';
+  $('lab-status').textContent=d.event==='done'&&labMode()==='pilot'?(labRefresh?'':'Uploads complete'):labState[d.event]||'';
   if(d.event==='progress'&&d.steps===0)$('lab-status').textContent='Preparing GPU · first compilation can take several minutes';
   if(!labBusy)labRefresh=false;
   $('lab-offer').hidden=d.event!=='offer';
@@ -1669,7 +1669,7 @@ function labEvent(d){
     if(d.event!=='done')$('lab-eta').textContent='—';
   }
   labOptions();
-  if(['recommended','exchange','checks','checks_unavailable'].includes(d.event)){
+  if(['recommended','submitted','full_checks','checks_unavailable'].includes(d.event)){
     $('lab-measure').hidden=$('lab-report').hidden=false;
     const title=$('lab-headline'),note=$('lab-verdict');
     if(d.event==='recommended'&&labTrials[d.case]){
@@ -1677,16 +1677,23 @@ function labEvent(d){
       title.textContent='Recommended · '+labProfiles[d.case];
       note.textContent=Math.round(top.speed).toLocaleString()+' tok/s · '+top.reserved.toFixed(2)+' GiB peak · loss '+top.loss.toFixed(3);
     }
-    if(d.event==='exchange'){
-      if(d.lag>0)labDelayed++;
-      title.textContent=d.steps+' of '+d.total+' updates accepted · '+labDelayed+' delayed';
+    if(d.event==='submitted'){
+      title.textContent=d.steps+' of '+d.total+' updates submitted';
+      note.textContent='Verification runs separately. Check back after upload.';
     }
-    if(d.event==='checks'||d.event==='checks_unavailable'){
+    if(d.event==='checks_unavailable'){
       if(!title.textContent)title.textContent='Last Async test';
-      note.textContent=d.event==='checks_unavailable'?'No receipt available. Check again later.':
-        d.steps+d.pending+d.failed===0?'No GPU cross-check scheduled.':
-        d.steps+' of '+d.total+' GPU checks complete'+(d.steps?' · lowest direction similarity '+d.cosine.toFixed(4)+' (1 = same direction)':'')+
-        (d.pending?' · '+d.pending+' pending':'')+(d.failed?' · '+d.failed+' could not run':'');
+      note.textContent='No receipt available. Check again later.';
+    }
+    if(d.event==='full_checks'){
+      title.textContent=d.accepted+' of '+d.total+' verified and applied'+(d.pending?' · '+d.pending+' awaiting checks':'');
+      const items=[];
+      if(d.rejected)items.push(d.rejected+' mismatched');
+      if(d.failed)items.push(d.failed+' incomplete');
+      if(d.delayed)items.push(d.delayed+' delayed');
+      if(d.cosine!=null&&d.ratio!=null)items.push('Lowest similarity '+d.cosine.toFixed(4),'Largest norm ratio '+d.ratio.toFixed(3));
+      if(d.pending)items.push('Check back later. No need to keep the app open.');
+      note.textContent=items.join(' · ');
     }
   }
   if(d.event==='done')$('lab-live').hidden=true;
@@ -1710,11 +1717,10 @@ function labEvent(d){
       if(d.speed)$('lab-eta').textContent=Math.ceil((d.total-d.steps)*8192/d.speed/60)+' min';
     }
   }
-  if(d.event==='result'||d.event==='exchange'||d.event==='skipped'){
+  if(d.event==='result'||d.event==='skipped'){
     $('lab-breakdown').hidden=false;
     const li=document.createElement('li');
     if(d.event==='skipped')li.textContent='FLA unavailable. Using Torch.';
-    else if(d.event==='exchange')li.textContent='Update accepted · lag '+d.lag+' · weight '+d.weight.toFixed(3);
     else li.textContent=(labProfiles[d.case]||d.case)+' · '+Math.round(d.speed)+' tok/s · '+d.reserved.toFixed(2)+' GiB · CE '+d.loss.toFixed(4);
     $('lab-summary').appendChild(li);
   }
@@ -1739,7 +1745,7 @@ for(const answer of ['yes','no'])$('lab-'+answer).onclick=()=>{
   callApi('lab_setup_answer',labChoice,answer==='yes');labChoice=null;
 };
 $('lab-refresh').onclick=()=>{
-  if(labBusy||labActive||labMode()!=='controls')return;
+  if(labBusy||labActive||labMode()!=='pilot')return;
   labRefresh=true;
   callApi('lab_queue','receipt','now',Number($('lab-budget').value),false,true);
 };
