@@ -15,13 +15,13 @@ import urllib.request
 import zipfile
 
 # Roll this pin only through the usual signed CrowdGPT release process.
-URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.7.1/SENECA-Lab.zip"
-DIGEST = "a4b7dbfa1f7cc18fcd2d37218157748f90f227f774ed1a2f70322e4f58e0f804"
+URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.8/SENECA-Lab.zip"
+DIGEST = "2a5bba01cd8e7835a7153aded6caa73d70981fbc00f3b7a1fbcbe1a1ca537f06"
 MAXIMUM = 8 * 1024**2
-MODES = ("speed", "pilot", "receipt", "reference")
+MODES = ("speed", "pilot", "pilot_direct", "pilot_optimize", "receipt", "reference")
 EVENTS = ("setup", "download", "stage", "progress", "result", "skipped", "submitted", "full_checks", "upload",
           "offer","installing","torch_only","recommended","checks","checks_unavailable","no_runtime",
-          "incomplete", "saved", "done", "cancelled", "unavailable", "failed")
+          "incomplete", "saved", "done", "cancelled", "unavailable", "profile_failed", "failed")
 
 
 def environment(vram_gb=0):
@@ -207,7 +207,7 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None):
                     terminate(proc)
                     reader.join(timeout=3)
                 check()
-                if last and last[0] in ("unavailable","incomplete","cancelled","no_runtime"):
+                if last and last[0] in ("unavailable","incomplete","cancelled","no_runtime","profile_failed"):
                     return last[0]
                 if proc.returncode==0 and last and last[0] in ("done","saved"):
                     return last[0]

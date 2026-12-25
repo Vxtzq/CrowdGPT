@@ -45,10 +45,23 @@ class LabTests(unittest.TestCase):
         self.assertFalse(any(k.startswith('lab_') for k in web_app.WEB_API_METHODS))
         for mode,minutes,consent in [('speed',60,False),('unknown',60,True),('pilot',0,True),
                 ('pilot',True,True),('pilot',60,False),('controls',60,True),('all',60,True),
+                ('pilot_direct',60,False),('pilot_optimize',60,False),('pilot_unknown',60,True),
                 ('reference',60,False),('reference',60,1),('reference',0,True)]:
             self.api.lab_queue(mode,'now',minutes,False,consent)
             self.assertFalse(self.job.busy())
         self.run_lab.assert_not_called()
+
+    def test_async_startup_reaches_the_pinned_launcher(self):
+        for mode in ('pilot','pilot_direct','pilot_optimize'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                script = root/'child.py'
+                script.write_text(
+                    f"import sys\nassert sys.argv[1:]==['--desktop','{mode}','existing','consent-v1']\n"
+                    "print('LAB {\"event\":\"done\"}',flush=True)\n", encoding='ascii')
+                with mock.patch.object(Path,'home',return_value=root), \
+                        mock.patch.object(lab_runner,'package',return_value=script):
+                    self.assertEqual(lab_runner.run(mode,1,threading.Event(),lambda _:None),'done')
 
     def test_reference_needs_consent_and_can_wait_for_a_safe_boundary(self):
         self.running()
