@@ -4,6 +4,21 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.24 - 2026-12-25
+
+### New
+- Accounts with a long record of passed cross-checks are paired less often, down to a spot check on 10% of their tasks by default, and their solo tasks get cheap CPU checks. Existing accounts start with credit for the verified work they already did, and anonymous clients are always paired (#160).
+
+### Changed
+- A client that switches backend or loses a capability while it holds a task, such as moving from PyTorch CUDA to RS-CUDA, has that task released and is matched again. The coordinator used to keep handing it the same task it could not run (#164).
+
+### Fixed
+- The Krum distance sums sparse products in float64, the Engram tail reader checks the file size before it reads, and the solo check rejects non-finite base losses and margins and evaluates each candidate once (#147).
+
+### Security
+- Client addresses and delta file names are validated before they are used. Anonymous clients no longer show their address on the leaderboard or in proposals, rejected outliers never count toward the verified leaderboard or vote weight, and creating a proposal needs an account and is rate limited like voting (#159).
+- The evaluation service only reads checkpoints inside its allowed directories, checks the window count, and runs an evaluation off the event loop so `/health` keeps answering (#155).
+
 ## 3.23 - 2026-12-24
 
 ### Changed
