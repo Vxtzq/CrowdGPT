@@ -65,6 +65,8 @@ INSTALLER_I18N = {
         "heading": "Install CrowdGPT",
         "welcome": "Welcome to the CrowdGPT installation wizard",
         "choose_title": "Choose how to install CrowdGPT",
+        "seneca_title": "Install SENECA test suite",
+        "seneca_hint": "Launcher only (under 1 MB). You decide when to download test data or share results.",
         "choose_sub": "You can run the installer again later to change this.",
         "flash_title": "Flash",
         "flash_desc": "Rust trainer. Up to 1 GB installed, about 600 MB more on Linux with an NVIDIA card. Training is slower than Full.",
@@ -111,6 +113,8 @@ INSTALLER_I18N = {
         "title": "Installateur CrowdGPT", "heading": "Installer CrowdGPT",
         "welcome": "Bienvenue dans l'assistant d'installation CrowdGPT",
         "choose_title": "Choisissez comment installer CrowdGPT",
+        "seneca_title": "Installer la suite de tests SENECA",
+        "seneca_hint": "Lanceur seul (moins de 1 Mo). Vous décidez quand télécharger les données et partager les résultats.",
         "choose_sub": "Vous pourrez relancer l'installateur plus tard pour changer ce choix.",
         "flash_title": "Flash", "flash_desc": "Entraîneur Rust. Jusqu'à 1 Go installé, environ 600 Mo de plus sous Linux avec une carte NVIDIA. L'entraînement est plus lent que Full.",
         "full_title": "Full", "full_desc": "Entraîneur PyTorch. Environ 6 Go installés. L'entraînement est plus rapide avec CUDA ou ROCm.",
@@ -154,6 +158,8 @@ INSTALLER_I18N = {
         "title": "CrowdGPT Installationsprogramm", "heading": "CrowdGPT installieren",
         "welcome": "Willkommen beim CrowdGPT-Installationsassistenten",
         "choose_title": "Installationsart für CrowdGPT wählen",
+        "seneca_title": "SENECA-Testsuite installieren",
+        "seneca_hint": "Nur der Starter (unter 1 MB). Du entscheidest später, ob du Testdaten lädst oder Ergebnisse teilst.",
         "choose_sub": "Du kannst das Installationsprogramm später erneut starten, um dies zu ändern.",
         "flash_title": "Flash", "flash_desc": "Rust-Trainer. Bis zu 1 GB installiert, unter Linux mit einer NVIDIA-Karte etwa 600 MB mehr. Das Training ist langsamer als bei Full.",
         "full_title": "Full", "full_desc": "PyTorch-Trainer. Etwa 6 GB installiert. Das Training ist mit CUDA oder ROCm schneller.",
@@ -197,6 +203,8 @@ INSTALLER_I18N = {
         "title": "Instalador de CrowdGPT", "heading": "Instalar CrowdGPT",
         "welcome": "Bienvenido al asistente de instalación de CrowdGPT",
         "choose_title": "Elige cómo instalar CrowdGPT",
+        "seneca_title": "Instalar las pruebas de SENECA",
+        "seneca_hint": "Solo el iniciador (menos de 1 MB). Tú decides cuándo descargar datos o compartir resultados.",
         "choose_sub": "Puedes volver a ejecutar el instalador más tarde para cambiar esta opción.",
         "flash_title": "Flash", "flash_desc": "Entrenador Rust. Hasta 1 GB instalado, unos 600 MB más en Linux con una tarjeta NVIDIA. El entrenamiento es más lento que en Full.",
         "full_title": "Full", "full_desc": "Entrenador PyTorch. Unos 6 GB instalados. El entrenamiento es más rápido con CUDA o ROCm.",
@@ -240,6 +248,8 @@ INSTALLER_I18N = {
         "title": "Instalador do CrowdGPT", "heading": "Instalar o CrowdGPT",
         "welcome": "Bem-vindo ao assistente de instalação do CrowdGPT",
         "choose_title": "Escolha como instalar o CrowdGPT",
+        "seneca_title": "Instalar os testes do SENECA",
+        "seneca_hint": "Apenas o inicializador (menos de 1 MB). Você decide quando baixar dados ou compartilhar resultados.",
         "choose_sub": "Você pode executar o instalador novamente depois para mudar esta opção.",
         "flash_title": "Flash", "flash_desc": "Treinador Rust. Até 1 GB instalado, cerca de 600 MB a mais no Linux com uma placa NVIDIA. O treinamento é mais lento que no Full.",
         "full_title": "Full", "full_desc": "Treinador PyTorch. Cerca de 6 GB instalados. O treinamento é mais rápido com CUDA ou ROCm.",
@@ -283,6 +293,8 @@ INSTALLER_I18N = {
         "title": "CrowdGPT インストーラー", "heading": "CrowdGPT をインストール",
         "welcome": "CrowdGPT インストールウィザードへようこそ",
         "choose_title": "CrowdGPT のインストール方法を選択",
+        "seneca_title": "SENECA テストスイートをインストール",
+        "seneca_hint": "ランチャーのみ（1 MB未満）。テストデータの取得や結果の共有は後で選べます。",
         "choose_sub": "後でインストーラーを再実行して変更できます。",
         "flash_title": "Flash", "flash_desc": "Rust トレーナー。インストールサイズは最大 1 GB（NVIDIA カードの Linux では約 600 MB 増えます）。トレーニングは Full より遅いです。",
         "full_title": "Full", "full_desc": "PyTorch トレーナー。インストールサイズは約 6 GB。CUDA または ROCm でトレーニングが速くなります。",
@@ -326,6 +338,8 @@ INSTALLER_I18N = {
         "title": "CrowdGPT 安装程序", "heading": "安装 CrowdGPT",
         "welcome": "欢迎使用 CrowdGPT 安装向导",
         "choose_title": "选择如何安装 CrowdGPT",
+        "seneca_title": "安装 SENECA 测试套件",
+        "seneca_hint": "仅下载启动器（不到 1 MB）。你可以稍后选择是否下载测试数据或分享结果。",
         "choose_sub": "之后可以再次运行安装程序来更改此选项。",
         "flash_title": "Flash", "flash_desc": "Rust 训练器。安装大小最多 1 GB（在使用 NVIDIA 显卡的 Linux 上约多 600 MB）。训练速度比 Full 慢。",
         "full_title": "Full", "full_desc": "PyTorch 训练器。安装大小约 6 GB。使用 CUDA 或 ROCm 时训练更快。",
@@ -474,7 +488,10 @@ body.dark .btn-primary{background:var(--bg-softer)!important;color:var(--text)!i
 .header-right{display:flex;align-items:center;gap:8px}
 .lang-select{background:var(--bg-soft);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 7px;font-family:inherit;font-size:12px;cursor:pointer}
 .chooser{display:flex;flex-direction:column;gap:18px}
-.mode-screen{display:flex;flex-direction:column;gap:18px}
+.mode-screen{display:flex;flex-direction:column;gap:16px}
+.seneca-option{display:flex;gap:9px;align-items:flex-start;font-size:13px;font-weight:600;cursor:pointer}
+.seneca-option input{margin-top:3px;accent-color:var(--accent);cursor:pointer}
+.seneca-option small{display:block;color:var(--text-dim);font-size:12px;font-weight:400}
 .existing-hint,.reinstall-hint{font-size:12.5px;color:var(--text-dim);line-height:1.55}
 .existing{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border:1px solid var(--border-strong);border-radius:6px;background:var(--bg)}
 .existing-title{font-size:14px;font-weight:600}
@@ -531,6 +548,10 @@ footer{flex:0 0 auto;border-top:1px solid var(--border);background:var(--bg-soft
       </div>
       <div class="mode-screen" id="mode-screen">
         <div class="reinstall-hint hidden" id="reinstall-hint" data-i18n="reinstall_hint"></div>
+        <label class="seneca-option__SENECA_HIDDEN__">
+          <input type="checkbox" id="install-seneca" checked>
+          <span><span data-i18n="seneca_title"></span><small data-i18n="seneca_hint"></small></span>
+        </label>
         <div class="choices">
           <button class="choice" id="choose-flash" onclick="chooseMode('flash')">
             <span class="choice-title" data-i18n="flash_title"></span>
@@ -710,7 +731,7 @@ function showModeChooser() {
   document.getElementById('reinstall-hint').classList.toggle('hidden', !hasExisting);
   document.getElementById('btn-back').classList.toggle('hidden', !hasExisting);
   setFooter('mode');
-  setWindowSize(620, hasExisting ? 520 : 450);
+  setWindowSize(620, hasExisting ? 620 : 550);
 }
 
 function chooseUninstall() {
@@ -741,6 +762,9 @@ function populateLanguages() {
 }
 
 function chooseMode(mode) {
+  const seneca = document.getElementById('install-seneca');
+  // A repair goes straight from the existing-install screen to progress.
+  state.seneca = seneca.checked && seneca.getClientRects().length > 0;
   state.mode = mode === 'flash' ? 'flash' : (mode === 'everything' ? 'everything' : 'full');
   state.started = true;
   STEPS = state.mode === 'flash' ? STEPS_FLASH
@@ -752,7 +776,7 @@ function chooseMode(mode) {
   setFooter('progress');
   setSubtitle(t(state.mode === 'flash' ? 'sub_burn' : 'sub_check'));
   renderSteps();
-  window.pywebview.api.start_install(state.mode, LANG);
+  window.pywebview.api.start_install(state.mode, LANG, state.seneca);
 }
 
 window.onStep = function(id, status, detail) {
@@ -835,7 +859,7 @@ window.onFinish = function(ok, title, body, canRelaunch) {
       if (state.mode === 'uninstall') {
         window.pywebview.api.start_uninstall(LANG);
       } else {
-        window.pywebview.api.start_install(state.mode || 'full', LANG);
+        window.pywebview.api.start_install(state.mode || 'full', LANG, state.seneca);
       }
     };
     acts.appendChild(retry);
@@ -1391,6 +1415,10 @@ def _logo_data_uri(path: str) -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
 
 
+def _seneca_supported():
+    return sys.platform in ("win32", "linux") and platform.machine().lower() in ("amd64", "x86_64")
+
+
 def _render_installer_html(logo_light_uri: str, logo_dark_uri: str, lang: str | None = None) -> str:
     if not logo_light_uri:
         wrap = '<div class="logo-fallback" style="display:grid">C</div>'
@@ -1410,6 +1438,7 @@ def _render_installer_html(logo_light_uri: str, logo_dark_uri: str, lang: str | 
         return json.dumps(value, ensure_ascii=False).replace("</", "<\\/")
 
     return (HTML.replace("__LOGO_WRAP__", wrap)
+                .replace("__SENECA_HIDDEN__", "" if _seneca_supported() else " hidden")
                 .replace("__I18N_JSON__", _js_json(INSTALLER_I18N))
                 .replace("__LANG_NAMES_JSON__", _js_json(INSTALLER_LANG_NAMES))
                 .replace("__LANG_JSON__", _js_json(lang)))
@@ -1793,6 +1822,8 @@ def _add_windows_user_path(entry):
 # ============================================================
 
 class InstallerAPI:
+    _install_seneca = False  # Only the visible GUI chooser opts in.
+
     # Known ROCm-capable gfx targets on Windows via AMD TheRock.
     # Same list the v13 install.bat validates against.
     ROCM_WINDOWS_GFX_TARGETS = {
@@ -2099,7 +2130,8 @@ class InstallerAPI:
                 raise
 
     # ---------- Public API ----------
-    def start_install(self, mode=None, lang=None):
+    def start_install(self, mode=None, lang=None, seneca=False):
+        self._install_seneca = seneca is True and not self.headless and _seneca_supported()
         if mode:
             self.mode = _normalize_mode(mode)
         if lang:
@@ -2336,7 +2368,12 @@ class InstallerAPI:
             done += 1
             self.progress(done / total_steps * 100)
 
-        _begin("finalize"); self.subtitle(self._t("sub_finalize")); self.finalize(); _end("finalize")
+        _begin("finalize")
+        self.subtitle(self._t("sub_finalize"))
+        self.finalize()
+        if self._install_seneca:
+            self._cache_seneca()
+        _end("finalize")
         self._commit_venv()
 
         self.subtitle(self._t("sub_complete"))
@@ -3829,6 +3866,21 @@ StartupNotify=true
 
         self.log(f"App bundle: {app_bundle}", "ok")
 
+    def _cache_seneca(self):
+        # Use the installed client's exact pin and cache, including on standalone installs.
+        runner = self.installed_app_dir / "crowdgpt" / "client" / "app" / "lab_preload.py"
+        self.subtitle(self._t("seneca_title"))
+        try:
+            if not runner.is_file() or not runner.with_name("lab_runner.py").is_file():
+                raise FileNotFoundError(runner)
+            self.run([str(self.installed_venv_py), "-I", "-B", str(runner), "--cache-only"])
+        except (OSError, RuntimeError):
+            if self.cancelled:
+                raise
+            self.log("SENECA launcher unavailable. The client can retry when a test starts.", "warn")
+        if self.cancelled:
+            raise RuntimeError("Cancelled by user")
+
     def finalize(self):
         py = str(self.installed_venv_py)
         if self.mode in ("flash", "everything"):
@@ -4048,7 +4100,7 @@ def main():
         title=window_title,
         html=_render_installer_html(logo_light_uri, logo_dark_uri, lang),
         width=620,
-        height=450,
+        height=550,
         resizable=True,
         js_api=api,
     )
