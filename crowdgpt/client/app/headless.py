@@ -173,6 +173,10 @@ def _run_headless(args, emit, dashboard=None, control=None):
         if md is None: return 5
         return 0
 
+    def _drain_upload():
+        # Let an earlier round's upload finish; on user quit wait at most 15s (a second Ctrl+C force-quits).
+        upload._join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None))
+
     max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0; round_count = 0
     while not control.quit_event.is_set():
         if control.pause_event.is_set():
@@ -184,12 +188,13 @@ def _run_headless(args, emit, dashboard=None, control=None):
         round_count += 1; vram_budget.apply_vram_override(args.vram_gb)
         log.info(f"Round {round_count}" + (f"/{max_rounds}" if max_rounds else ""))
         try: rounds.run_single_round_wrapper(args.server, auth_token, stop_event, emit, stop_after=sac)
-        except errors.AuthRejected: return 2
+        except errors.AuthRejected:
+            _drain_upload(); return 2
         except errors.CoordinatorRejected as e:
             if getattr(e, "status", None) == 426 and not args.no_update:
                 log.warning("This client version is no longer accepted by the coordinator; looking for an update.")
                 update_policy._on_update_required(emit, lambda: stop_event.is_set() or sac.is_set())     # installs and restarts, or says how
-            upload._join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None)); return 7   # let an earlier round's upload finish; if the user quit, wait at most 15s (a second Ctrl+C force-quits)
+            _drain_upload(); return 7
         except errors.CohortAbort as e:
             if isinstance(e, errors.CohortKernelAbort):
                 emit('log', f"⚠️ {e}")
@@ -200,14 +205,16 @@ def _run_headless(args, emit, dashboard=None, control=None):
                 emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {low_vram.LOW_VRAM_GB:g} GB) for the next round.")
                 args.vram_gb = low_vram.LOW_VRAM_GB
                 try: backend_setup._do_backend_setup(selected, args.vram_gb, emit)
-                except Exception: return 3
+                except Exception:
+                    _drain_upload(); return 3
                 round_count -= 1
                 stop_event.wait(timeout=10.0)
                 continue
             emit('log', f"Training stopped: {e}")
-            upload._join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None))
+            _drain_upload()
             return 6
-        except errors.ArchIncompatible: return 6
+        except errors.ArchIncompatible:
+            _drain_upload(); return 6
         except KeyboardInterrupt:
             if control.quit_event.is_set():
                 break
@@ -233,6 +240,5 @@ def _run_headless(args, emit, dashboard=None, control=None):
         for _ in range(100):
             if stop_event.is_set() or sac.is_set(): break
             stop_event.wait(0.1)
-    # normal end of the run: the last round's upload must finish however long it takes; on quit wait at most 15s
-    upload._join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None))
+    _drain_upload()
     return 0
