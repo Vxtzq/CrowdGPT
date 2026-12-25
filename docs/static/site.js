@@ -187,7 +187,7 @@ const G = $('#guess'); if (G && window.GUESS) {
   const show = focus => {
     let n = GUESS[s].n; line.replaceChildren(GUESS[s].text); if (path.length) { const m = el('mark'); for (const i of path) { m.append(n[i][0]); n = n[i][2] || [] } line.append(m) } line.append(el('i')); const kids = node()
     list.replaceChildren(...kids.map(([t, p], i) => { const b = el('button', { type: 'button' }, el('b', { textContent: /^\s/.test(t) ? t.trim() || tr('a space') : t, lang: 'en' }), el('span', { textContent: pct(p) })); b.style.setProperty('--p', p / 100 + '%'); b.setAttribute('aria-label', `${t.trim() || tr('a space')}, ${pct(p)}`); b.onclick = () => { path.push(i); show(true) }; return b }))
-    if (kids.length) list.append(el('div', { className: 'rest' }, tr('Any of 151,665 other pieces'), el('span', { textContent: pct(10000 - kids.reduce((a, k) => a + k[1], 0)) })))
+    if (kids.length) list.append(el('div', { className: 'rest' }, tr('Any of {n} other pieces', { n: num(65532) }), el('span', { textContent: pct(10000 - kids.reduce((a, k) => a + k[1], 0)) })))
     else list.append(el('p', { textContent: tr('This page keeps five guesses for each sentence. Start again and take another path.') }))
     again.disabled = !path.length; auto.disabled = !kids.length; if (focus) (list.querySelector('button') || again).focus({ preventScroll: true })
     for (const [i, b] of $$('button', starts).entries()) b.setAttribute('aria-pressed', i === s)
