@@ -43,15 +43,16 @@ class LabTests(unittest.TestCase):
 
     def test_explicit_consent_and_no_remote_methods(self):
         self.assertFalse(any(k.startswith('lab_') for k in web_app.WEB_API_METHODS))
-        for mode,minutes,consent in [('speed',60,False),('unknown',60,True),('all',0,True),('all',True,True)]:
-            self.api.lab_queue(mode,'now',minutes,False,False,consent)
+        for mode,minutes,consent in [('speed',60,False),('unknown',60,True),('controls',0,True),
+                ('controls',True,True),('controls',60,False),('pilot',60,True),('all',60,True),('reference',60,True)]:
+            self.api.lab_queue(mode,'now',minutes,False,consent)
             self.assertFalse(self.job.busy())
         self.run_lab.assert_not_called()
 
     def test_immediate_never_resumes(self):
         self.api.start = mock.Mock()
         self.api.vram_gb = 6.0
-        self.api.lab_queue('speed','now',30,False,False,True)
+        self.api.lab_queue('speed','now',30,False,True)
         self.wait()
         self.run_lab.assert_called_once()
         self.assertEqual(self.run_lab.call_args.kwargs['vram_gb'],6.0)
@@ -60,7 +61,7 @@ class LabTests(unittest.TestCase):
     def test_after_drains_upload_and_resumes_only_by_request(self):
         self.running()
         self.api.start = mock.Mock()
-        self.api.lab_queue('reference','after',120,False,True,True)
+        self.api.lab_queue('controls','after',120,True,True)
         self.assertTrue(self.api.stop_after_current_event.is_set())
         self.assertFalse(self.api.stop_event.is_set())
         self.run_lab.assert_not_called()
@@ -75,18 +76,18 @@ class LabTests(unittest.TestCase):
     def test_queued_cancel_releases_only_own_request(self):
         self.running()
         self.api.stop_after_current_event.set()
-        self.api.lab_queue('all','after',60,False,False,True)
+        self.api.lab_queue('controls','after',60,False,True)
         self.api.lab_cancel()
         self.assertTrue(self.api.stop_after_current_event.is_set())
         self.api.stop_after_current_event.clear()
-        self.api.lab_queue('all','after',60,False,False,True)
+        self.api.lab_queue('controls','after',60,False,True)
         self.api.lab_cancel()
         self.assertFalse(self.api.stop_after_current_event.is_set())
         self.run_lab.assert_not_called()
 
     def test_idle_only_arms_at_confirmed_break(self):
         self.running()
-        self.api.lab_queue('speed','idle',60,False,False,True)
+        self.api.lab_queue('speed','idle',60,False,True)
         self.assertFalse(self.api.stop_after_current_event.is_set())
         self.job.cooldown()
         self.assertTrue(self.api.stop_after_current_event.is_set())
@@ -98,32 +99,78 @@ class LabTests(unittest.TestCase):
         self.running()
         self.api.start = mock.Mock()
         self.run_lab.return_value = 'failed'
-        self.api.lab_queue('pilot','after',60,False,True,True)
-        self.api.lab_queue('controls','after',60,False,True,True)
+        self.api.lab_queue('speed','after',60,True,True)
+        self.api.lab_queue('controls','after',60,True,True)
         self.job.boundary = True
         self.job.training_ended()
         self.wait()
-        self.assertEqual(self.run_lab.call_args.args[0],'pilot')
+        self.assertEqual(self.run_lab.call_args.args[0],'speed')
         self.api.start.assert_not_called()
 
     def test_queued_job_does_not_run_on_training_exception(self):
         self.running()
-        self.api.lab_queue('controls','after',60,False,False,True)
+        self.api.lab_queue('controls','after',60,False,True)
         self.job.training_ended()
         self.assertFalse(self.job.busy())
         self.run_lab.assert_not_called()
 
     def test_training_start_blocked_during_lab(self):
         self.api._start_training = mock.Mock()
-        self.api.lab_queue('speed','idle',60,False,False,True)
+        self.api.lab_queue('speed','idle',60,False,True)
         self.api.start()
         self.api._start_training.assert_not_called()
         self.api.lab_cancel()
         self.wait()
         self.run_lab.assert_not_called()
 
+    def test_setup_permission_is_one_shot_and_bound_to_prompt(self):
+        self.running()
+        self.api.lab_queue('controls','after',60,False,True)
+        self.api.lab_setup_answer(None,True)
+        self.job.publish({"event":"offer"})
+        first = self.job.state["choice"]
+        self.api.lab_setup_answer("wrong",True)
+        self.api.lab_setup_answer(first,1)
+        self.assertTrue(self.job.replies.empty())
+        self.api.lab_setup_answer(first,False)
+        self.api.lab_setup_answer(first,True)
+        self.assertIs(self.job.replies.get_nowait(),False)
+        self.assertTrue(self.job.replies.empty())
+        self.api.lab_cancel()
+        self.api.lab_queue('controls','after',60,False,True)
+        self.job.publish({"event":"offer"})
+        self.api.lab_setup_answer(first,True)
+        self.assertTrue(self.job.replies.empty())
+
+    def test_refresh_never_interrupts_training(self):
+        self.running()
+        for when in ('now','after','idle'):
+            self.api.lab_queue('receipt',when,30,False,True)
+            self.assertFalse(self.job.busy())
+            self.assertFalse(self.api.stop_after_current_event.is_set())
+        self.run_lab.assert_not_called()
+
 
 class RunnerTests(unittest.TestCase):
+    def test_setup_answer_reaches_child_without_closing_cancel_pipe(self):
+        import queue
+        for choice in (True,False):
+            replies = queue.Queue()
+            def notify(row):
+                if row['event']=='offer':
+                    replies.put(choice)
+            with tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                script = root/'child.py'
+                script.write_text(
+                    "import sys,os\nassert sys.argv[-2]=='ask'\n"
+                    "print('LAB {\"event\":\"offer\",\"space\":22}',flush=True)\n"
+                    f"assert os.read(0,1)=={b'y' if choice else b'n'!r}\n"
+                    "print('LAB {\"event\":\"done\"}',flush=True)\n", encoding='ascii')
+                with mock.patch.object(Path,'home',return_value=root), \
+                        mock.patch.object(lab_runner,'package',return_value=script):
+                    self.assertEqual(lab_runner.run('speed',1,threading.Event(),notify,replies=replies),'done')
+
     def test_archive_must_match_pin_and_stay_under_root(self):
         with tempfile.TemporaryDirectory() as work:
             for name in ['../bad','SENECA-Lab/../../bad','SENECA-Lab/start.py']:
@@ -167,7 +214,7 @@ class RunnerTests(unittest.TestCase):
                 encoding='ascii')
             with mock.patch.object(Path,'home',return_value=folder), \
                     mock.patch.object(lab_runner,'package',return_value=script):
-                status = lab_runner.run('speed',False,1,cancel,notify)
+                status = lab_runner.run('speed',1,cancel,notify)
             self.assertEqual(status,'cancelled')
             self.assertEqual(frames,['setup','cancelled'])
 

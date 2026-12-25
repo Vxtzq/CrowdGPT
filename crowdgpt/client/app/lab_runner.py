@@ -16,10 +16,11 @@ import zipfile
 
 # Roll this pin only through the usual signed CrowdGPT release process.
 URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.3/SENECA-Lab.zip"
-DIGEST = "17fb6a1fc4c6a8714b1a18666f885d9c8ebbdfe1dd8dcd373a55207860569135"
+DIGEST = "a6fe800fdc8ae8a1b853fac8b3f859dc8191816ba1e7991ea16d5b120d5b6004"
 MAXIMUM = 8 * 1024**2
-MODES = ("speed", "controls", "reference", "all", "pilot")
+MODES = ("speed", "controls", "receipt")
 EVENTS = ("setup", "download", "stage", "progress", "result", "skipped", "exchange", "upload",
+          "offer","installing","torch_only","recommended","checks","checks_unavailable","no_runtime",
           "incomplete", "saved", "done", "cancelled", "unavailable", "failed")
 
 
@@ -89,9 +90,10 @@ def message(line):
     if not isinstance(data, dict) or data.get("event") not in EVENTS:
         return None
     clean = {"event": data["event"]}
-    for key in ("speed","reserved","loss","steps","total","lag","weight"):
+    for key in ("speed","reserved","loss","steps","total","lag","weight","failed","pending","space","cosine"):
         value = data.get(key)
-        if type(value) in (float,int) and math.isfinite(value) and 0 <= value <= 1e9:
+        low, high = (-1,1) if key=="cosine" else (0,1e9)
+        if type(value) in (float,int) and math.isfinite(value) and low <= value <= high:
             clean[key] = value
     for key in ("case","phase"):
         value = data.get(key)
@@ -137,14 +139,14 @@ def terminate(proc):
             proc.wait(timeout=10)
 
 
-def run(mode, install, minutes, cancel, notify, vram_gb=0):
+def run(mode, minutes, cancel, notify, vram_gb=0, replies=None):
     if mode not in MODES or type(minutes) is not int or not 1 <= minutes <= 1440:
         raise ValueError("Invalid lab request")
     cache = Path.home()/".cache"/"crowdgpt-lab"
     cache.mkdir(mode=0o700,parents=True,exist_ok=True)
     month = time.strftime("%Y-%m", time.gmtime())
     budget = Budget(cache/"usage.sqlite3")
-    allowed = budget.change(month, minutes*60)
+    allowed = 120 if mode=="receipt" else budget.change(month, minutes*60)
     if not allowed:
         return "limit"
     start = time.monotonic()
@@ -161,8 +163,9 @@ def run(mode, install, minutes, cancel, notify, vram_gb=0):
             check()
             entry = package(Path(tmp),cache,check)
             check()
+            setup = "ask" if replies is not None and mode!="receipt" else "existing"
             cmd = [sys.executable,"-I","-B","-u","-X","utf8",str(entry),"--desktop",
-                   mode,"install" if install else "existing","consent-v1"]
+                   mode,setup,"consent-v1"]
             with subprocess.Popen(cmd,cwd=entry.parent,env=environment(vram_gb),stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                                   start_new_session=os.name!="nt",
@@ -184,12 +187,15 @@ def run(mode, install, minutes, cancel, notify, vram_gb=0):
                 try:
                     while proc.poll() is None:
                         check()
+                        if replies is not None and not replies.empty():
+                            proc.stdin.write(b'y' if replies.get_nowait() else b'n')
+                            proc.stdin.flush()
                         cancel.wait(.25)
                 finally:
                     terminate(proc)
                     reader.join(timeout=3)
                 check()
-                if last and last[0] in ("unavailable","incomplete","cancelled"):
+                if last and last[0] in ("unavailable","incomplete","cancelled","no_runtime"):
                     return last[0]
                 if proc.returncode==0 and last and last[0] in ("done","saved"):
                     return last[0]
@@ -198,5 +204,5 @@ def run(mode, install, minutes, cancel, notify, vram_gb=0):
         return "cancelled" if cancel.is_set() else "limit"
     finally:
         refund = allowed - math.ceil(time.monotonic()-start)
-        if refund > 0:
+        if refund > 0 and mode!="receipt":
             budget.change(month,0,refund)
