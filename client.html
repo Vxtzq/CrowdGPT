@@ -569,6 +569,9 @@ body.dashboard-active #view-dashboard{height:100%}
 #lab-options[open]{padding-bottom:14px}
 .lab-fields{gap:10px 16px;margin:2px 0 10px}
 .lab-fields label{gap:6px}
+#lab-startup-wrap{margin-top:12px;max-width:100%}
+#lab-startup-wrap[hidden]{display:none}
+#lab-startup-wrap label{flex:1;min-width:0}
 #lab-schedule,.lab-check{margin:12px 0 0}
 .lab-check{display:flex;gap:8px;align-items:baseline;cursor:pointer}
 .lab-check input,#lab-progress{accent-color:var(--accent)}
@@ -769,6 +772,15 @@ body.dashboard-active #view-dashboard{height:100%}
             <label><input id="lab-async" type="radio" name="lab-mode" value="pilot"><span>Async (3 × 40)</span></label>
           </div>
           <label class="lab-check" id="lab-reference-label"><input id="lab-reference" type="checkbox">Include the full benchmark (24 + 600 microsteps)</label>
+          <div class="lab-fields" id="lab-startup-wrap" hidden>
+            <label>Before Async
+              <select id="lab-startup" aria-describedby="lab-details">
+                <option value="pilot">Quick, use saved profile</option>
+                <option value="pilot_direct">Direct, skip benchmark</option>
+                <option value="pilot_optimize">Optimize, compare settings</option>
+              </select>
+            </label>
+          </div>
           <p id="lab-details"></p>
           <small id="lab-download"><span id="lab-host" hidden>Tests and downloads run on the machine hosting CrowdGPT. </span>Requires native BF16. First download up to 2.1 GB. We check FLA and Triton before testing and ask before installing anything.</small>
           <details id="lab-options">
@@ -1612,6 +1624,7 @@ const labState={idle:'',idle_wait:'Waiting for an idle window',queued:'Waiting f
  draining:'Waiting for upload',setup:'Checking GPU, FLA and Triton…',download:'Checking model and sample…',
  offer:'Waiting for your choice',installing:'Setting up a separate SENECA environment…',torch_only:'Continuing with Torch',
  no_runtime:'No compatible GPU setup. Check your driver, BF16 support and disk space.',
+ profile_failed:'GPU profile failed. Try Optimize or check your VRAM limit.',
  stage:'Preparing GPU…',progress:'Running',result:'Stage complete',skipped:'FLA unavailable. Using Torch.',upload:'Sending update…',submitted:'Submitted for GPU review',
  done:'Test finished',saved:'Already submitted',incomplete:'Incomplete. Diagnostic sent',failed:'Could not finish. Check setup, free space and the lab release.',
  unavailable:'Study unavailable, full or interrupted',limit:'Monthly limit reached',cancelled:'Cancelled',stopping:'Stopping…',
@@ -1625,6 +1638,7 @@ function labTest(){
 function labOptions(){
   const test=labTest(),local=test==='speed',when=$('lab-when'),budget=$('lab-budget');
   $('lab-reference-label').hidden=test==='pilot';
+  $('lab-startup-wrap').hidden=test!=='pilot';
   if(!labBusy){
     when.querySelector('[value=now]').disabled=labActive;
     when.querySelector('[value=after]').disabled=!labActive;
@@ -1634,10 +1648,14 @@ function labOptions(){
   }
   const speedText=window.__CROWD_WEB__?'Find a fast setting for the host GPU. Results stay on the host.':
     'Find a fast setting that fits your GPU memory. Results stay on this computer.';
+  const startup=$('lab-startup').value;
+  const intro=startup==='pilot_direct'?'Skip all benchmarks. Use a saved profile or a default for this GPU.':
+    startup==='pilot_optimize'?'Compare BF16 profiles and try up to 3 extra local memory tests of 32 microsteps each (30 min max each).':
+    'Reuse a working profile for this GPU, software and VRAM limit. If none matches, run one 16-microstep check.';
   $('lab-details').textContent=local?speedText:
-    'Train three short blocks. A lab GPU repeats each block. Only matching updates reach the test model. You can close the app after upload.';
+    intro+' A lab GPU repeats each of your three blocks. Only matching updates reach the test model.';
   $('lab-consent-label').hidden=local;
-  $('lab-sharing').textContent='Run up to 3 extra local memory tests of 32 microsteps each (30 min max each). Diagnostics stay local. Send my BF16 profile and 3 × 40 microsteps of updates to SENECA. Enrolled testers can download verified updates and model snapshots. Allow 14 GiB free, up to 340 MB up and 11.3 GB down, plus setup and retries.';
+  $('lab-sharing').textContent='Send my BF16 profile and 3 × 40 microsteps of updates to SENECA. Enrolled testers can download verified updates and model snapshots. Diagnostics stay local. Allow 14 GiB free, up to 340 MB up and 11.3 GB down, plus setup and retries.';
   $('lab-options-label').textContent=when.selectedOptions[0].text+', '+budget.selectedOptions[0].text+'/month';
   $('lab-refresh').hidden=test!=='pilot'||labBusy||labActive;
   if(test==='reference'){
@@ -1679,6 +1697,7 @@ function labEvent(d){
   labBusy=!!d.busy;
   if(d.mode){
     $('lab-reference').checked=d.mode==='reference';
+    $('lab-startup').value=['pilot_direct','pilot_optimize'].includes(d.mode)?d.mode:'pilot';
     if(d.mode==='reference')$('lab-speed').checked=true;
   }
   $('lab-status').textContent=d.event==='done'&&labMode()==='pilot'?(labRefresh?'':'Uploads complete'):labState[d.event]||'';
@@ -1689,7 +1708,7 @@ function labEvent(d){
     tuned:'Async (tuned)',fallback:'Async (retry on original plan)'})[d.phase];
   if(d.event==='offer'){
     labChoice=d.choice;
-    $('lab-missing').textContent=d.phase==='torch'?'FLA or Triton is missing or incompatible.':'SENECA needs a compatible GPU environment.';
+    $('lab-missing').textContent=d.phase==='torch'?'Torch BF16 works. SENECA needs fla-core 0.6.2 and compatible Triton for FLA.':'SENECA needs a compatible GPU environment.';
     $('lab-space').textContent='Download PyTorch, FLA, Triton and dependencies in a separate environment (several GB). Allow '+d.space+' GiB free. Your CrowdGPT installation stays unchanged.';
     $('lab-no').hidden=d.phase!=='torch';
   }
@@ -1698,6 +1717,7 @@ function labEvent(d){
   document.querySelectorAll('#lab-panel input,#lab-panel select').forEach(e=>e.disabled=labBusy);
   if(!labBusy){
     $('lab-consent').checked=false;$('lab-resume').checked=false;
+    $('lab-startup').value='pilot';
     if(d.event!=='done')$('lab-eta').textContent='—';
   }
   labOptions();
@@ -1768,15 +1788,15 @@ function labEvent(d){
   }
 }
 $('lab-panel').addEventListener('change',e=>{
-  if(e.target.name==='lab-mode'||e.target.id==='lab-reference'){
-    if(e.target.name==='lab-mode')$('lab-reference').checked=false;
+  if(e.target.name==='lab-mode'||e.target.id==='lab-reference'||e.target.id==='lab-startup'){
+    if(e.target.name==='lab-mode'){$('lab-reference').checked=false;$('lab-startup').value='pilot'}
     $('lab-consent').checked=false;$('lab-status').textContent='';
     clearLabReadings();
   }
   labOptions();
 });
 $('lab-run').onclick=()=>{
-  const mode=labTest();
+  const mode=labTest()==='pilot'?$('lab-startup').value:labTest();
   const consent=mode==='speed'||$('lab-consent').checked;
   if(labBusy||$('lab-run').disabled||!consent)return;
   clearLabReadings();
@@ -2041,6 +2061,7 @@ function onEvent(ev,data){
     if(!labBusy&&wasActive!==labActive)$('lab-when').value=labActive?'after':'now';
     if(ev==='logged_out'){
       clearLabReadings();$('lab-consent').checked=false;$('lab-speed').checked=true;$('lab-reference').checked=false;
+      $('lab-startup').value='pilot';
       $('lab-resume').checked=false;
     }
     labOptions();

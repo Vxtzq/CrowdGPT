@@ -59,6 +59,21 @@ class WebLab(unittest.TestCase):
         self.assertEqual(c.post(path, json=["pilot"]).status_code, 400)
         self.run_lab.assert_not_called()
 
+    def test_async_startup_choice_requires_consent_and_reaches_host(self):
+        c = self.browser(self.token)
+        c.headers["Authorization"] = "Bearer " + self.token
+        for mode in ("pilot_direct", "pilot_optimize"):
+            self.run_lab.reset_mock()
+            args = [mode, "now", 30, False]
+            c.post("/api/lab_queue", json=args+[False])
+            self.run_lab.assert_not_called()
+            self.assertEqual(c.post("/api/lab_queue", json=args+[True]).status_code, 204)
+            worker = self.job.worker
+            if worker:
+                worker.join(3)
+            self.run_lab.assert_called_once()
+            self.assertEqual(self.run_lab.call_args.args[:2], (mode, 30))
+
     def test_consent_and_one_setup_answer_across_tabs(self):
         c = self.browser(self.token)
         c.headers["Authorization"] = "Bearer " + self.token
