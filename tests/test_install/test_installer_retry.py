@@ -54,7 +54,7 @@ class InstallerRetryTest(unittest.TestCase):
         body = match.group(1)
         self.assertIn("state.mode === 'uninstall'", body)
         self.assertIn("window.pywebview.api.start_uninstall(LANG);", body)
-        self.assertIn("window.pywebview.api.start_install(state.mode || 'full', LANG);", body)
+        self.assertIn("window.pywebview.api.start_install(state.mode || 'full', LANG, state.seneca);", body)
 
     def test_log_flusher_restarts_after_finish_on_retry(self):
         api = self._make_api(headless=False)
