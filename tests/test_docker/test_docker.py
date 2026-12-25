@@ -169,6 +169,60 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
         self.assertEqual(cwd.resolve(), app.resolve())
         self.assertFalse((data / "client").exists())
 
+    def test_failed_copy_leaves_existing_client_intact(self):
+        if os.getuid() == 0:
+            self.skipTest("the root branch re-execs through gosu")
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _fake_app(tmp, "4.15")
+            data = Path(tmp, "data")
+            (data / "checkpoints").mkdir(parents=True)
+            client = data / "client"
+            (client / PACKAGE / "client").mkdir(parents=True)
+            (client / "client.py").write_text('CLIENT_VERSION = "4.9"\n')
+            (client / "client.html").write_text("html 4.9\n")
+            (client / VERSION_FILE).write_text('__version__ = "4.9"\n')
+
+            bindir = Path(tmp, "bin")
+            bindir.mkdir()
+            real_cp = shutil.which("cp") or "/bin/cp"
+            fake_cp = bindir / "cp"
+            fake_cp.write_text(
+                '#!/bin/sh\n'
+                'for a in "$@"; do\n'
+                '    case "$a" in */crowdgpt|*/crowdgpt.new) exit 1 ;; esac\n'
+                'done\n'
+                f'exec {shlex.quote(real_cp)} "$@"\n'
+            )
+            fake_cp.chmod(fake_cp.stat().st_mode | stat.S_IXUSR)
+            env = {
+                "PATH": f"{bindir}:/usr/bin:/bin",
+                "CROWDGPT_DATA_DIR": str(data),
+                "CROWDGPT_APP_DIR": str(app),
+            }
+            out = subprocess.run(["bash", str(ENTRYPOINT)], env=env, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(out.returncode, 0)
+            self.assertTrue((client / "client.html.new").exists(), "first item should have staged before failure")
+            self.assertEqual((client / "client.py").read_text(), 'CLIENT_VERSION = "4.9"\n')
+            self.assertEqual((client / "client.html").read_text(), "html 4.9\n")
+            self.assertEqual((client / VERSION_FILE).read_text(), '__version__ = "4.9"\n')
+
+    def test_replaces_existing_symlink_for_updatable_package(self):
+        external_dir = []
+        def setup(app, data):
+            ext = data / "external_pkg"
+            ext.mkdir()
+            (ext / "sentinel.txt").write_text("keep\n")
+            external_dir.append(ext)
+            (data / "client").mkdir()
+            (data / "client" / "client.py").write_text('CLIENT_VERSION = "4.9"\n')
+            os.symlink(str(ext), data / "client" / PACKAGE)
+        _, _, _, app, data = self.run_entrypoint({}, version="4.15", setup=setup)
+        pkg = data / "client" / PACKAGE
+        self.assertTrue(pkg.is_dir() and not pkg.is_symlink())
+        self.assertEqual((data / "client" / VERSION_FILE).read_text(), '__version__ = "4.15"\n')
+        self.assertFalse((external_dir[0] / f"{PACKAGE}.new").exists())
+        self.assertTrue((external_dir[0] / "sentinel.txt").exists())
+
 
 @unittest.skipIf(os.name == "nt" or shutil.which("bash") is None, "runs the Linux container's bash scripts")
 class RunShWebHintTest(unittest.TestCase):
