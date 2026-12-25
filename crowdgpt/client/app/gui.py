@@ -1,7 +1,24 @@
 """The desktop window: pywebview start-up and shutdown."""
-import base64, logging, os, sys, threading, time
+import base64
+import logging
+import os
+import sys
+import threading
+import time
 
-from crowdgpt.client.app import webviewlib, icons, win_icon, event_sink, jsapi, webpage, stall_watchdog, hw_warmup, ui_watchdog, dash_glue, update_policy
+from crowdgpt.client.app import (
+    dash_glue,
+    event_sink,
+    hw_warmup,
+    icons,
+    jsapi,
+    stall_watchdog,
+    ui_watchdog,
+    update_policy,
+    webpage,
+    webviewlib,
+    win_icon,
+)
 from crowdgpt.client.device import device_state
 from crowdgpt.client.transfer import upload
 
@@ -95,7 +112,7 @@ def _close_after_upload(api, window):
     return on_closing
 
 def run_gui(args):
-    if not webviewlib._WEBVIEW_OK:
+    if not webviewlib.ensure_loaded():
         log.error(f"GUI unavailable: {webviewlib._WEBVIEW_ERR}")
         log.error("The desktop window needs pywebview. Without it, use --headless (terminal) or --headless --web (browser).")
         return 4

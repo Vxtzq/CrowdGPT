@@ -1230,16 +1230,47 @@ _ensure_package()
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+def _is_desktop_launch():
+    """True when client.py runs as __main__ and will open the desktop GUI window."""
+    if __name__ != "__main__":
+        return False
+    if "-h" in sys.argv[1:] or any(
+        _cli_option(n, k) is not None
+        for n, k in (("--help", 5), ("--version", 4), ("--doctor", 4), ("--repair", 5),
+                     ("--register", 5), ("--login", 3), ("--web", 5), ("--headless", 5))
+    ):
+        return False
+    return True
+
+
+def _configure_stdio_and_logging():
+    """Wrap stdout/stderr in UTF-8 streams and configure root logging for CLI runs."""
+    for _stream_name in ("stdout", "stderr"):
+        _stream = getattr(sys, _stream_name)
+        if _stream is None:
+            _stream = open(os.devnull, "w", encoding="utf-8")
+        elif getattr(_stream, "buffer", None) is not None:
+            _stream = io.TextIOWrapper(_stream.buffer, encoding="utf-8", errors="replace")
+        setattr(sys, _stream_name, _stream)
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
+
+
 try:
     from crowdgpt.client.core import launcher as _launcher
     _launcher.bind(globals())
     from crowdgpt.client.core import gpu_extras
-    if __name__ == "__main__" and not _DOCTOR_ONLY:
-        try:
-            gpu_extras.activate(CLIENT_FILE.resolve().parent)
-        except Exception as exc:
-            _update_say(f"Skipping optional GPU packages ({type(exc).__name__}).")
-    from crowdgpt.client.app import webviewlib      # before torch, as in the single-file client
+    if __name__ == "__main__":
+        _configure_stdio_and_logging()
+        if not _DOCTOR_ONLY:
+            try:
+                gpu_extras.activate(CLIENT_FILE.resolve().parent)
+            except Exception as exc:
+                _update_say(f"Skipping optional GPU packages ({type(exc).__name__}).")
+        if _is_desktop_launch():
+            # Desktop runs initialize pywebview and Linux WebKitGTK defaults explicitly
+            # before torch loads native libraries (not via import-time side effects).
+            import crowdgpt.client.app.webviewlib as _webviewlib
+            _webviewlib.ensure_loaded()
     try:
         import torch
     except ModuleNotFoundError as _torch_missing:
@@ -1254,21 +1285,12 @@ try:
         os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
         os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
-    for _stream_name in ("stdout", "stderr"):
-        _stream = getattr(sys, _stream_name)
-        if _stream is None:
-            _stream = open(os.devnull, "w", encoding="utf-8")
-        elif getattr(_stream, "buffer", None) is not None:
-            _stream = io.TextIOWrapper(_stream.buffer, encoding="utf-8", errors="replace")
-        setattr(sys, _stream_name, _stream)
-    del _stream_name, _stream
-    logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
-    from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler, package_state
-    from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe, low_vram, rocm_blas, rs_release, burn_backend
-    from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, embedding, residency, block_runner, transformer, crowd_v17
-    from crowdgpt.client.transfer import download, accounts, delta_codec, transport, client_headers, dataset, heartbeat, round_wait, task_fetch, chunked_upload, dense_delta, sparse_delta, engram_delta, ngd1, upload, hf_cache, weights, delta_encode
-    from crowdgpt.client.training import head_projection, degrade_ladder, mtp_hook, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, loss_summary, round_autocast, saved_act_compress, cross_entropy, trainstep, model_build, multigpu, rounds
-    from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, event_sink, tui_text, run_control, arguments, stall_watchdog, ui_watchdog, account_cli, api_account, api_devices, tui_events, tui_keys, tui_labels, tui_panels, tui, update_policy, webpage, hw_warmup, doctor_probes, doctor_report, doctor, api_updates, api_training, dash, dash_glue, jsapi, gui, headless, web_runner, cli
+    from crowdgpt.client.core import config, device_id, envvars, errors, filelog, jsonsafe, migration, package_state, phase_timing, profiler, storage, throughput, ui_prefs
+    from crowdgpt.client.device import accel, autopause, backend_setup, batch_sizing, burn_backend, device_state, gpu_pin, hardware, hwprobe, low_vram, memory_estimate, memory_probe, offload_plan, optim_capability, placement, rocm_blas, rs_release, vram_budget
+    from crowdgpt.client.model import attention, base_weights, block_runner, compiling, crowd_v17, embedding, engram, kernel_select, kernels, param_layout, residency, rotary, swiglu, tokenizer, transformer, transformer_block
+    from crowdgpt.client.transfer import accounts, chunked_upload, client_headers, dataset, delta_codec, delta_encode, dense_delta, download, engram_delta, heartbeat, hf_cache, ngd1, round_wait, sparse_delta, task_fetch, transport, upload, weights
+    from crowdgpt.client.training import adamw, cross_entropy, degrade_ladder, engram_adam, gradients, guard, head_projection, heap, learning_rate, loss_summary, model_build, mtp_hook, multigpu, offload_adamw, paradigm_hook, projection, round_autocast, rounds, saved_act_compress, task_meta, trainstep, unit_checkpoint, warmup
+    from crowdgpt.client.app import account_cli, api_account, api_devices, api_training, api_updates, arguments, cli, dash, dash_glue, doctor, doctor_probes, doctor_report, event_sink, gui, headless, hw_warmup, icons, jsapi, logos, richlib, run_control, stall_watchdog, tui, tui_events, tui_keys, tui_labels, tui_panels, tui_text, ui_watchdog, update_policy, web_runner, webpage, webviewlib, win_icon
 
     if getattr(torch, "__crowdgpt_stub__", False) is True:
         # Keep the stub only in modules that imported it above; hide it from later library
@@ -1276,6 +1298,10 @@ try:
         for _mod_name in [name for name in sys.modules if name == "torch" or name.startswith("torch.")]:
             sys.modules.pop(_mod_name, None)
 
+    if not _DOCTOR_ONLY:
+        storage.ensure_checkpoint_dir()
+        migration.migrate_if_needed()
+        device_id.init_device_id()
     package_state._note_package_state()      # dev mode: are these the files of the signed release?
 except Exception as _import_error:
     # The files are the signed release's own, and they do not import here: only a newer release can fix that.

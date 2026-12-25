@@ -1,7 +1,7 @@
 """The persistent identifier of this machine."""
 import json, logging, os, time, uuid
 
-from crowdgpt.client.core import launcher, storage
+from crowdgpt.client.core import storage
 
 log = logging.getLogger("client")
 
@@ -52,6 +52,14 @@ def _load_or_create_device_id() -> str:
     return new_id
 
 DEVICE_ID = None
-if not launcher._DOCTOR_ONLY:
+
+
+def init_device_id():
+    """Load or create this installation's persistent device ID (idempotent)."""
+    global DEVICE_ID
+    if DEVICE_ID is not None:
+        return DEVICE_ID
+    storage.ensure_checkpoint_dir()
     DEVICE_ID = _load_or_create_device_id()
     log.info(f"[device] id={DEVICE_ID[:8]}… ({storage.DEVICE_ID_FILE.name})")
+    return DEVICE_ID

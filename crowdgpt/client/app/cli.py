@@ -1,7 +1,7 @@
 """Picks the runner for the given arguments; main()."""
 import ctypes, logging, os, sys
 
-from crowdgpt.client.core import launcher, filelog, config, profiler
+from crowdgpt.client.core import config, device_id, filelog, launcher, migration, profiler, storage
 from crowdgpt.client.device import gpu_pin
 from crowdgpt.client.app import doctor, update_policy, arguments, headless, web_runner, gui, account_cli
 
@@ -18,6 +18,7 @@ def _warn_about_config():
     if config.MODELDATA_ENDPOINT_WARNING: log.warning(config.MODELDATA_ENDPOINT_WARNING)
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
     args = arguments.parse_args()
     if args.repair:                     # client.py answers --repair itself, before it imports this package
         sys.exit(launcher._repair_cli())
@@ -26,6 +27,11 @@ def main():
 
     if args.no_engram and config.ENGRAM_ACTIVE:
         os.environ["CROWDGPT_ENGRAM"] = "0"; config.ENGRAM_ACTIVE = False
+
+    if not args.doctor:
+        storage.ensure_checkpoint_dir()
+        migration.migrate_if_needed()
+        device_id.init_device_id()
 
     if args.gpu is not None and not (args.register or args.login):
         try: gpu_pin._pin_gpu(args.gpu, args.backend)

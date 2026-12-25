@@ -402,11 +402,24 @@ DEFAULT_LOGO_SVG = (
     '</g></svg>'
 )
 
-try:
-    import webview
-except ImportError:
-    # Headless installs skip pywebview.
-    webview = None
+webview = None
+_webview_loaded = False
+
+
+def _load_webview():
+    """Import pywebview on demand (skipped for headless installs and module imports)."""
+    global webview, _webview_loaded
+    if webview is not None:
+        return webview
+    if not _webview_loaded:
+        _webview_loaded = True
+        try:
+            import webview as _webview
+
+            webview = _webview
+        except ImportError:
+            webview = None
+    return webview
 
 
 # ============================================================
@@ -4043,7 +4056,7 @@ def main():
         if not has_display:
             print("[installer] No DISPLAY / WAYLAND_DISPLAY — using headless mode.", flush=True)
             headless = True
-        elif webview is None or not _webview_backend_ok():
+        elif _load_webview() is None or not _webview_backend_ok():
             print("[installer] No pywebview GUI backend available — using headless mode.", flush=True)
             headless = True
 
