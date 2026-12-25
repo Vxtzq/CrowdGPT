@@ -99,7 +99,8 @@ class DoctorReportTests(unittest.TestCase):
                         return real_recommend(*a, **kw)
 
                     with mock.patch.object(client.optim_capability.torch.cuda, "is_available",
-                                           side_effect=AssertionError("must not touch GPU inline")), \
+                                           side_effect=AssertionError("must not touch GPU inline"),
+                                           create=True), \
                          mock.patch.object(client.optim_capability, "has_bitsandbytes", return_value=True), \
                          mock.patch.object(client.batch_sizing, "recommend_batch_size", side_effect=spy_recommend):
                         report, _ = self._run_report(
