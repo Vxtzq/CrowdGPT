@@ -1404,9 +1404,11 @@ function updTrain(){
   if(one)one.textContent=lv!=null&&isFinite(lv)?(ce!=null?'Next-token CE '+ce.toFixed(4)+' · total ':'loss ')+lv.toFixed(4):'';
   if(pct==null){pe.textContent='';le.textContent='';return}
   bar.firstElementChild.style.width=Math.min(100,S.stats.step/S.stats.target*100).toFixed(2)+'%';
-  pe.textContent=pct+'%';pe.style.left=pct+'%';pe.classList.toggle('out',pct<8);
+  pe.textContent=pct+'%';pe.style.left=pct+'%';
   const tl=Number(S.stats.time_left);le.textContent=isFinite(tl)&&tl>0?(tl<1?'under a minute':Math.round(tl)+' min')+' left':'';
-  const w=bar.clientWidth;le.style.visibility=w&&pct/100*w+pe.offsetWidth>w-le.offsetWidth-24?'hidden':'visible';
+  const w=bar.clientWidth,fillW=pct/100*w,outside=w?fillW<pe.offsetWidth+2:pct<8;
+  pe.classList.toggle('out',outside);
+  le.style.visibility=w&&(outside?fillW+pe.offsetWidth:fillW)>w-le.offsetWidth-24?'hidden':'visible';
 }
 // S.cur's upload: its own result first (from 'task_end'), then the pool's outcome (from the coordinator)
 function curRes(){
