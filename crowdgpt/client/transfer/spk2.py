@@ -264,9 +264,20 @@ def decode_spk2(raw: bytes, model_size: int):
     want = (total + chunk - 1) // chunk
     if n_chunks != want:
         raise ValueError(f"SPK2 declares {n_chunks} chunks, {total} params needs {want}")
+    last_len = total - (n_chunks - 1) * chunk
+    if n_chunks > 1 and not (1 <= m_full <= chunk):
+        raise ValueError(f"chunk 0: m={m_full} does not fit {chunk} coordinates")
+    if not (1 <= m_last <= last_len):
+        raise ValueError(f"chunk {n_chunks - 1}: m={m_last} does not fit {last_len} coordinates")
+    full_bytes = m_full * 2 + (m_full + 3) // 4 + SPK2_LEVELS * 2
+    last_bytes = m_last * 2 + (m_last + 3) // 4 + SPK2_LEVELS * 2
+    need_total = SPK2_HEADER + (n_chunks - 1) * full_bytes + last_bytes
+    if len(raw) < need_total:
+        raise ValueError(f"short SPK2 block: {len(raw)} bytes, need {need_total}")
+    n_entries = (n_chunks - 1) * m_full + m_last
     pos = SPK2_HEADER
-    idx_out = np.empty(n_chunks * max(1, m_full), dtype=np.int64)
-    val_out = np.empty(n_chunks * max(1, m_full), dtype=np.float32)
+    idx_out = np.empty(n_entries, dtype=np.int64)
+    val_out = np.empty(n_entries, dtype=np.float32)
     k = 0
     for c in range(n_chunks):
         start = c * chunk
