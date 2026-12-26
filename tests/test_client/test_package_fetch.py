@@ -114,6 +114,47 @@ class FetchCase(unittest.TestCase):
 
 
 class OptionalWheelsTest(FetchCase):
+    def test_normal_start_requires_consent_and_verified_release(self):
+        from crowdgpt.client.core import gpu_extras
+        import os
+        with mock.patch.object(gpu_extras, "provision") as install, \
+                mock.patch.object(gpu_extras, "needs_setup", return_value=True) as missing, \
+                mock.patch.object(client, "_is_release_install", return_value=True) as signed, \
+                mock.patch.object(client.sys, "argv", ["client.py"]), \
+                mock.patch.dict(os.environ, CROWDGPT_NO_UPDATE="", CROWDGPT_UPDATE_POLICY="", CROWDGPT_AUTO_FLA=""):
+            client._finish_gpu_update(self.home, startup=True)
+            policy = self.home / "checkpoints" / "update_policy.json"
+            policy.parent.mkdir(exist_ok=True)
+            policy.write_text('{"mode":"ask"}')
+            client._finish_gpu_update(self.home, startup=True)
+            missing.assert_not_called()
+            policy.write_text('{"mode":"auto"}')
+            client._finish_gpu_update(self.home, startup=True)
+            install.assert_called_once_with(self.home, client._package_progress, client._update_say, startup=True)
+            install.reset_mock()
+            os.environ["CROWDGPT_UPDATE_POLICY"] = "ask"
+            client._finish_gpu_update(self.home, startup=True)
+            install.assert_not_called()
+            os.environ["CROWDGPT_AUTO_FLA"] = "1"
+            client._finish_gpu_update(self.home, startup=True)
+            install.assert_called_once()
+            install.reset_mock()
+            signed.return_value = False
+            client._finish_gpu_update(self.home, startup=True)
+            signed.return_value = True
+            os.environ["CROWDGPT_UPDATE_POLICY"] = "off"
+            client._finish_gpu_update(self.home, startup=True)
+            os.environ["CROWDGPT_UPDATE_POLICY"] = "auto"
+            for arg in ("--version", "--register", "--login", "--no-update", "--doctor", "--dry-run",
+                        "--help", "--repair", "--backend=cpu", "--backend=rs-rocm", "--backend=burn-cuda"):
+                with mock.patch.object(client.sys, "argv", ["client.py", arg]):
+                    client._finish_gpu_update(self.home, startup=True)
+            install.assert_not_called()
+            missing.return_value = False
+            signed.reset_mock()
+            client._finish_gpu_update(self.home, startup=True)
+            signed.assert_not_called()
+
     def test_only_a_signed_handoff_runs_the_hook_once_after_saving(self):
         def finish(base):
             # Windows runners may expose the same temp directory via an 8.3 alias.

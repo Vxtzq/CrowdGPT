@@ -355,18 +355,25 @@ Code: the end of `_install_package` and `_save_release` in [client.py](../../cli
 
 ### Optional GPU packages
 
-When finishing a signed update, the new client can add missing Triton and
-FLA packages to a Full or Everything installation. This happens after the
-client files have been verified and before the client imports PyTorch.
-The update screen shows when it is installing GPU packages. Normal launches
-make no package downloads. Set `CROWDGPT_AUTO_FLA=0` to skip this step and
-ignore any packages the updater previously added.
+Full and Everything installations can add missing Triton and FLA packages
+after a signed update. A normal start can also fill gaps before importing
+PyTorch if you selected automatic updates or set `CROWDGPT_AUTO_FLA=1`.
+With Ask or no saved choice, ordinary launches skip downloads unless you
+opt in explicitly. Disabled updates always block downloads. Set
+`CROWDGPT_AUTO_FLA=0` to skip setup and ignore previously staged packages.
+
+Startup retries at most once per 24 hours for the same environment after
+a failed or interrupted attempt. A signed update can retry after five
+minutes. No packages are installed during help, login, registration,
+version, doctor, dry run or repair commands. In a v1.7 task the local
+`[COHORT] DeltaNet` line explains missing dependencies, incompatible
+Triton versions and coordinator fallbacks. This diagnostic stays local.
 
 The client checks the installer's `.installed-version` receipt and the
 app's own `.venv`. It skips source checkouts, shared Python installations,
 Flash installs, CPU and explicitly selected Burn backends, disabled
 updates and `CROWD_V1_7_DISABLE_FLA=1`. The update also skips downloads
-when `PIP_NO_INDEX=1` or a custom `PIP_INDEX_URL` is set.
+when `PIP_NO_INDEX=1`, a custom `PIP_INDEX_URL` or `PIP_EXTRA_INDEX_URL` is set.
 
 - On x86-64 Windows and Linux with NVIDIA compute capability 8 or newer,
   a missing Triton wheel is installed only for PyTorch `2.14.1+cu130`.
@@ -383,7 +390,8 @@ when `PIP_NO_INDEX=1` or a custom `PIP_INDEX_URL` is set.
   from PyPI. It installs them into a temporary directory, tests the imports
   in a separate process and only then makes the directory available to
   CrowdGPT. It does not upgrade PyTorch. A failure leaves the signed
-  client usable and can be retried on the next signed update.
+  client usable. Installed packages are never replaced. For an incompatible
+  existing Triton, use the installer to repair the environment.
 
 The coordinator still assigns a kernel and precision. A successful import
 does not guarantee an FLA assignment or a specific speed on a given GPU.

@@ -229,6 +229,27 @@ class FetchRaisesOnRefusal(unittest.TestCase):
         wait.assert_called_once()
         clear_token.assert_not_called()
 
+    def test_local_fla_diagnostics_do_not_change_the_advertisement_or_task(self):
+        from types import SimpleNamespace
+        model = client.task_fetch.client_headers.crowd_v17
+        cc = dict(enabled=True, targetDeltaNetKernel="torch", targetAutocast="bf16")
+        headers = {"X-Client-DeltaNet-Kernel": "torch"}
+        with mock.patch.object(model.device_state, "train_device", SimpleNamespace(type="cuda")), \
+                mock.patch.dict(model.os.environ, CROWD_V1_7_DISABLE_FLA="0"), \
+                mock.patch.object(model, "_HAS_FLA_DELTANET", False), \
+                mock.patch.object(model, "_FLA_IMPORT_REASON", "Triton missing"):
+            emit = mock.Mock()
+            client.task_fetch._report_kernel({"crossCheck": cc}, headers, emit)
+            self.assertIn("Triton missing", emit.call_args.args[1])
+            self.assertEqual(headers, {"X-Client-DeltaNet-Kernel": "torch"})
+            self.assertEqual(cc["targetDeltaNetKernel"], "torch")
+            with mock.patch.dict(model.os.environ, CROWD_V1_7_DISABLE_FLA="1"):
+                self.assertIn("disabled", model._fla_diagnostic())
+            with mock.patch.object(model, "_HAS_FLA_DELTANET", True), \
+                    mock.patch.object(model, "_FLA_DELTANET_FAILED", True), \
+                    mock.patch.object(model, "_FLA_FAILURE_REASON", "Blackwell requires Triton 3.7.1 or newer"):
+                self.assertIn("3.7.1", model._fla_diagnostic())
+
     def test_kernel_report_uses_actual_headers_and_does_not_override_assignment(self):
         for precision, assigned in (("bf16", "torch"), ("bf16", "fla"), ("fp32", "torch")):
             md = {"taskId": "t1", "crossCheck": {"enabled": True, "targetAutocast": precision,

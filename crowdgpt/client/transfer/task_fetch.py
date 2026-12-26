@@ -19,6 +19,8 @@ def _report_kernel(md, headers, emit):
     if local == "fla" and assigned == "torch":
         note = (" (FP32 requires torch)" if precision == "fp32"
                 else " (using the coordinator's shared kernel for cross-check)")
+    elif local == "torch" and assigned == "torch":
+        note = f" ({client_headers.crowd_v17._fla_diagnostic()})"
     emit("log", f"[COHORT] DeltaNet advertised={local} assigned={assigned} autocast={precision}{note}")
 
 
