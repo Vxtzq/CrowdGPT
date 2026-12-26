@@ -100,6 +100,12 @@ impl TrainEngine {
             TrainEngine::V17 { eng: e, .. } => e.window_end_scaled(accum_count, accum_target),
         }
     }
+    fn sync_w_host(&mut self) -> Result<()> {
+        match self {
+            TrainEngine::V16(_) => Ok(()),
+            TrainEngine::V17 { eng: e, .. } => e.sync_w_host(),
+        }
+    }
     fn w_host(&self) -> &[f32] {
         match self {
             TrainEngine::V16(e) => &e.w_host,
@@ -1486,6 +1492,7 @@ fn run_round_with_heartbeat(
             "   {skipped} optimizer step(s) skipped for non-finite gradients"
         ));
     }
+    engine.sync_w_host()?;
     let weights_finite = engine.w_host().par_iter().all(|v| v.is_finite())
         && engine
             .engram_table()
