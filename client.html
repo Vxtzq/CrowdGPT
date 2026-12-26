@@ -1943,6 +1943,7 @@ function renderNavCounts(){
   const d=S.dash||{},r=d.rank;
   $('dz-n-contrib').textContent=d.total!=null?fmt(d.total):'';
   $('dz-n-board').textContent=r&&r.rank?'#'+r.rank:'';
+  $('dz-n-network').textContent=d.net&&d.net.gpus!=null?plural(d.net.gpus,'GPU'):'';
 }
 
 function renderContrib(){
@@ -2026,7 +2027,6 @@ function renderNetwork(){
     cell('Tokens trained',n&&n.tokens!=null?compact(n.tokens):'—',n&&n.users!=null?'by '+plural(n.users,'account'):'',n&&n.repo?n.repo:'')].join('');
   $('dz-n-lead').textContent=n&&n.gpus!=null?(n.gpus===1?'1 GPU is':fmt(n.gpus)+' GPUs are')+' training right now'+(n.pools!=null?', in '+plural(n.pools,'pool')+(n.forming?' and '+fmt(n.forming)+' more forming':''):'')+'.'
     +(n.users!=null&&n.tokens!=null?' '+plural(n.users,'account')+' have trained '+compact(n.tokens)+' tokens so far.':'')+goalText((S.dash&&S.dash.goal)||null):'';
-  $('dz-n-network').textContent=n&&n.gpus!=null?plural(n.gpus,'GPU'):'';
   const hw=(n&&n.hardware)||[],he=$('dz-n-hw');
   $('dz-n-hw-s').textContent=hw.length?plural(hw.length,'kind')+' of hardware':'';
   if(!hw.length)he.innerHTML='<div class="dz-empty">Loading…</div>';
@@ -2125,7 +2125,7 @@ function renderUser(){
   el.innerHTML='<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.8"/><path d="M2.8 13.8c.7-2.4 2.7-3.8 5.2-3.8s4.5 1.4 5.2 3.8"/></svg><span>'+esc(u)+'</span>';
 }
 $('dz-user').addEventListener('click',()=>showPage('settings'));
-function renderAll(){renderPage();[renderUser,renderTop,renderPipe,renderSide,renderWon,renderStreak,renderStrip,renderLog,renderNetwork,renderPredAcc,renderModel].forEach(f=>{try{f()}catch(e){console.warn('[dash]',f.name,e)}});requestAnimationFrame(drawGraph)}
+function renderAll(){renderPage();[renderUser,renderTop,renderPipe,renderSide,renderWon,renderStreak,renderStrip,renderLog,renderPredAcc,renderModel].forEach(f=>{try{f()}catch(e){console.warn('[dash]',f.name,e)}});requestAnimationFrame(drawGraph)}
 
 function onEvent(ev,data){
   if(ev==='lab'){labEvent(data);return}
