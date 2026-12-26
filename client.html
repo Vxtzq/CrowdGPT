@@ -553,28 +553,40 @@ body.dark{--dz-shield-stroke:#2e9e4a}
 #lab-results{color:var(--accent);border:0;background:transparent;cursor:pointer}
 #lab-panel select,#lab-stop,#lab-finish{color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:9px 10px;text-align:left;cursor:pointer;width:auto;max-width:100%;font:inherit}
 #lab-session,#lab-verified{margin:8px 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-#lab-modes{display:flex;gap:4px;padding:4px;margin-top:8px;border:1px solid var(--border);border-radius:10px}
-#lab-modes label{flex:1;cursor:pointer;position:relative}
+#lab-modes{display:flex;gap:10px;margin-top:12px}
+#lab-modes label{flex:1;min-width:0;cursor:pointer;position:relative}
 #lab-modes input[type=radio]{position:absolute;opacity:0}
-#lab-modes span{display:block;text-align:center;padding:8px;border-radius:7px;color:var(--text-muted)}
-#lab-modes input:checked+span{background:var(--accent-soft);color:var(--accent);font-weight:600}
+#lab-modes span{display:block;padding:12px;border:1px solid var(--border);border-radius:9px;height:100%;box-sizing:border-box;font-weight:600;font-size:14px}
+#lab-modes small{display:block;margin-top:2px;font-weight:400}
+#lab-modes input:checked+span{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+#lab-modes input:disabled+span{cursor:default}
 #lab-modes input:focus-visible+span{outline:2px solid var(--accent)}
 #lab-offer,#lab-report{border:1px solid var(--border);border-radius:10px;padding:12px;margin:12px 0}
 #lab-report{margin:0 0 12px}
 #lab-offer p{margin:4px 0 10px}
 #lab-offer button,#lab-refresh{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;cursor:pointer;font:inherit;padding:6px 10px}
 #lab-offer #lab-yes{background:var(--accent);color:var(--on-accent)}
-#lab-panel #lab-refresh{margin-top:8px;font-size:12px}
+#lab-panel #lab-refresh{font-size:12px}
 #lab-measure [hidden]{display:none}
 #lab-measure summary{cursor:pointer;margin-top:10px}
-#lab-details{line-height:1.6;margin:10px 0 4px}
+#lab-details{line-height:1.6;margin:12px 0 6px}
+#lab-panel [hidden]{display:none}
+#lab-download,#lab-data,#lab-startup-note{display:block;line-height:1.55}
+#lab-data{margin:4px 0 0 23px}
+#lab-config[hidden]~.lab-actions,#lab-config[hidden]~#lab-offer{margin-top:0}
+#lab-wait{border-left:3px solid var(--accent);background:var(--bg);border-radius:4px;margin-top:10px;padding:10px 12px}
+@media(max-width:520px){
+  #lab-panel,#lab-measure{padding:13px}
+  #lab-modes span{padding:9px;font-size:13px}
+  #lab-modes{gap:7px}
+}
 #lab-options{margin:15px 0 0;border-block:1px solid var(--border)}
 #lab-options summary{padding:12px 0;font-weight:600;cursor:pointer}
 #lab-options-label{margin-left:6px;font-weight:400}
 #lab-options[open]{padding-bottom:14px}
 .lab-fields{gap:10px 16px;margin:2px 0 10px}
 .lab-fields label{gap:6px}
-#lab-startup-wrap{margin-top:12px;max-width:100%}
+#lab-startup-wrap{max-width:100%;padding-bottom:12px}
 #lab-startup-wrap[hidden]{display:none}
 #lab-startup-wrap label{flex:1;min-width:0}
 #lab-schedule,.lab-check{margin:12px 0 0}
@@ -583,6 +595,7 @@ body.dark{--dz-shield-stroke:#2e9e4a}
 #lab-panel input[type=checkbox]{width:15px;height:15px;flex:none;margin:2px 0 0;padding:0;align-self:flex-start}
 .lab-actions{margin-top:16px}
 #lab-status{flex:1 1 175px}
+#lab-status:empty{display:none}
 #lab-panel button:disabled{opacity:.55;cursor:default}
 #lab-run{padding:10px 18px;font-weight:600;background:var(--accent);color:var(--bg);border:none;border-radius:8px;cursor:pointer}
 #lab-progress{display:block;width:100%;height:7px;margin:12px 0}
@@ -766,37 +779,42 @@ body.dark{--dz-shield-stroke:#2e9e4a}
         <div class="dz-card"><div id="dz-b-table"></div></div>
       </div>
       <div class="dz-page" data-page="lab" hidden>
-        <div class="dz-ptitle"><h1>SENECA Lab</h1><p class="dz-lead">Test Crowd-v1.7 on your GPU without changing the community model or leaderboard.</p></div>
+        <div class="dz-ptitle"><div class="lab-top"><h1>SENECA Lab</h1>
+          <button type="button" id="lab-results">Community results ↗</button></div>
+          <p class="dz-lead">Crowd-v1.7 tests leave community training and scores unchanged.</p></div>
         <div id="lab-panel" class="dz-card">
-          <div class="lab-top">
-            <b id="lab-label">GPU test</b>
-            <button type="button" id="lab-results">Community results ↗</button>
-          </div>
-          <div id="lab-modes" role="radiogroup" aria-labelledby="lab-label" aria-describedby="lab-details">
-            <label><input id="lab-speed" type="radio" name="lab-mode" value="speed" checked><span>Speed</span></label>
-            <label><input id="lab-async" type="radio" name="lab-mode" value="pilot"><span>Async (3 × 40)</span></label>
-          </div>
-          <label class="lab-check" id="lab-reference-label"><input id="lab-reference" type="checkbox">Include the full benchmark (24 + 600 microsteps)</label>
-          <div class="lab-fields" id="lab-startup-wrap" hidden>
-            <label>Before Async
-              <select id="lab-startup" aria-describedby="lab-details">
-                <option value="pilot">Quick, use saved profile</option>
-                <option value="pilot_direct">Direct, skip benchmark</option>
-                <option value="pilot_optimize">Optimize, compare settings</option>
-              </select>
-            </label>
+          <div id="lab-config">
+          <div id="lab-modes" role="radiogroup" aria-label="Choose a test" aria-describedby="lab-details">
+            <label><input id="lab-speed" type="radio" name="lab-mode" value="speed" checked><span>GPU speed<small id="lab-speed-note">Local benchmark</small></span></label>
+            <label><input id="lab-async" type="radio" name="lab-mode" value="pilot"><span>Async training<small>3 shared updates</small></span></label>
           </div>
           <p id="lab-details"></p>
-          <label class="lab-check" id="lab-repeat-label" hidden><input id="lab-repeat" type="checkbox" autocomplete="off">Continue with another Async session while time and slots remain</label>
-          <small id="lab-download"><span id="lab-host" hidden>Tests and downloads run on the machine hosting CrowdGPT. </span>Requires native BF16. First download up to 2.1 GB. We check FLA and Triton before testing and ask before installing anything.</small>
+          <small id="lab-download"><span id="lab-host" hidden>Runs on the CrowdGPT host. </span>Requires BF16. First download up to 2.1 GB.</small>
+          <label class="lab-check" id="lab-reference-label"><input id="lab-reference" type="checkbox">Add the full benchmark (24 + 600 microsteps)</label>
           <details id="lab-options">
-            <summary>Options <span id="lab-options-label"></span></summary>
+            <summary>Settings <span id="lab-options-label"></span></summary>
+            <div id="lab-startup-wrap" hidden>
+              <div class="lab-fields"><label>Before training
+                <select id="lab-startup" aria-describedby="lab-startup-note">
+                  <option value="pilot">Quick check</option>
+                  <option value="pilot_direct">Skip benchmark</option>
+                  <option value="pilot_optimize">Optimise memory</option>
+                </select>
+              </label></div>
+              <small id="lab-startup-note"></small>
+              <label class="lab-check" id="lab-repeat-label" hidden><input id="lab-repeat" type="checkbox" autocomplete="off">Repeat until stopped or limited</label>
+            </div>
             <div class="lab-fields">
               <label>Start<select id="lab-when"><option value="now">Now</option><option value="after">After current task</option><option value="idle">When idle</option></select></label>
               <label>Monthly limit<select id="lab-budget"><option value="30">30 min</option><option value="60">1 hour</option><option value="120" selected>2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
             </div>
-            <small>Setup and transfers count toward the limit. The test uses your first visible GPU and your VRAM limit. Stop Burn before testing.</small>
+            <small>Setup and transfers count towards the limit. Uses your first visible GPU and your VRAM limit. Stop Burn first. You'll be asked before installing FLA or Triton.</small>
           </details>
+          <p id="lab-schedule" hidden></p>
+          <label class="lab-check" id="lab-resume-label" hidden><input id="lab-resume" type="checkbox" disabled>Resume community training after a successful test</label>
+          <label class="lab-check" id="lab-consent-label" hidden><input id="lab-consent" type="checkbox" aria-describedby="lab-data"><span id="lab-sharing"></span></label>
+          <small id="lab-data" hidden></small>
+          </div>
           <div id="lab-offer" role="group" aria-labelledby="lab-missing" hidden>
             <b id="lab-missing"></b>
             <p id="lab-space"></p>
@@ -805,16 +823,14 @@ body.dark{--dz-shield-stroke:#2e9e4a}
               <button type="button" id="lab-no">Use Torch only</button>
             </div>
           </div>
-          <p id="lab-schedule" hidden></p>
-          <label class="lab-check" id="lab-resume-label" hidden><input id="lab-resume" type="checkbox" disabled>Resume community training after a successful test.</label>
-          <label class="lab-check" id="lab-consent-label" hidden><input id="lab-consent" type="checkbox"><span id="lab-sharing"></span></label>
+          <div id="lab-wait" role="status" hidden></div>
           <div class="lab-actions">
-            <button type="button" id="lab-run" disabled>Run local test</button>
+            <button type="button" id="lab-run" disabled>Test GPU speed</button>
             <button type="button" id="lab-finish" hidden>Stop after this block</button>
             <button type="button" id="lab-stop" hidden>Cancel now</button>
+            <button type="button" id="lab-refresh" hidden>Last Async result</button>
             <span id="lab-status" role="status"></span>
           </div>
-          <button type="button" id="lab-refresh" hidden>Check last Async result</button>
         </div>
         <div id="lab-measure" class="dz-card" hidden>
           <div id="lab-session" hidden></div>
@@ -1646,7 +1662,7 @@ const labState={idle:'',idle_wait:'Waiting for an idle window',queued:'Waiting f
  no_runtime:'No compatible GPU setup. Check your driver, BF16 support and disk space.',
  profile_failed:'GPU profile failed. Try Optimize or check your VRAM limit.',
  session:'Preparing Async',finishing:'Stopping after this block',paused:'Stopped at a block boundary. Reopen Async to continue.',
- enrollment_limit:'No further slots or daily limit reached. Previous uploads are saved.',
+ enrollment_limit:'',
  stage:'Preparing GPU…',progress:'Running',result:'Stage complete',skipped:'FLA unavailable. Using Torch.',upload:'Sending update…',submitted:'Submitted for GPU review',
  done:'Test finished',saved:'Already submitted',incomplete:'Incomplete. Diagnostic sent',failed:'Could not finish. Check setup, free space and the lab release.',
  unavailable:'Study unavailable, full or interrupted',limit:'Monthly limit reached',cancelled:'Cancelled',stopping:'Stopping…',
@@ -1655,6 +1671,30 @@ const labProfiles={'torch-matched':'Torch BF16','torch-production':'Torch FP32',
  'torch-lean':'Torch low memory','fla-matched':'FLA BF16','fla-tuned':'FLA tuned','fla-lean':'FLA low memory'};
 let labBusy=false,labActive=false,labChoice=null,labRefresh=false,labTrials={};
 let labSavedMode='pilot',labSession=null,labFinishing=false;
+let labWaitTimer=null;
+function labWait(d){
+  clearTimeout(labWaitTimer);
+  const notice=$('lab-wait');
+  notice.hidden=!d;
+  if(!d)return;
+  const reason=({async:'Async limit reached for this network (20 sessions in 24 hours).',
+    benchmark:'Benchmark limit reached for this network (2 in 24 hours).',
+    assignments:'All Async blocks have been assigned.',closed:'This Async study has ended.'
+  })[d.phase]||'No new test slots available.';
+  function update(){
+    const seconds=Math.ceil(d.retryAt-Date.now()/1000);
+    let text=reason;
+    if(seconds>0){
+      const m=Math.ceil(seconds/60),h=Math.floor(m/60);
+      const wait=(h?h+' h ':'')+(m%60?m%60+' min':'');
+      const at=new Date(d.retryAt*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+      text+=' Try again in about '+wait.trim()+(seconds<86400?' ('+at+')':'')+'.';
+      labWaitTimer=setTimeout(update,Math.min(seconds,30)*1000);
+    }else if(d.retryAt)text='You can try again now.';
+    notice.textContent=text+' Previous uploads are saved.';
+  }
+  update();
+}
 function labPreference(mode){
   return ['pilot_direct','pilot_optimize'].includes(mode)?mode:'pilot';
 }
@@ -1682,24 +1722,28 @@ function labOptions(){
     $('lab-resume-label').hidden=!labActive;
     if(!labActive)$('lab-resume').checked=false;
   }
-  const speedText=window.__CROWD_WEB__?'Find a fast setting for the host GPU. Results stay on the host.':
-    'Find a fast setting that fits your GPU memory. Results stay on this computer.';
   const startup=$('lab-startup').value;
   const intro=startup==='pilot_direct'?'Skip all benchmarks. Use a saved profile or a default for this GPU.':
-    startup==='pilot_optimize'?'Compare BF16 profiles and try up to 3 extra local memory tests of 32 microsteps each (30 min max each).':
-    'Reuse a working profile for this GPU, software and VRAM limit. If none matches, run one 16-microstep check.';
-  $('lab-details').textContent=local?speedText:
-    intro+' A lab GPU repeats each of your three blocks. Only matching updates reach the test model.';
-  $('lab-consent-label').hidden=local;
-  $('lab-sharing').textContent='Send my BF16 profile and 3 × 40 microsteps of updates to SENECA. Enrolled testers can download verified updates and model snapshots. Diagnostics stay local. Allow 14 GiB free, up to 340 MB up and 11.3 GB down, plus setup and retries.';
+    startup==='pilot_optimize'?'Compare settings with up to 3 extra tests of 32 microsteps each (30 min each at most).':
+    'Reuse your saved settings or run one 16-microstep check.';
+  $('lab-startup-note').textContent=intro;
+  $('lab-speed-note').textContent=test==='reference'?'Full benchmark':'Local benchmark';
+  $('lab-details').textContent=local?
+    'Find the fastest settings that fit your GPU memory. Results stay on this machine.':
+    'Train a test model without waiting for a partner. A second GPU checks each update separately.';
+  $('lab-consent-label').hidden=$('lab-data').hidden=local;
+  $('lab-sharing').textContent='Send SENECA my BF16 profile and updates (3 × 40 microsteps).';
+  $('lab-data').textContent='Participants can download verified updates and checkpoints. Diagnostics stay local. Per session, allow 14 GiB free, up to 340 MB up and 11.3 GB down plus setup and retries.';
   if(test==='pilot'&&$('lab-repeat').checked){
-    $('lab-sharing').textContent+=' I agree to repeat these uploads. Data limits apply per session. Up to two new public tickets per network in 24 hours. Stop after any block.';
+    $('lab-sharing').textContent+=' Repeat these uploads each session until stopped or limited (20 sessions per public IP in 24 hours).';
   }
-  $('lab-options-label').textContent=when.selectedOptions[0].text+', '+budget.selectedOptions[0].text+'/month';
+  const plan=test==='pilot'?({'pilot_direct':'Skip benchmark','pilot_optimize':'Optimise memory'}[startup]||'Quick check')+' · ':'';
+  $('lab-options-label').textContent=plan+when.selectedOptions[0].text+' · '+budget.selectedOptions[0].text+'/month';
   $('lab-refresh').hidden=test!=='pilot'||labBusy||labActive;
   if(test==='reference'){
-    $('lab-details').textContent='After short speed checks, run 24 and 600 microsteps from the same checkpoint for comparison with the R9700. The long stage can take up to 3 hours per attempt. Check your monthly limit in Options.';
-    $('lab-sharing').textContent='Send my GPU and software profile, timings, loss and two compressed updates (about 170 MB) to SENECA for private checks. If a stage fails, send limited diagnostics.';
+    $('lab-details').textContent='Compare your GPU with the R9700 after the speed test. Allow up to 3 hours per attempt. Check your monthly limit in Settings.';
+    $('lab-sharing').textContent='Share my GPU and software profile, timings, loss and two compressed updates (about 170 MB) with SENECA.';
+    $('lab-data').textContent='Results stay private. A failed stage sends limited diagnostics.';
   }
   if(!labBusy){
     $('lab-schedule').hidden=when.value==='now';
@@ -1707,11 +1751,13 @@ function labOptions(){
       labActive?'Training pauses at the next round break. The test can outlast the break.':'Starts once after 60 seconds with training stopped.';
   }
   $('lab-resume').disabled=labBusy||!labActive||when.value==='now';
-  const testName=local?(window.__CROWD_WEB__?'speed test':'local test'):'test';
-  $('lab-run').textContent=(when.value==='now'?'Run ':'Queue ')+testName;
+  const action=when.value==='now'?'Start ':'Queue ';
+  $('lab-run').textContent=action+(local?'speed test':test==='reference'?'full benchmark':
+    $('lab-repeat').checked?'repeating Async sessions':'Async session');
   $('lab-run').disabled=labBusy||(!local&&!$('lab-consent').checked);
 }
 function clearLabReadings(){
+  labWait(null);
   labTrials={};
   labSession=null;labFinishing=false;
   $('lab-session').hidden=$('lab-verified').hidden=true;
@@ -1737,6 +1783,9 @@ function labEvent(d){
     $('lab-consent').checked=false;
   }
   labBusy=!!d.busy;
+  $('lab-config').hidden=labBusy;
+  if(d.event==='enrollment_limit')labWait(d);
+  else if(labBusy)labWait(null);
   if(d.mode){
     $('lab-repeat').checked=d.repeat===true;
     $('lab-reference').checked=d.mode==='reference';

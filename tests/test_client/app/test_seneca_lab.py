@@ -41,6 +41,21 @@ class LabTests(unittest.TestCase):
             worker.join(3)
             self.assertFalse(worker.is_alive())
 
+    def test_retry_deadline_survives_worker_exit_and_status_replay(self):
+        self.api.start = mock.Mock()
+        def fake(mode,minutes,cancel,notify,**kwargs):
+            notify(lab_runner.message(b'LAB {"event":"enrollment_limit","phase":"async","eta":65}'))
+            return 'enrollment_limit'
+        self.run_lab.side_effect = fake
+        with mock.patch.object(lab.time, 'time', return_value=1000):
+            self.api.lab_queue('pilot','now',60,False,True)
+            self.wait()
+        self.assertEqual(self.job.state,dict(event='enrollment_limit',phase='async',
+                                            eta=65,retryAt=1065,busy=False))
+        self.api.lab_status()
+        self.assertEqual(self.api.emit.call_args.args[1]['retryAt'],1065)
+        self.api.start.assert_not_called()
+
     def test_explicit_consent_and_no_public_methods(self):
         self.assertFalse(any(k.startswith('lab_') for k in web_app.WEB_API_METHODS))
         for mode,minutes,consent in [('speed',60,False),('unknown',60,True),('pilot',0,True),

@@ -1,5 +1,6 @@
 """One explicit, non-persistent SENECA job per client process."""
 import threading
+import time
 import queue
 import secrets
 
@@ -35,6 +36,15 @@ class Lab:
 
     def publish(self, event):
         with self.lock:
+            if event["event"]=="enrollment_limit":
+                # The worker emits a final, non-busy event. Preserve the same
+                # deadline through that transition and Web UI replays.
+                if self.state["event"]=="enrollment_limit" and not self.busy():
+                    event = self.state.copy()
+                else:
+                    seconds = event.get("eta")
+                    if type(seconds) is int and 0 < seconds <= 7*86400:
+                        event = dict(event,retryAt=int(time.time())+seconds)
             if event["event"]=="offer":
                 self.choice = secrets.token_hex(12)
                 event = dict(event,choice=self.choice)
