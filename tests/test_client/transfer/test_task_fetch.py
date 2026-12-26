@@ -94,7 +94,7 @@ class InlineWeightSizeTest(unittest.TestCase):
         events = _Events()
         with mock.patch.object(client.config, "ENGRAM_ACTIVE", False), \
              mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get, \
-             mock.patch.object(client.task_fetch.time, "sleep") as sleep:
+             mock.patch.object(client.heartbeat, "_sleep_unless_stopped", return_value=False) as sleep:
             got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
         self.assertEqual(got_md, md)
         self.assertEqual(len(got_wb), 128)
@@ -110,7 +110,7 @@ class InlineWeightSizeTest(unittest.TestCase):
         events = _Events()
         with mock.patch.object(client.config, "ENGRAM_ACTIVE", True), \
              mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get, \
-             mock.patch.object(client.task_fetch.time, "sleep") as sleep:
+             mock.patch.object(client.heartbeat, "_sleep_unless_stopped", return_value=False) as sleep:
             got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
         self.assertEqual(got_md, md)
         self.assertEqual(len(got_wb), 128)
@@ -132,12 +132,13 @@ class InlineWeightSizeTest(unittest.TestCase):
              mock.patch.object(client.config, "EXPECTED_ENGRAM_BYTES", 100), \
              mock.patch.object(client.config, "EXPECTED_WEIGHT_BYTES", 300), \
              mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get, \
-             mock.patch.object(client.task_fetch.time, "sleep") as sleep:
+             mock.patch.object(client.heartbeat, "_sleep_unless_stopped", return_value=False) as sleep:
             got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
         self.assertEqual(got_md, md)
         self.assertEqual(len(got_wb), 400)
         self.assertEqual(get.call_count, 2)
-        sleep.assert_called_once_with(10)
+        sleep.assert_called_once()
+        self.assertEqual(sleep.call_args.args[1], 10)
         self.assertTrue(any("inline truncated at 350/400" in m for m in events.logs()), events.logs())
 
     def test_fetch_task_retries_when_base_only_payload_is_truncated(self):
@@ -149,12 +150,13 @@ class InlineWeightSizeTest(unittest.TestCase):
         events = _Events()
         with mock.patch.object(client.config, "ENGRAM_ACTIVE", False), \
              mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get, \
-             mock.patch.object(client.task_fetch.time, "sleep") as sleep:
+             mock.patch.object(client.heartbeat, "_sleep_unless_stopped", return_value=False) as sleep:
             got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
         self.assertEqual(got_md, md)
         self.assertEqual(len(got_wb), 128)
         self.assertEqual(get.call_count, 2)
-        sleep.assert_called_once_with(10)
+        sleep.assert_called_once()
+        self.assertEqual(sleep.call_args.args[1], 10)
         self.assertTrue(any("inline truncated at 100/128" in m for m in events.logs()), events.logs())
 
     def test_rounds_inline_decode_respects_zero_engram_params(self):

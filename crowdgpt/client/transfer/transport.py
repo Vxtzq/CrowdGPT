@@ -82,7 +82,7 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                 if _ra is not None:
                     try: wait_s = max(1, int(_ra))
                     except (TypeError, ValueError): wait_s = None
-                if wait_s is None: wait_s = min(60, 5 * 2 ** transient_waits)
+                if wait_s is None: wait_s = min(60, 5 * (2 ** min(transient_waits, 4)))
                 if total_waited + wait_s > limit_s: return r
                 emit("log", f"⏳ {r.status_code} {current}; waiting {wait_s}s")
                 if se.wait(min(wait_s, 3600)): raise KeyboardInterrupt("Stop requested")
@@ -108,7 +108,7 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
             last_err = e; real_attempts += 1
             if budget_s is None and real_attempts >= retries: break
             if budget_s is not None and total_waited >= budget_s: break
-            wait_s = min(60, 2 ** real_attempts) if budget_s is not None else min(20, 2 ** real_attempts)
+            wait_s = min(60, 2 ** min(real_attempts, 6)) if budget_s is not None else min(20, 2 ** min(real_attempts, 5))
             nxt = _failover_url(current, urls)
             if nxt != current:
                 emit("log", f"POST retry {real_attempts}/{retries} on {nxt}: {e}"); current = nxt
@@ -150,7 +150,12 @@ def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=Non
             if se is not None and se.is_set():
                 raise KeyboardInterrupt("Stop requested")
             if attempt + 1 < attempts:
-                time.sleep(min(2, 2 ** attempt))
+                delay = min(2, 2 ** min(attempt, 2))
+                if se is not None:
+                    if se.wait(delay):
+                        raise KeyboardInterrupt("Stop requested")
+                else:
+                    time.sleep(delay)
     raise RuntimeError(f"GET {path} failed on every orchestrator: {last}")
 
 

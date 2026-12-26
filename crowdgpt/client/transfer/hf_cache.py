@@ -3,7 +3,7 @@ import logging, shutil, time
 from pathlib import Path
 
 from crowdgpt.client.core import launcher, storage
-from crowdgpt.client.transfer import upload
+from crowdgpt.client.transfer import download, upload
 
 log = logging.getLogger("client")
 
@@ -79,8 +79,13 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
             except Exception: pass
         now = time.time()
         try:
+            with download._DOWNLOAD_LOCKS_GUARD:
+                active_dests = [dest.resolve() for dest, lock in download._DOWNLOAD_LOCKS.items() if lock.locked()]
             for part in storage.CHECKPOINT_DIR.rglob("*.part"):
                 try:
+                    part_resolved = part.resolve()
+                    if any(part_resolved.parent == dest.parent and part_resolved.name.startswith(dest.name + ".") for dest in active_dests):
+                        continue
                     if now - part.stat().st_mtime > STALE_PART_AGE_SEC: part.unlink(); _log(f"[cache] removed stale {part.name}")
                 except Exception: pass
         except Exception: pass

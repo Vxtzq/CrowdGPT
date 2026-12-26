@@ -175,7 +175,7 @@ class CallersUseFailover(unittest.TestCase):
         events = _Events()
         with _env(B), mock.patch.object(client.time, "sleep"), \
              mock.patch.object(client.requests, "get", side_effect=fake_get):
-            status = client.round_wait.wait_for_round(A, {}, threading.Event(), events)
+            status = client.round_wait.wait_for_round(A, {}, base._FastEvent(), events)
         self.assertEqual(status, ROUND_OK)
         self.assertEqual(calls, [f"{A}/fl/round_status", f"{B}/fl/round_status"])
 
@@ -190,7 +190,7 @@ class CallersUseFailover(unittest.TestCase):
 
         with _env(B), mock.patch.object(client.time, "sleep"), \
              mock.patch.object(client.requests, "get", side_effect=fake_get):
-            md = client.task_fetch.fetch_task_metadata(A, {}, threading.Event(), _Events())
+            md = client.task_fetch.fetch_task_metadata(A, {}, base._FastEvent(), _Events())
         self.assertEqual(md, {"taskId": "t1"})
         self.assertEqual(calls, [f"{A}/fl/task?format=bf16&skip_weights=true",
                                  f"{B}/fl/task?format=bf16&skip_weights=true"])
@@ -216,7 +216,7 @@ class CallersUseFailover(unittest.TestCase):
         with _env(B), mock.patch.object(client.time, "sleep"), \
              mock.patch.object(client.requests, "get", side_effect=fake_get):
             with self.assertRaises(client.errors.CoordinatorRejected) as cm:
-                client.task_fetch.fetch_task(A, {}, "bf16", threading.Event(), _Events())
+                client.task_fetch.fetch_task(A, {}, "bf16", base._FastEvent(), _Events())
         # the failover moved to B, and B's 403 kept its existing refusal classification
         self.assertEqual(cm.exception.status, 403)
         self.assertIn("subnet temporarily blacklisted", str(cm.exception))
@@ -227,7 +227,7 @@ class CallersUseFailover(unittest.TestCase):
         self.assertEqual(second["timeout"][1], 120, "the streamed read timeout stays 120s")
 
     def test_heartbeat_moves_off_a_dead_primary(self):
-        stop = threading.Event()
+        stop = base._FastEvent()
         events = _Events()
         hb = client.heartbeat.HeartbeatManager(A, {}, 1, stop, events)
         hb.tid = "task-9"
@@ -258,7 +258,7 @@ class CallersUseFailover(unittest.TestCase):
         self.assertEqual(b_call["params"], {"taskId": "task-9"})
 
     def test_heartbeat_round_status_moves_off_a_dead_primary(self):
-        stop = threading.Event()
+        stop = base._FastEvent()
         events = _Events()
         hb = client.heartbeat.HeartbeatManager(A, {}, 1, stop, events)
         calls = []
@@ -280,7 +280,7 @@ class CallersUseFailover(unittest.TestCase):
         self.assertIn(f"{B}/fl/round_status", calls)
 
     def test_heartbeat_blocked_reason_lookup_moves_off_a_dead_primary(self):
-        stop = threading.Event()
+        stop = base._FastEvent()
         events = _Events()
         hb = client.heartbeat.HeartbeatManager(A, {}, 1, stop, events)
         calls = []
