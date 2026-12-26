@@ -15,8 +15,8 @@ import urllib.request
 import zipfile
 
 # The installer and the final fallback always use this client release's pin.
-URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.12/SENECA-Lab.zip"
-DIGEST = "8c1001c0f514b150af88e34de1bb1789646afb33aefee795a9c05118d168b71e"
+URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.13/SENECA-Lab.zip"
+DIGEST = "60528562a83d1f1fe33fb016b0601a7e965f8a85c000df787c5c9d7fa8ef9eb1"
 MAXIMUM = 8 * 1024**2
 ASYNC = ("pilot", "pilot_direct", "pilot_optimize")
 MODES = ("speed", *ASYNC, "receipt", "reference")
@@ -38,7 +38,7 @@ def preferred_startup():
     return "pilot"
 
 
-def environment(vram_gb=0):
+def environment(vram_gb=0, attention=None):
     """Pass only the local machine configuration needed by Python, CUDA and ROCm."""
     allowed = {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE",
                "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
@@ -46,6 +46,10 @@ def environment(vram_gb=0):
                "ROCM_PATH", "HIP_PATH", "CUDA_PATH", "CUDA_HOME", "VIRTUAL_ENV",
                "CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"}
     env = {k:v for k,v in os.environ.items() if k.upper() in allowed}
+    # Never pass the client's environment or its settings file into the Lab.
+    # The worker probes cuDNN only when explicitly selected on compatible CUDA.
+    if attention == "cudnn":
+        env["SENECA_LAB_ATTN"] = "cudnn"
     if vram_gb:
         limit = float(vram_gb)
         if not math.isfinite(limit) or limit < 0:
@@ -145,6 +149,12 @@ def message(line):
     if not isinstance(data, dict) or data.get("event") not in EVENTS:
         return None
     clean = {"event": data["event"]}
+    if data["event"] in ("progress", "result") and data.get("attention") in (
+            "checking", "cudnn", "efficient", "flash", "math", "mixed", "sdpa", "sdpa_expanded",
+            "sdpa_host", "sdpa_chunkbwd", "chunked", "flash_metal", "mlx_metal", "mx250", "legacy"):
+        clean["attention"] = data["attention"]
+        if data.get("fallback") is True:
+            clean["attentionFallback"] = True
     if data["event"] == "transfer":
         # A snapshot plus update packets can exceed the normal 1e9 metric limit.
         if data.get("phase") not in ("sample", "model", "updates"):
@@ -222,7 +232,7 @@ def terminate(proc):
                 pass
 
 
-def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False):
+def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False, attention=None):
     if (mode not in MODES or type(minutes) is not int or not 1 <= minutes <= 1440
             or type(repeat) is not bool or (repeat and mode not in ASYNC)):
         raise ValueError("Invalid lab request")
@@ -260,7 +270,7 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False):
             cmd = [sys.executable, "-I", "-B", "-u", "-X", "utf8", str(bridge), str(entry),
                    "--desktop", "pilot_receipt" if mode == "receipt" else mode,
                    setup, "repeat-v1" if repeat else "consent-v1"]
-            with subprocess.Popen(cmd,cwd=entry.parent,env=environment(vram_gb),stdin=subprocess.PIPE,
+            with subprocess.Popen(cmd,cwd=entry.parent,env=environment(vram_gb,attention),stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                                   start_new_session=os.name!="nt",
                                   creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:

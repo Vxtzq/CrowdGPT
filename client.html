@@ -853,6 +853,7 @@ body.dark{--dz-shield-stroke:#2e9e4a}
           </div>
           <div id="lab-live" hidden>
           <div class="lab-top"><b id="lab-stage">Live measurements</b><span id="lab-steps"></span></div>
+          <div id="lab-attention" class="muted" hidden></div>
           <progress id="lab-progress" value="0" max="1" aria-label="Test progress"></progress>
           <div class="lab-values">
             <span><b id="lab-rate">—</b>tok/s</span><span><b id="lab-memory">—</b>GiB reserved</span>
@@ -1102,7 +1103,7 @@ function drawTrainingOptions(data){
         }else if(cur==='cudnn'&&!d.cudnn_supported){
             msg='Saved setting is cuDNN, which requires NVIDIA CUDA (BF16/FP16) — training will fall back to Auto.';warn=true;
         }else if(cur==='cudnn'){
-            msg='Experimental: measured +17.5% on RTX 5080, untested on other NVIDIA GPUs. Changes BF16/FP16 attention numerics and may affect speed or cross-check agreement; falls back to Auto if unsupported.';warn=true;
+            msg='Experimental. Applies to training and SENECA Lab 4.13. Results may differ slightly and affect cross-checks. The Lab shows the active kernel after warm-up and falls back to Auto if needed.';warn=true;
         }else if(cur==='fastest'){
             msg='Benchmarks supported PyTorch attention kernels at task setup and keeps the quickest (never picks cuDNN automatically).';
         }else if(d.cudnn_supported){
@@ -1885,7 +1886,16 @@ function labTransfer(d){
     eta.textContent='Waiting for data…';
   },15000);
 }
+function labKernel(d){
+  const names={cudnn:'cuDNN',efficient:'Memory-efficient SDPA',flash:'Flash SDPA',math:'Math SDPA',
+    mixed:'Mixed SDPA',sdpa:'SDPA (backend unconfirmed)',sdpa_expanded:'SDPA (expanded)',
+    sdpa_host:'CPU SDPA',sdpa_chunkbwd:'SDPA (chunked backward)',chunked:'Chunked',flash_metal:'Flash Metal',
+    mlx_metal:'MLX Metal',mx250:'MX250 tiled',legacy:'Legacy',checking:'Checking cuDNN…'};
+  const name=Object.prototype.hasOwnProperty.call(names,d.attention)?names[d.attention]:'';
+  return name?name+(d.attentionFallback?' (cuDNN fallback)':''):'';
+}
 function clearLabReadings(){
+  $('lab-attention').hidden=true;
   labTransfer(null);
   labWait(null);
   labTrials={};
@@ -1989,7 +1999,7 @@ function labEvent(d){
     $('lab-headline').textContent='Reference benchmark submitted';
     const r=labTrials.reference;
     const stats=r?Math.round(r.speed).toLocaleString()+' tok/s, '+r.reserved.toFixed(2)+' GiB peak, loss '+r.loss.toFixed(3)+'. ':'';
-    $('lab-verdict').textContent=stats+'SENECA checks both updates separately.';
+    $('lab-verdict').textContent=stats+(r&&labKernel(r)?'Attention · '+labKernel(r)+'. ':'')+'SENECA checks both updates separately.';
   }
   if(['recommended','submitted','full_checks','checks_unavailable'].includes(d.event)){
     $('lab-measure').hidden=$('lab-report').hidden=false;
@@ -1997,7 +2007,7 @@ function labEvent(d){
     if(d.event==='recommended'&&labTrials[d.case]){
       const top=labTrials[d.case];
       title.textContent='Recommended profile: '+labProfiles[d.case];
-      note.textContent=Math.round(top.speed).toLocaleString()+' tok/s, '+top.reserved.toFixed(2)+' GiB peak, loss '+top.loss.toFixed(3);
+      note.textContent=Math.round(top.speed).toLocaleString()+' tok/s, '+top.reserved.toFixed(2)+' GiB peak, loss '+top.loss.toFixed(3)+(labKernel(top)?' · '+labKernel(top):'');
     }
     if(d.event==='submitted'){
       title.textContent=d.steps+' of '+d.total+' updates submitted';
@@ -2021,6 +2031,7 @@ function labEvent(d){
   if(d.event==='done')$('lab-live').hidden=true;
   const stage=d.total===24||d.total===600?d.total+' microsteps, ':'';
   if(d.event==='stage'){
+    $('lab-attention').hidden=true;
     $('lab-live').hidden=false;
     $('lab-measure').hidden=false;
     $('lab-stage').textContent=(memoryLabel?memoryLabel+', ':d.total===40?'Async, ':'')+(labProfiles[d.case]||d.case||'Live measurements');
@@ -2029,6 +2040,9 @@ function labEvent(d){
     for(const key of ['rate','memory','loss','eta'])$('lab-'+key).textContent='—';
   }
   if(d.event==='progress'||d.event==='result'){
+    const kernel=labKernel(d);
+    $('lab-attention').hidden=!kernel;
+    $('lab-attention').textContent=kernel?'Attention · '+kernel:'';
     if(d.event==='result')labTrials[d.total===600?'reference':d.case]=d;
     $('lab-live').hidden=false;
     $('lab-measure').hidden=false;
@@ -2048,6 +2062,7 @@ function labEvent(d){
     else li.textContent=stage+(labProfiles[d.case]||d.case)+', '+Math.round(d.speed)+' tok/s, '+d.reserved.toFixed(2)+' GiB, CE '+d.loss.toFixed(4);
     $('lab-summary').appendChild(li);
     if(memoryLabel)li.textContent=memoryLabel+', '+li.textContent;
+    if(labKernel(d))li.textContent+=' · '+labKernel(d);
   }
 }
 $('lab-panel').addEventListener('change',e=>{
