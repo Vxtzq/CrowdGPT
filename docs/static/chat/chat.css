@@ -51,6 +51,9 @@
 .chat-progress{height:5px;border-radius:999px;background:var(--rule);overflow:hidden}
 .chat-progress[hidden]{display:none}
 .chat-progress i{display:block;width:0;height:100%;border-radius:inherit;background:var(--both);transition:width .15s linear}
+.chat-newer-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:2px}
+.chat-newer-actions .press{min-height:34px;padding:0 14px;border-radius:8px;font-size:14px}
+.chat-newer-actions .plain-button{min-height:30px;font-size:14px;color:var(--both)}
 .chat-form{padding:12px 14px 14px;border-top:1px solid var(--rule);background:var(--paper)}
 .chat-compose{display:flex;flex-direction:column;gap:8px;padding:8px 10px 8px 14px;border:1px solid var(--rule);border-radius:14px;background:var(--wash);transition:border-color .12s,background .12s}
 .chat-compose:focus-within{border-color:var(--both);background:var(--paper)}

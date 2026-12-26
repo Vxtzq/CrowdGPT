@@ -8,6 +8,9 @@ const URLS = {
   engram: HF_BASE + 'engram_bf16.safetensors',
   tokenizer: HF_BASE + 'tokenizer.json',
 }
+const HF_API_URL = window.CROWDGPT_CHAT_CHECKPOINT_API || 'https://huggingface.co/api/models/CrowdGPT/Crowd-v1.7?blobs=true'
+const CHECKPOINT_STORAGE_KEY = 'crowdgpt_chat_checkpoint_v1'
+const WEIGHT_CACHE_NAME = 'crowdgpt-weights-v1'
 const MODEL_BYTES = 1322098466
 const ENGRAM_BYTES = 699999232
 const TOKENIZER_BYTES = 4764935
@@ -22,6 +25,8 @@ const STRINGS = {
     webgpu_failed: 'WebGPU failed, switching to WebAssembly…', loading: 'Loading the model…',
     tokenizer: 'Loading tokenizer…', preparing: 'Preparing the model…',
     cached: 'Loading cached weights…', downloading: 'Downloading {label}… {pct}%',
+    newer_available: 'A newer checkpoint is available, want to download it?',
+    download_new: 'Download', use_cached: 'Use cached',
     model_label: 'model weights', engram_label: 'Engram weights',
     webgpu_load: 'Loading model into WebGPU…', wasm_load: 'Loading model into WebAssembly…',
     wasm_memory: 'Preparing WebAssembly memory…', generating: 'Generating… {n} tokens',
@@ -41,6 +46,8 @@ const STRINGS = {
     webgpu_failed: 'WebGPU a échoué, passage à WebAssembly…', loading: 'Chargement du modèle…',
     tokenizer: 'Chargement du tokenizer…', preparing: 'Préparation du modèle…',
     cached: 'Chargement des poids en cache…', downloading: 'Téléchargement de {label}… {pct}%',
+    newer_available: 'Un checkpoint plus récent est disponible, voulez-vous le télécharger ?',
+    download_new: 'Télécharger', use_cached: 'Utiliser le cache',
     model_label: 'poids du modèle', engram_label: 'poids Engram',
     webgpu_load: 'Chargement du modèle dans WebGPU…', wasm_load: 'Chargement du modèle dans WebAssembly…',
     wasm_memory: 'Préparation de la mémoire WebAssembly…', generating: 'Génération… {n} tokens',
@@ -60,6 +67,8 @@ const STRINGS = {
     webgpu_failed: 'WebGPU falló, cambiando a WebAssembly…', loading: 'Cargando el modelo…',
     tokenizer: 'Cargando el tokenizador…', preparing: 'Preparando el modelo…',
     cached: 'Cargando pesos guardados…', downloading: 'Descargando {label}… {pct}%',
+    newer_available: 'Hay un checkpoint más reciente disponible, ¿quieres descargarlo?',
+    download_new: 'Descargar', use_cached: 'Usar caché',
     model_label: 'pesos del modelo', engram_label: 'pesos Engram',
     webgpu_load: 'Cargando el modelo en WebGPU…', wasm_load: 'Cargando el modelo en WebAssembly…',
     wasm_memory: 'Preparando la memoria WebAssembly…', generating: 'Generando… {n} tokens',
@@ -79,6 +88,8 @@ const STRINGS = {
     webgpu_failed: 'WebGPU ist fehlgeschlagen, wechsle zu WebAssembly…', loading: 'Modell wird geladen…',
     tokenizer: 'Tokenizer wird geladen…', preparing: 'Modell wird vorbereitet…',
     cached: 'Gespeicherte Gewichte werden geladen…', downloading: '{label} werden geladen… {pct}%',
+    newer_available: 'Ein neuerer Checkpoint ist verfügbar, möchtest du ihn herunterladen?',
+    download_new: 'Herunterladen', use_cached: 'Cache verwenden',
     model_label: 'Modellgewichte', engram_label: 'Engram-Gewichte',
     webgpu_load: 'Modell wird in WebGPU geladen…', wasm_load: 'Modell wird in WebAssembly geladen…',
     wasm_memory: 'WebAssembly-Speicher wird vorbereitet…', generating: 'Erzeuge… {n} Tokens',
@@ -98,6 +109,8 @@ const STRINGS = {
     webgpu_failed: 'O WebGPU falhou, a mudar para WebAssembly…', loading: 'A carregar o modelo…',
     tokenizer: 'A carregar o tokenizer…', preparing: 'A preparar o modelo…',
     cached: 'A carregar pesos guardados…', downloading: 'A transferir {label}… {pct}%',
+    newer_available: 'Há um checkpoint mais recente disponível, queres transferi-lo?',
+    download_new: 'Transferir', use_cached: 'Usar cache',
     model_label: 'pesos do modelo', engram_label: 'pesos Engram',
     webgpu_load: 'A carregar o modelo no WebGPU…', wasm_load: 'A carregar o modelo no WebAssembly…',
     wasm_memory: 'A preparar a memória WebAssembly…', generating: 'A gerar… {n} tokens',
@@ -117,6 +130,8 @@ const STRINGS = {
     webgpu_failed: 'WebGPU 失败，切换到 WebAssembly…', loading: '正在加载模型…',
     tokenizer: '正在加载分词器…', preparing: '正在准备模型…',
     cached: '正在读取缓存的权重…', downloading: '正在下载{label}… {pct}%',
+    newer_available: '有更新的 checkpoint 可用，要下载吗？',
+    download_new: '下载', use_cached: '使用缓存',
     model_label: '模型权重', engram_label: 'Engram 权重',
     webgpu_load: '正在将模型加载到 WebGPU…', wasm_load: '正在将模型加载到 WebAssembly…',
     wasm_memory: '正在准备 WebAssembly 内存…', generating: '正在生成… {n} 个 token',
@@ -136,6 +151,8 @@ const STRINGS = {
     webgpu_failed: 'WebGPU に失敗したため WebAssembly に切り替えています…', loading: 'モデルを読み込み中…',
     tokenizer: 'トークナイザーを読み込み中…', preparing: 'モデルを準備中…',
     cached: 'キャッシュ済みの重みを読み込み中…', downloading: '{label}をダウンロード中… {pct}%',
+    newer_available: '新しいチェックポイントが利用可能です。ダウンロードしますか？',
+    download_new: 'ダウンロード', use_cached: 'キャッシュを使う',
     model_label: 'モデルの重み', engram_label: 'Engram の重み',
     webgpu_load: 'モデルを WebGPU に読み込み中…', wasm_load: 'モデルを WebAssembly に読み込み中…',
     wasm_memory: 'WebAssembly のメモリを準備中…', generating: '生成中… {n} トークン',
@@ -307,6 +324,85 @@ function parseSafetensorsHeader(bytes) {
   }
 }
 
+async function weightCache() {
+  try {
+    if (typeof caches !== 'undefined' && location.protocol !== 'file:') return await caches.open(WEIGHT_CACHE_NAME)
+  } catch {}
+  return null
+}
+
+async function hasCachedWeights() {
+  const cache = await weightCache()
+  if (!cache) return false
+  try {
+    const [model, engram] = await Promise.all([cache.match(URLS.model), cache.match(URLS.engram)])
+    return !!(model && engram)
+  } catch { return false }
+}
+
+async function clearCachedWeights() {
+  const cache = await weightCache()
+  if (!cache) return
+  try { await Promise.all([cache.delete(URLS.model), cache.delete(URLS.engram)]) } catch {}
+}
+
+function readSavedCheckpoint() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CHECKPOINT_STORAGE_KEY) || 'null')
+    return saved && typeof saved.model === 'string' && typeof saved.engram === 'string' ? saved : null
+  } catch { return null }
+}
+
+function saveCheckpointInfo(info) {
+  try { localStorage.setItem(CHECKPOINT_STORAGE_KEY, JSON.stringify(info)) } catch {}
+}
+
+async function fetchCheckpointInfo(signal) {
+  try {
+    const res = await fetch(HF_API_URL, { cache: 'no-store', signal })
+    if (!res.ok) return null
+    const data = await res.json()
+    const siblings = Array.isArray(data.siblings) ? data.siblings : []
+    const pick = name => siblings.find(s => s && s.rfilename === name)
+    const model = pick('model_bf16.safetensors'), engram = pick('engram_bf16.safetensors')
+    if (!model || !engram) return null
+    const hash = s => (s.lfs && s.lfs.sha256) || s.blobId || ''
+    const info = { model: hash(model), engram: hash(engram) }
+    return info.model && info.engram ? info : null
+  } catch { return null }
+}
+
+async function askNewerCheckpoint(signal) {
+  setStatus(tr('newer_available'), null)
+  const actions = document.createElement('div')
+  actions.className = 'chat-newer-actions'
+  const download = document.createElement('button')
+  download.type = 'button'; download.className = 'press'; download.id = 'chat-newer-download'
+  download.textContent = tr('download_new')
+  const cached = document.createElement('button')
+  cached.type = 'button'; cached.className = 'plain-button'; cached.id = 'chat-newer-cached'
+  cached.textContent = tr('use_cached')
+  actions.append(download, cached)
+  if (statusEl) statusEl.append(actions)
+  return new Promise(resolve => {
+    let finished = false
+    const onAbort = () => finish('abort')
+    const finish = (choice) => {
+      if (finished) return
+      finished = true
+      actions.remove()
+      signal?.removeEventListener('abort', onAbort)
+      resolve(choice)
+    }
+    download.addEventListener('click', () => finish('download'))
+    cached.addEventListener('click', () => finish('cached'))
+    if (signal) {
+      if (signal.aborted) onAbort()
+      else signal.addEventListener('abort', onAbort, { once: true })
+    }
+  })
+}
+
 async function openWeightStream(url, signal) {
   let cache = null
   try {
@@ -476,6 +572,23 @@ async function ensureModel() {
       const backend = state.detected || (state.detected = await detectBackend())
       setChip(backend)
       setNote(backend === 'webgpu' ? tr('note_webgpu') : tr('note_wasm'))
+      const hadCachedWeights = await hasCachedWeights()
+      const latestCheckpoint = await fetchCheckpointInfo(signal)
+      let useCachedWeights = hadCachedWeights
+      if (hadCachedWeights && latestCheckpoint) {
+        const saved = readSavedCheckpoint()
+        const newer = !saved || saved.model !== latestCheckpoint.model || saved.engram !== latestCheckpoint.engram
+        if (newer) {
+          const choice = await askNewerCheckpoint(signal)
+          if (choice === 'abort') throw new DOMException('Aborted', 'AbortError')
+          if (choice === 'download') {
+            await clearCachedWeights()
+            useCachedWeights = false
+          } else if (choice === 'cached') {
+            saveCheckpointInfo(latestCheckpoint)
+          }
+        }
+      }
       setStatus(tr('tokenizer'), 0)
       if (!window.CrowdGPTWebGPUTokenizer) throw new Error('Tokenizer module missing.')
       const tokenizer = await window.CrowdGPTWebGPUTokenizer.load(URLS.tokenizer)
@@ -515,6 +628,7 @@ async function ensureModel() {
       }
       state.backend = model.kind
       state.model = model
+      if (latestCheckpoint && !useCachedWeights) saveCheckpointInfo(latestCheckpoint)
       setChip(model.kind)
       setStatus('', null)
       return model
