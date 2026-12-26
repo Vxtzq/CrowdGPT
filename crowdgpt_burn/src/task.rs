@@ -797,9 +797,12 @@ fn write_delta(
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// Enable experimental Crowd v1.7 FP32 training (also CROWDGPT_BURN_V17=1)
-    #[arg(long)]
+    /// Crowd v1.7 FP32 training (default; kept for compatibility, also CROWDGPT_BURN_V17=1)
+    #[arg(long, conflicts_with = "v16")]
     v17: bool,
+    /// Train the legacy Crowd v1.6 task (also CROWDGPT_BURN_V16=1)
+    #[arg(long)]
+    v16: bool,
     /// The task's metadata, as /fl/task?skip_weights=true gives it
     file: PathBuf,
 
@@ -840,7 +843,7 @@ fn run_file(args: &Args) -> Result<Delta, Stop> {
     let text = fs::read(&args.file)
         .map_err(|error| Stop::failed(format!("{}: {error}", args.file.display())))?;
     let metadata: Value = serde_json::from_slice(&text)?;
-    let config = ModelConfig::for_training(args.v17);
+    let config = ModelConfig::for_training(args.v17, args.v16);
     let task = Task::parse(&metadata, config)?;
     let dir = args
         .out

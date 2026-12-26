@@ -122,11 +122,14 @@ impl ModelConfig {
         *self == Self::V17
     }
 
-    pub fn for_training(v17: bool) -> Self {
-        if v17 || std::env::var("CROWDGPT_BURN_V17").as_deref() == Ok("1") {
-            Self::V17
-        } else {
+    pub fn for_training(v17: bool, v16: bool) -> Self {
+        let legacy = v16
+            || std::env::var("CROWDGPT_BURN_V16").as_deref() == Ok("1")
+            || (!v17 && std::env::var("CROWDGPT_BURN_V17").as_deref() == Ok("0"));
+        if legacy {
             Self::default()
+        } else {
+            Self::V17
         }
     }
 
