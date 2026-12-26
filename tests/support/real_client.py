@@ -2,6 +2,7 @@
 
 `_REAL` is `(module, temporary folder)`, or None when torch or numpy is not installed.
 """
+import atexit
 import importlib.util
 import io
 import logging
@@ -69,3 +70,5 @@ def _load_real_client():
 
 
 _REAL = _load_real_client() if (_np is not None and _torch is not None) else None
+if _REAL is not None:
+    atexit.register(shutil.rmtree, _REAL[1], ignore_errors=True)

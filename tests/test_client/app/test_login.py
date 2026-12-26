@@ -84,8 +84,9 @@ class DiagnosticLogs(unittest.TestCase):
 
         calls = []
         msvcrt = SimpleNamespace(LK_LOCK="lock", LK_UNLCK="unlock", locking=lambda fd, mode, size: calls.append(mode))
+        fake_os = SimpleNamespace(**{**vars(os), "name": "nt"})
         with TemporaryDirectory() as tmp, mock.patch.object(client.storage, "msvcrt", msvcrt), \
-             mock.patch.object(client.os, "name", "nt"):
+             mock.patch.object(client.storage, "os", fake_os):
             with client.storage._local_file_lock(os.path.join(tmp, "client.log.lock")):
                 calls.append("write")
         self.assertEqual(calls, ["lock", "write", "unlock"])

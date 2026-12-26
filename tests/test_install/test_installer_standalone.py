@@ -43,14 +43,15 @@ class DownloadGithubSourceTest(unittest.TestCase):
         self.assertTrue(installer.GITHUB_SOURCE_URL.endswith("/archive/refs/heads/release.zip"))
 
     def test_standalone_sync_repo_fetches_source(self):
-        api = object.__new__(installer.InstallerAPI)
-        api.repo_dir = Path(tempfile.mkdtemp())
-        api.standalone = True
-        api.log = lambda *a, **k: None
-        with mock.patch.object(installer, "download_github_source") as dl:
-            api.sync_repo()
-        dl.assert_called_once()
-        self.assertEqual(dl.call_args.args[0], api.repo_dir)
+        with tempfile.TemporaryDirectory() as d:
+            api = object.__new__(installer.InstallerAPI)
+            api.repo_dir = Path(d)
+            api.standalone = True
+            api.log = lambda *a, **k: None
+            with mock.patch.object(installer, "download_github_source") as dl:
+                api.sync_repo()
+            dl.assert_called_once()
+            self.assertEqual(dl.call_args.args[0], api.repo_dir)
 
 
 class LaunchEnvironmentTest(unittest.TestCase):

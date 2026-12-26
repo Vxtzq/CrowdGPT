@@ -77,29 +77,32 @@ class UpdateShipsTheCodecTest(unittest.TestCase):
 
     def test_apply_update_writes_two_files_and_keeps_backups(self):
         import tempfile
-        tmp = Path(tempfile.mkdtemp())
-        self.C.__file__ = str(tmp / "client.py")          # _apply_update writes next to this
-        (tmp / "client.py").write_text("old\n")
-        self.assertTrue(self.C._apply_update((CODE, HTML)))
-        self.assertEqual((tmp / "client.py").read_text(), CODE)
-        self.assertEqual((tmp / "client.html").read_text(), HTML)
-        self.assertTrue((tmp / "client.py.bak").exists())
-        self.assertEqual(sorted(f.name for f in tmp.iterdir()), ["client.html", "client.py", "client.py.bak"])
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            self.C.__file__ = str(tmp / "client.py")          # _apply_update writes next to this
+            (tmp / "client.py").write_text("old\n")
+            self.assertTrue(self.C._apply_update((CODE, HTML)))
+            self.assertEqual((tmp / "client.py").read_text(), CODE)
+            self.assertEqual((tmp / "client.html").read_text(), HTML)
+            self.assertTrue((tmp / "client.py.bak").exists())
+            self.assertEqual(sorted(f.name for f in tmp.iterdir()), ["client.html", "client.py", "client.py.bak"])
 
     def test_apply_update_ignores_what_follows_the_two_files(self):
         import tempfile
-        tmp = Path(tempfile.mkdtemp())
-        self.C.__file__ = str(tmp / "client.py")
-        self.assertTrue(self.C._apply_update((CODE, HTML, SPARSE)))
-        self.assertEqual(sorted(f.name for f in tmp.iterdir()), ["client.html", "client.py"])
-        self.assertEqual(((tmp / "client.py").read_text(), (tmp / "client.html").read_text()), (CODE, HTML))
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            self.C.__file__ = str(tmp / "client.py")
+            self.assertTrue(self.C._apply_update((CODE, HTML, SPARSE)))
+            self.assertEqual(sorted(f.name for f in tmp.iterdir()), ["client.html", "client.py"])
+            self.assertEqual(((tmp / "client.py").read_text(), (tmp / "client.html").read_text()), (CODE, HTML))
 
     def test_apply_update_refuses_fewer_than_two_files(self):
         import tempfile
-        tmp = Path(tempfile.mkdtemp())
-        self.C.__file__ = str(tmp / "client.py")
-        self.assertFalse(self.C._apply_update((CODE,)))
-        self.assertEqual(list(tmp.iterdir()), [])
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            self.C.__file__ = str(tmp / "client.py")
+            self.assertFalse(self.C._apply_update((CODE,)))
+            self.assertEqual(list(tmp.iterdir()), [])
 
     def test_a_missing_codec_module_degrades_with_one_message_not_a_traceback(self):
         """It must not raise at submit time; it must fall back and say so once."""
