@@ -54,9 +54,8 @@ def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
                     emit('log', f"⏳ {transport._http_detail(r) or 'waiting for available work'}")
                 try: r.close()
                 except Exception: pass
-                for _ in range(10):
-                    if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
-                    time.sleep(1)
+                if heartbeat._sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb):
+                    return None
                 continue
             if r.status_code == 200:
                 bad_4xx = 0
@@ -67,9 +66,8 @@ def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
                         fill = md.get("poolFill"); total = md.get("poolSize")
                         if fill and total: emit('log', f"⏳ Pool matchmaking {fill}/{total} (waiting for peers)")
                         elif md.get("message"): emit('log', f"⏳ {md.get('message')}")
-                        for _ in range(10):
-                            if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
-                            time.sleep(1)
+                        if heartbeat._sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb):
+                            return None
                         continue
                     _report_kernel(md, headers, emit)
                     return md
@@ -155,7 +153,8 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
             if r.status_code != 200:
                 detail = transport._http_detail(r); r.close(); emit('overlay_hide', {})
                 emit('log', f"[wait] /fl/task HTTP {r.status_code}" + (f": {detail}" if detail else "") + " — retrying in 10s")
-                time.sleep(10); continue
+                if heartbeat._sleep_unless_stopped(se, 10, hb=hb): return None, None
+                continue
             if r.headers.get("X-Status") == "wait":
                 pool_fill = r.headers.get("X-Pool-Fill")
                 pool_size_hdr = r.headers.get("X-Pool-Size")
@@ -164,9 +163,7 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
                     msg = f"⏳ Pool matchmaking {pool_fill}"
                     if pool_size_hdr: msg += f"/{pool_size_hdr}"
                     emit('log', msg + " (waiting for peers)")
-                for _ in range(10):
-                    if se.is_set() or (hb and hb.should_stop()): return None, None
-                    time.sleep(1)
+                if heartbeat._sleep_unless_stopped(se, 10, hb=hb): return None, None
                 continue
             cl_total = int(r.headers.get('content-length', 0) or 0)
             default_total = config.EXPECTED_WEIGHT_BYTES if config.ENGRAM_ACTIVE else config.EXPECTED_MODEL_BYTES
@@ -193,15 +190,21 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
             r.close()
             emit('overlay_progress', {'done': done, 'total': total}); emit('overlay_hide', {}); emit('status', 'preparing')
             if len(buf) < 4:
-                emit('log', f"/fl/task returned only {len(buf)} bytes; retrying"); time.sleep(5); continue
+                emit('log', f"/fl/task returned only {len(buf)} bytes; retrying")
+                if heartbeat._sleep_unless_stopped(se, 5, hb=hb): return None, None
+                continue
             ml = struct.unpack('<I', buf[:4])[0]
             if 4 + ml > len(buf):
-                emit('log', f"Truncated header; retrying"); time.sleep(5); continue
+                emit('log', f"Truncated header; retrying")
+                if heartbeat._sleep_unless_stopped(se, 5, hb=hb): return None, None
+                continue
             md = json.loads(bytes(buf[4:4 + ml]).decode()); wb = memoryview(buf)[4 + ml:]
             emit('log', f"/fl/task inline: metadata OK, weights={len(wb):,} bytes")
             expected = _inline_weight_sizes(md)[2]
             if len(wb) < expected:
-                emit('log', f"⚠️ inline truncated at {len(wb):,}/{expected:,}; retrying"); time.sleep(10); continue
+                emit('log', f"⚠️ inline truncated at {len(wb):,}/{expected:,}; retrying")
+                if heartbeat._sleep_unless_stopped(se, 10, hb=hb): return None, None
+                continue
             return md, wb
         except (errors.AuthRejected, errors.CoordinatorRejected):
             raise
@@ -211,5 +214,5 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
             emit('overlay_hide', {})
             if se.is_set() or (hb and hb.should_stop()): return None, None
             emit('log', f"Task fetch failed: {e}")
-            time.sleep(15)
+            if heartbeat._sleep_unless_stopped(se, 15, hb=hb): return None, None
     return None, None      # stop requested or the round already ended: the caller unpacks (metadata, weights)

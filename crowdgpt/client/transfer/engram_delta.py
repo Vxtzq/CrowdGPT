@@ -127,8 +127,11 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, codec="bf16"):
     if codec not in ("bf16", "q4"):
         codec = "bf16"
     n = table.shape[0]; dim = int(table.shape[1]); rn = torch.empty(n, device=table.device)
-    ref = iew_bf16.to(table.device) if iew_bf16.device != table.device else iew_bf16
-    for i in range(0, n, chunk): rn[i:i + chunk] = (table[i:i + chunk] - ref[i:i + chunk].float()).abs().sum(dim=1)
+    same_dev = iew_bf16.device == table.device
+    for i in range(0, n, chunk):
+        end = min(n, i + chunk)
+        ref_chunk = iew_bf16[i:end] if same_dev else iew_bf16[i:end].to(table.device)
+        rn[i:end] = (table[i:end] - ref_chunk.float()).abs().sum(dim=1)
     max_frac = frac
     if max_frac is None:
         try: max_frac = float(os.environ.get("CROWDGPT_ENGRAM_DELTA_MAX_FRAC", "0.10"))
@@ -152,13 +155,22 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, codec="bf16"):
              + f" | row mass median {_med:.3g}, mean/median "
                f"{(_mean / _med if _med else 0.0):.2f}, {_near:.0%} of rows within 2x median")
     idx_np = ai.detach().cpu().numpy().astype(np.uint32)
+    ai_ref = ai if same_dev else ai.detach().cpu()
     if codec == "q4":
         row_bytes = _engram_q4_row_bytes(dim)
         sv = np.empty((len(ai), row_bytes), dtype=np.uint8)
         for s in range(0, len(ai), 4096):
             e = min(len(ai), s + 4096)
             sub = ai[s:e]
-            sv[s:e] = _engram_q4_encode_rows(table[sub] - ref[sub].float(), chunk=4096)
+            sub_ref = ai_ref[s:e]
+            ref_rows = iew_bf16[sub_ref] if same_dev else iew_bf16[sub_ref].to(table.device)
+            sv[s:e] = _engram_q4_encode_rows(table[sub] - ref_rows.float(), chunk=4096)
         return idx_np, sv
-    sv = (table[ai] - ref[ai].float()).to(torch.bfloat16).view(torch.int16).detach().cpu().numpy().view(np.uint16)
+    sv = np.empty((len(ai), dim), dtype=np.uint16)
+    for s in range(0, len(ai), 4096):
+        e = min(len(ai), s + 4096)
+        sub = ai[s:e]
+        sub_ref = ai_ref[s:e]
+        ref_rows = iew_bf16[sub_ref] if same_dev else iew_bf16[sub_ref].to(table.device)
+        sv[s:e] = (table[sub] - ref_rows.float()).to(torch.bfloat16).view(torch.int16).detach().cpu().numpy().view(np.uint16)
     return idx_np, sv
