@@ -30,7 +30,7 @@
 <section class="rel rel-next" aria-labelledby="next">
 <h2 id="next"><span class="rel-num">Nächste Version</span><span class="rel-badge upcoming">Noch nicht veröffentlicht</span><a class="anchor" href="#next" aria-label="Link zu Version Nächste Version">#</a></h2>
 <h3 class="rel-kind">Behoben</h3>
-<ul lang="en"><li>The dashboard now records and displays the coordinator’s pool discard reason, distinguishing round-end closures, coordinator memory shortages, and solo check failures from cross-check mismatches (<a href="https://github.com/Vxtzq/CrowdGPT/pull/517">517</a>).</li></ul>
+<ul lang="en"><li>Cross-checked cohort tasks now abort and release the slot immediately after a mid-round out-of-memory placement change or non-finite gradient step instead of uploading a diverged delta, and multi-GPU replicas honour the FP32 saved-activation setting (<a href="https://github.com/Vxtzq/CrowdGPT/pull/516">516</a>).</li><li>The dashboard now records and displays the coordinator’s pool discard reason, distinguishing round-end closures, coordinator memory shortages, and solo check failures from cross-check mismatches (<a href="https://github.com/Vxtzq/CrowdGPT/pull/517">517</a>).</li></ul>
 </section>
 <section class="rel" aria-labelledby="v4-57">
 <h2 id="v4-57"><span class="rel-num">4.57</span><time datetime="2026-12-26">26. Dezember 2026</time><span class="rel-badge">Aktuell</span><a class="anchor" href="#v4-57" aria-label="Link zu Version 4.57">#</a></h2>
