@@ -4,6 +4,27 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.57 - 2026-12-26
+
+### New
+- Solo sparse training tasks now carry the error-feedback residual across rounds with step-gap decay, while paired cross-checks pause it cleanly so peers stay aligned. Set `CROWDGPT_SOLO_ERROR_FEEDBACK=0` to disable it (#487).
+- The app's leaderboard now shows the power-user shield beside the name of every power user, just like the website (#508).
+- Persist inner AdamW optimiser state on disk across consecutive solo tasks so warm-started solo runs skip redundant learning-rate warmup while paired cross-check tasks remain cold-started (#519).
+
+### Changed
+- Training Crowd-v1.7 on Apple Silicon with `crowdgpt-rs` is now roughly twice as fast, with fused Metal kernels for matrix multiplications, attention, Gated DeltaNet, and the on-GPU AdamW step. Each accumulation window finishes much sooner and uses less unified memory (#509).
+- Reused a single persistent worker thread for desktop UI event updates instead of spawning a new thread for each call, while still retiring timed-out workers (#515).
+- Reduced token batch preparation time from 38 to 23 microseconds for two sequences of 2,048 tokens in a local CPU benchmark. Direct delta uploads now stream from disk, cutting peak Python memory from 80 MiB to 0.2 MiB and upload time from 199 to 143 milliseconds for an 80 MiB file over localhost. The dashboard redraws the Network panel only while its tab is open (#520).
+- Release 4.57.
+
+### Fixed
+- Prevented Hugging Face cache pruning from failing if a cached file is removed or locked concurrently (#510).
+- Validated SPK2 sparse delta headers before allocating decode buffers and sized them to the exact entry count (#511).
+- Made --doctor probe the configured model-data endpoint, avoid inline GPU bitsandbytes probes in the parent process, and restore global device state afterwards (#512).
+- Staged Docker entrypoint client updates into temporary files before replacing existing files, committing client.py last so failed copies do not leave a broken installation (#513).
+- Made chunked upload retry and rate-limit waits interruptible when stopping the client, and logged the clamped wait duration on HTTP 429 responses (#514).
+- Apple Silicon MPS now caps its automatic placement budget against live available memory and refreshes it before each round, so busy Macs checkpoint a few extra blocks instead of thrashing macOS swap (#518).
+
 ## 4.56 - 2026-12-26
 
 ### New
