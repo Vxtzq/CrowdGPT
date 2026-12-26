@@ -131,9 +131,13 @@ try:
                 else:
                     mj, mn = torch.cuda.get_device_capability(i)
                     need = "sm_%d%d" % (mj, mn)
-                    ok = ((not arch) or (need in arch) or (need + "a" in arch)
-                          or any(a.startswith("sm_%d" % mj) and a[3:].isdigit() for a in arch)
-                          or any(a.startswith("compute_%d" % mj) and a[8:].isdigit() for a in arch))
+                    ok = (not arch) or (need in arch) or (need + "a" in arch)
+                    if not ok:
+                        for a in arch:
+                            d = a[3:] if a.startswith("sm_") else (a[8:] if a.startswith("compute_") else "")
+                            if len(d) >= 2 and d.isdigit() and int(d[:-1]) == mj and int(d[-1]) <= mn:
+                                ok = True
+                                break
                 out["gpus"].append({"idx": i, "name": str(p.name),
                                     "vram_gb": round(int(p.total_memory) / (1024 ** 3), 1),
                                     "arch_ok": bool(ok), "arch_needed": need})
