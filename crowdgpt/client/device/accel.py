@@ -27,6 +27,40 @@ def _rocm_arch_supported(gfx, archs):
     return want in have
 
 
+def _parse_cuda_arch_tag(tag, prefix):
+    """Parse 'sm_89' or 'compute_120' into (major, minor), or None.
+
+    CUDA architecture tags encode `<major><single-digit-minor>` (e.g. `sm_89` -> (8, 9),
+    `sm_120` -> (12, 0)). Architecture-accelerated suffixes like `sm_90a` return None because
+    they only match the exact (major, minor) capability.
+    """
+    if not isinstance(tag, str) or not tag.startswith(prefix):
+        return None
+    digits = tag[len(prefix):]
+    if len(digits) < 2 or not digits.isdigit():
+        return None
+    return int(digits[:-1]), int(digits[-1])
+
+
+def _cuda_arch_supported(major, minor, arch_have):
+    """Whether a CUDA wheel's `get_arch_list()` can run on compute capability (major, minor).
+
+    1. Exact `sm_XY` or `sm_XYa` match -> runs natively.
+    2. Same-major `sm_X<w_minor>` with `w_minor <= minor` -> binary SASS forward-compatible.
+    3. Same-major `compute_X<w_minor>` with `w_minor <= minor` -> PTX JIT-compatible.
+    """
+    if not arch_have:
+        return True
+    arch_needed = f"sm_{major}{minor}"
+    if arch_needed in arch_have or f"{arch_needed}a" in arch_have:
+        return True
+    for tag in arch_have:
+        parsed = _parse_cuda_arch_tag(tag, "sm_") or _parse_cuda_arch_tag(tag, "compute_")
+        if parsed is not None and parsed[0] == major and parsed[1] <= minor:
+            return True
+    return False
+
+
 def _check_arch_compat(device_idx):
     """Returns (compatible, arch_needed, arch_have).
 
@@ -34,13 +68,13 @@ def _check_arch_compat(device_idx):
     lacks can segfault on its first tensor instead of raising, so it has to be caught here.
 
     CUDA compatibility rules:
-      1. Exact sm_XY match → runs natively.
-      2. Any sm_X* with same major X in the wheel → runs natively (minor version fwd-compat
-         within same major: sm_89 GPU runs sm_90 kernels? No — it runs sm_8X kernels.
-         Actually a sm_89 GPU runs any sm_8X wheel binary, and JIT-compiles any compute_8X PTX.)
-      3. Any compute_X* PTX in the wheel → runs via JIT (small startup cost).
-      4. Otherwise: no path from this wheel → incompatible (this is the RTX 50-series case:
-         sm_120 GPU, wheel has only sm_75..sm_90, no compute_12X PTX)."""
+      1. Exact sm_XY / sm_XYa match → runs natively.
+      2. Same-major sm_X<w_minor> with w_minor <= minor → runs natively (SASS is forward-
+         compatible within the same major architecture, never backward: sm_89 runs sm_80/86,
+         whereas sm_80 cannot run sm_86/89).
+      3. Same-major compute_X<w_minor> with w_minor <= minor → runs via PTX JIT.
+      4. Otherwise: no path from this wheel → incompatible (e.g. RTX 50-series sm_120 on a
+         wheel that only carries sm_75..sm_90 and no compute_12X PTX)."""
     if getattr(torch.version, "hip", None):
         try:
             gfx = str(getattr(torch.cuda.get_device_properties(device_idx), "gcnArchName", "") or "")
@@ -66,26 +100,7 @@ def _check_arch_compat(device_idx):
         # cudaErrorNoKernelImageForDevice instead of a pre-flight message.
         return True, arch_needed, []
 
-    # 1. Exact match
-    if arch_needed in arch_have or f"{arch_needed}a" in arch_have:
-        return True, arch_needed, arch_have
-
-    # 2. Any sm_X* in wheel with SAME MAJOR (Ada sm_89 gets sm_80/sm_86/sm_89, not sm_90)
-    same_major_sm = any(
-        h.startswith(f"sm_{major}") and h[3:].isdigit() for h in arch_have
-    )
-    if same_major_sm:
-        return True, arch_needed, arch_have
-
-    # 3. Any compute_X* PTX in wheel with SAME MAJOR (JIT path)
-    same_major_ptx = any(
-        h.startswith(f"compute_{major}") and h[8:].isdigit() for h in arch_have
-    )
-    if same_major_ptx:
-        return True, arch_needed, arch_have
-
-    # 4. No compatible path — this is the real "wrong wheel" case
-    return False, arch_needed, arch_have
+    return _cuda_arch_supported(major, minor, arch_have), arch_needed, arch_have
 def _is_directml(t):
     try: return t.device.type == 'privateuseone'
     except Exception: return False

@@ -88,7 +88,8 @@ class _MultiGpuMicrobatchRunner:
                 if offload_plan._host_ram_guard_enabled():
                     # Conservative: upper-bounds a replica by the primary's footprint
                     # minus the shared flat weights (replicas have no optimizer of their own).
-                    _flats = config.EXPECTED_MODEL_BYTES + (config.EXPECTED_ENGRAM_BYTES if config.ENGRAM_ACTIVE else 0)
+                    _spec = offload_plan._host_ram_spec(offload_plan._model_cfg_for(primary))
+                    _flats = _spec["model_flat_bytes"] + (_spec["engram_flat_bytes"] if config.ENGRAM_ACTIVE else 0)
                     _need = offload_plan._model_host_ram_bytes(primary) - _flats + offload_plan._host_ram_reserve_bytes()
                     if offload_plan._available_training_ram() < _need:
                         emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx} (needs ~{_need / 1024**3:.1f} GiB available)")
@@ -100,23 +101,28 @@ class _MultiGpuMicrobatchRunner:
                 vram_budget.install_hard_vram_cap(dev, config.SAFETY_MARGIN_GB)
                 accel._clear_accel_cache(dev)
                 with vram_budget._card_budget(dev):
+                    if bn in ("CUDA", "ROCM") and act_bytes_override in (2, 4):
+                        autocast = (True, torch.bfloat16) if act_bytes_override == 2 else (False, None)
+                        kernel_select._select_attention(dev, sl, autocast, emit)
                     if getattr(primary, "_is_crowd_v17", False):
-                        if bn == "ROCM" and act_bytes_override in (2, 4):
-                            autocast = (True, torch.bfloat16) if act_bytes_override == 2 else (False, None)
-                            kernel_select._select_attention(dev, sl, autocast, emit)
                         rep = crowd_v17.CrowdV17(
                             bn, dev, model_cfg=getattr(primary, "model_cfg", None),
                             gpu_layers=None, bs=bs, sl=sl,
                             u8_override=u8_override, act_bytes_override=act_bytes_override,
-                            force_head_cpu=force_head_cpu, optim_offload=False,
+                            force_head_cpu=force_head_cpu, optim_offload=True,
                             deltanet_kernel=getattr(primary, "deltanet_kernel", None),
+                            allow_bf16_saved_acts=getattr(primary, "_allow_bf16_saved_acts", True),
                         )
                     else:
                         rep = transformer.SotaGPT(
                             bn, dev, gpu_layers=None, bs=bs, sl=sl,
                             u8_override=u8_override, act_bytes_override=act_bytes_override,
-                            force_head_cpu=force_head_cpu, optim_offload=False,
+                            force_head_cpu=force_head_cpu, optim_offload=True,
                         )
+                # Replicas never build a GPU or host-RAM optimizer: optim_offload=True above avoids
+                # reserving phantom GPU optimizer VRAM during placement, while clearing the flag
+                # afterwards keeps DegradeLadder host-RAM delta checks accurate.
+                rep.optim_offload = False
                 if getattr(rep, "engram", None) is not None:
                     rep.engram.table.to(rep.engram_device)
                 _sync_replica_weights(primary, [rep])
