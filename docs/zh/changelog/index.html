@@ -27,6 +27,11 @@
 <!-- changelog:versions -->
 <div class="rel-tabs"><a class="rel-tab" href="#client">客户端</a><a class="rel-tab" href="#server">服务器</a></div>
 <div class="rel-panel" id="client">
+<section class="rel rel-next" aria-labelledby="next">
+<h2 id="next"><span class="rel-num">下一版本</span><span class="rel-badge upcoming">尚未发布</span><a class="anchor" href="#next" aria-label="链接到版本 下一版本">#</a></h2>
+<h3 class="rel-kind">修复</h3>
+<ul lang="en"><li>The dashboard now records and displays the coordinator’s pool discard reason, distinguishing round-end closures, coordinator memory shortages, and solo check failures from cross-check mismatches (<a href="https://github.com/Vxtzq/CrowdGPT/pull/517">517</a>).</li></ul>
+</section>
 <section class="rel" aria-labelledby="v4-57">
 <h2 id="v4-57"><span class="rel-num">4.57</span><time datetime="2026-12-26">2026年12月26日</time><span class="rel-badge">最新</span><a class="anchor" href="#v4-57" aria-label="链接到版本 4.57">#</a></h2>
 <h3 class="rel-kind">新增</h3>
@@ -604,8 +609,13 @@
 </div>
 <div class="rel-panel" id="server">
 <p class="rel-intro">CrowdGPT 服务器的版本，所有客户端都与这个协调服务器通信。编号链接到 GitHub 上的对应更改。</p>
+<section class="rel" aria-labelledby="server-v3-29">
+<h2 id="server-v3-29"><span class="rel-num">3.29</span><time datetime="2026-12-26">2026年12月26日</time><span class="rel-badge">最新</span><a class="anchor" href="#server-v3-29" aria-label="链接到版本 3.29">#</a></h2>
+<h3 class="rel-kind">变更</h3>
+<ul lang="en"><li>Refusal counting, country lookup, proposal creation and object, delta and chunk uploads now move their blocking disk, lock, GeoIP and SQLite work off the event loop, so one slow request does not stall the others (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/169">169</a>).</li></ul>
+</section>
 <section class="rel" aria-labelledby="server-v3-28">
-<h2 id="server-v3-28"><span class="rel-num">3.28</span><time datetime="2026-12-26">2026年12月26日</time><span class="rel-badge">最新</span><a class="anchor" href="#server-v3-28" aria-label="链接到版本 3.28">#</a></h2>
+<h2 id="server-v3-28"><span class="rel-num">3.28</span><time datetime="2026-12-26">2026年12月26日</time><a class="anchor" href="#server-v3-28" aria-label="链接到版本 3.28">#</a></h2>
 <h3 class="rel-kind">变更</h3>
 <ul lang="en"><li>The test suite runs much faster and with far less memory, and CI now compiles every Python file in the repository (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/170">170</a>).</li></ul>
 <h3 class="rel-kind">修复</h3>
@@ -775,7 +785,7 @@
 </div>
 <!-- /changelog:versions -->
 <nav class="next" aria-label="上一页和下一页"><a href="../../zh/docs/public-data/index.html" rel="prev"><span>上一页</span>公开数据</a><a href="../../zh/docs/glossary/index.html" rel="next"><span>下一页</span>词汇表</a></nav><p class="edit">发现错误？ <a href="https://github.com/Vxtzq/CrowdGPT/issues" target="_blank" rel="noopener">在 GitHub 上告诉我们</a>.</p></article><nav class="toc" aria-label="版本"><h2>版本</h2><ul><!-- changelog:toc -->
-<li><a href="#v4-57">4.57，12月26日</a></li><li><a href="#v4-56">4.56，12月26日</a></li><li><a href="#v4-55">4.55，12月25日</a></li><li><a href="#v4-54">4.54，12月25日</a></li><li><a href="#v4-53">4.53，12月25日</a></li><li><a href="#v4-52">4.52，12月25日</a></li><li><a href="#v4-51">4.51，12月24日</a></li><li><a href="#v4-50">4.50，12月23日</a></li><li class="rel-toc-head">更早</li><li><a href="#v4-49">4.0 – 4.49 <span class="rel-toc-count">(49)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head rel-toc-label">服务器</li><li class="rel-toc-server"><a href="#server-v3-28">3.28，12月26日</a></li><li class="rel-toc-server"><a href="#server-v3-27">3.27，12月26日</a></li><li class="rel-toc-server"><a href="#server-v3-26">3.26，12月26日</a></li><li class="rel-toc-server"><a href="#server-v3-25">3.25，12月25日</a></li><li class="rel-toc-server"><a href="#server-v3-24">3.24，12月25日</a></li><li class="rel-toc-server"><a href="#server-v3-23">3.23，12月24日</a></li><li class="rel-toc-server"><a href="#server-v3-22">3.22，12月24日</a></li><li class="rel-toc-server"><a href="#server-v3-21">3.21，12月24日</a></li><li class="rel-toc-server rel-toc-head">更早</li><li class="rel-toc-server"><a href="#server-v3-20">3.0 – 3.20 <span class="rel-toc-count">(21)</span></a></li>
+<li><a href="#next">下一版本</a></li><li><a href="#v4-57">4.57，12月26日</a></li><li><a href="#v4-56">4.56，12月26日</a></li><li><a href="#v4-55">4.55，12月25日</a></li><li><a href="#v4-54">4.54，12月25日</a></li><li><a href="#v4-53">4.53，12月25日</a></li><li><a href="#v4-52">4.52，12月25日</a></li><li><a href="#v4-51">4.51，12月24日</a></li><li><a href="#v4-50">4.50，12月23日</a></li><li class="rel-toc-head">更早</li><li><a href="#v4-49">4.0 – 4.49 <span class="rel-toc-count">(49)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head rel-toc-label">服务器</li><li class="rel-toc-server"><a href="#server-v3-29">3.29，12月26日</a></li><li class="rel-toc-server"><a href="#server-v3-28">3.28，12月26日</a></li><li class="rel-toc-server"><a href="#server-v3-27">3.27，12月26日</a></li><li class="rel-toc-server"><a href="#server-v3-26">3.26，12月26日</a></li><li class="rel-toc-server"><a href="#server-v3-25">3.25，12月25日</a></li><li class="rel-toc-server"><a href="#server-v3-24">3.24，12月25日</a></li><li class="rel-toc-server"><a href="#server-v3-23">3.23，12月24日</a></li><li class="rel-toc-server"><a href="#server-v3-22">3.22，12月24日</a></li><li class="rel-toc-server rel-toc-head">更早</li><li class="rel-toc-server"><a href="#server-v3-21">3.0 – 3.21 <span class="rel-toc-count">(22)</span></a></li>
 <!-- /changelog:toc --></ul></nav></div></main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../zh/index.html" aria-label="CrowdGPT 首页"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>自由软件，采用 GPL&#8209;3.0 许可证。本站不使用 cookie。</p>
 <fieldset class="theme"><legend>颜色</legend><label><input type="radio" name="theme" value="" checked><span>跟随系统</span></label><label><input type="radio" name="theme" value="light"><span>浅色</span></label><label><input type="radio" name="theme" value="dark"><span>深色</span></label></fieldset></div>
