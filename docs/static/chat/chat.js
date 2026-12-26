@@ -30,7 +30,7 @@ const STRINGS = {
     model_label: 'model weights', engram_label: 'Engram weights',
     webgpu_load: 'Loading model into WebGPU…', wasm_load: 'Loading model into WebAssembly…',
     wasm_memory: 'Preparing WebAssembly memory…', generating: 'Generating… {n} tokens',
-    context: 'Reading conversation… {n}/{total}',
+    context: 'Reading conversation… {n}/{total}', context_prompt: 'Reading prompt… {n}/{total}',
     stopped: 'Stopped.', retrying: 'Retrying {label}…',
     load_error: 'Could not load the model: {message}',
     wasm_alloc: 'Could not allocate 2 GB for the WebAssembly fallback. Try a desktop browser with more memory, or use the app.',
@@ -52,7 +52,7 @@ const STRINGS = {
     model_label: 'poids du modèle', engram_label: 'poids Engram',
     webgpu_load: 'Chargement du modèle dans WebGPU…', wasm_load: 'Chargement du modèle dans WebAssembly…',
     wasm_memory: 'Préparation de la mémoire WebAssembly…', generating: 'Génération… {n} tokens',
-    context: 'Lecture de la conversation… {n}/{total}',
+    context: 'Lecture de la conversation… {n}/{total}', context_prompt: 'Lecture du prompt… {n}/{total}',
     stopped: 'Arrêté.', retrying: 'Nouvel essai de {label}…',
     load_error: 'Impossible de charger le modèle : {message}',
     wasm_alloc: 'Impossible d’allouer 2 Go pour le secours WebAssembly. Essayez un navigateur de bureau avec plus de mémoire, ou utilisez l’application.',
@@ -74,7 +74,7 @@ const STRINGS = {
     model_label: 'pesos del modelo', engram_label: 'pesos Engram',
     webgpu_load: 'Cargando el modelo en WebGPU…', wasm_load: 'Cargando el modelo en WebAssembly…',
     wasm_memory: 'Preparando la memoria WebAssembly…', generating: 'Generando… {n} tokens',
-    context: 'Leyendo la conversación… {n}/{total}',
+    context: 'Leyendo la conversación… {n}/{total}', context_prompt: 'Leyendo el prompt… {n}/{total}',
     stopped: 'Detenido.', retrying: 'Reintentando {label}…',
     load_error: 'No se pudo cargar el modelo: {message}',
     wasm_alloc: 'No se pudieron asignar 2 GB para el respaldo WebAssembly. Prueba un navegador de escritorio con más memoria o usa la aplicación.',
@@ -96,7 +96,7 @@ const STRINGS = {
     model_label: 'Modellgewichte', engram_label: 'Engram-Gewichte',
     webgpu_load: 'Modell wird in WebGPU geladen…', wasm_load: 'Modell wird in WebAssembly geladen…',
     wasm_memory: 'WebAssembly-Speicher wird vorbereitet…', generating: 'Erzeuge… {n} Tokens',
-    context: 'Gespräch wird gelesen… {n}/{total}',
+    context: 'Gespräch wird gelesen… {n}/{total}', context_prompt: 'Prompt wird gelesen… {n}/{total}',
     stopped: 'Gestoppt.', retrying: '{label} wird erneut versucht…',
     load_error: 'Das Modell konnte nicht geladen werden: {message}',
     wasm_alloc: 'Für den WebAssembly-Ersatz konnten keine 2 GB Speicher reserviert werden. Versuche einen Desktop-Browser mit mehr Speicher oder nutze die App.',
@@ -118,7 +118,7 @@ const STRINGS = {
     model_label: 'pesos do modelo', engram_label: 'pesos Engram',
     webgpu_load: 'A carregar o modelo no WebGPU…', wasm_load: 'A carregar o modelo no WebAssembly…',
     wasm_memory: 'A preparar a memória WebAssembly…', generating: 'A gerar… {n} tokens',
-    context: 'A ler a conversa… {n}/{total}',
+    context: 'A ler a conversa… {n}/{total}', context_prompt: 'A ler o prompt… {n}/{total}',
     stopped: 'Parado.', retrying: 'A tentar {label} novamente…',
     load_error: 'Não foi possível carregar o modelo: {message}',
     wasm_alloc: 'Não foi possível alocar 2 GB para a alternativa WebAssembly. Tenta um navegador de computador com mais memória ou usa a aplicação.',
@@ -140,7 +140,7 @@ const STRINGS = {
     model_label: '模型权重', engram_label: 'Engram 权重',
     webgpu_load: '正在将模型加载到 WebGPU…', wasm_load: '正在将模型加载到 WebAssembly…',
     wasm_memory: '正在准备 WebAssembly 内存…', generating: '正在生成… {n} 个 token',
-    context: '正在读取对话… {n}/{total}',
+    context: '正在读取对话… {n}/{total}', context_prompt: '正在读取提示词… {n}/{total}',
     stopped: '已停止。', retrying: '正在重试{label}…',
     load_error: '无法加载模型：{message}',
     wasm_alloc: '无法为 WebAssembly 后备分配 2 GB 内存。请尝试内存更大的桌面浏览器，或使用应用。',
@@ -162,7 +162,7 @@ const STRINGS = {
     model_label: 'モデルの重み', engram_label: 'Engram の重み',
     webgpu_load: 'モデルを WebGPU に読み込み中…', wasm_load: 'モデルを WebAssembly に読み込み中…',
     wasm_memory: 'WebAssembly のメモリを準備中…', generating: '生成中… {n} トークン',
-    context: '会話を読み込み中… {n}/{total}',
+    context: '会話を読み込み中… {n}/{total}', context_prompt: 'プロンプトを読み込み中… {n}/{total}',
     stopped: '停止しました。', retrying: '{label}を再試行中…',
     load_error: 'モデルを読み込めませんでした：{message}',
     wasm_alloc: 'WebAssembly フォールバック用の 2 GB を確保できませんでした。メモリの多いデスクトップブラウザを使うか、アプリを使ってください。',
@@ -524,15 +524,19 @@ async function createWasmModel(signal, onProgress) {
       }
       let ptr = 0
       const todo = ids.length - common
+      const showProgress = todo > 20
+      const contextKey = state.prefillKind === 'conversation' ? 'context' : 'context_prompt'
       let lastUi = 0
       for (let i = common; i < ids.length; i++) {
         if (state.stopRequested) throw new DOMException('Aborted', 'AbortError')
         ptr = w.step_token(ids[i]) >>> 0
         if (!ptr) throw new Error('The WebAssembly model ran out of context.')
-        const now = performance.now()
-        if (now - lastUi > 80 || i === ids.length - 1) {
-          lastUi = now
-          setStatus(tr('context', { n: i - common + 1, total: todo }), null)
+        if (showProgress) {
+          const now = performance.now()
+          if (now - lastUi > 80 || i === ids.length - 1) {
+            lastUi = now
+            setStatus(tr(contextKey, { n: i - common + 1, total: todo }), null)
+          }
         }
         await new Promise(r => setTimeout(r, 0))
       }
@@ -757,6 +761,7 @@ async function generateReply(assistant, body, history) {
   const maxNew = chosenMaxTokens()
   const temperature = chosenTemperature()
   const thinking = thinkingEl ? !thinkingEl.checked : true
+  state.prefillKind = history.length > 1 ? 'conversation' : 'prompt'
   const ids = promptIds(history, maxNew, thinking)
   const THINK_START = 65480, THINK_END = 65481
   let inThink = false
