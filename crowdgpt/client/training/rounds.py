@@ -9,7 +9,7 @@ from crowdgpt.client.transfer import (
 from crowdgpt.client.device import device_state, memory_probe, accel, hardware, optim_capability, batch_sizing, placement, offload_plan
 from crowdgpt.client.model import tokenizer, crowd_v17
 from crowdgpt.client.training import (
-    degrade_ladder, trainstep, model_build, multigpu, offload_adamw, adamw, unit_checkpoint, gradients,
+    degrade_ladder, trainstep, model_build, multigpu, offload_adamw, adamw, solo_adamw, unit_checkpoint, gradients,
     projection, guard, heap, learning_rate, task_meta, round_autocast, loss_summary,
 )
 
@@ -228,12 +228,28 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             round_loss_sq_sum = float(_resumed.get("loss_sq", 0.0))
             round_loss_count = int(_resumed.get("loss_count", 0))
             emit('log', f"♻️ Resumed unit {tid} at step {micro_step} from {uck.path.name}")
+        _is_solo_task = solo_adamw.is_solo_task(md, cohort_mode)
+        _expected_opt_steps = max(1, math.ceil(int(cc_steps) / max(1, int(as_)))) if (cohort_mode and cc_steps) else None
+        _solo_adamw_info = solo_adamw.maybe_restore(
+            ob,
+            model=model,
+            is_solo=_is_solo_task,
+            resumed_unit=bool(_resumed),
+            global_step=gs,
+            model_version=str(md.get("modelVersion") or ""),
+            warmup_steps=cc_warmup,
+            expected_opt_steps=_expected_opt_steps,
+            emit=emit,
+        )
+        _oom_placement_changed = False
 
         def _on_step_down(_ladder):
-            nonlocal ob, oe
+            nonlocal ob, oe, _oom_placement_changed
             if not degrade_ladder._oom_rung_changes_placement(_ladder.stage):
                 emit('log', "   reduced loss chunk; keeping optimizer state")
                 return
+            _oom_placement_changed = True
+            solo_adamw.clear()
             # Preserve optim_mode and targetLr: flipping back to native/1e-4 mid-round would
             # submit a delta trained with wrong hyperparameters, silently failing cross-check
             ob, oe = adamw._build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr); emit('log', "   rebuilt optimizers for new placement")
@@ -249,13 +265,16 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             if not multi_runner.active:
                 multi_runner.close(); multi_runner = None
         nfg = guard._NonFiniteGuard(warmup_steps=cc_warmup, base_lr=_peak_base_lr, eng_lr=_peak_eng_lr)
+        if _solo_adamw_info.get("skip_warmup"):
+            nfg.warmup_steps = 0
         if _resumed:
             nfg.applied = int(_resumed.get("opt_steps", 0))
         def _abandon_nonfinite():
             emit('log', f"Training produced non-finite gradients {nfg.skipped} times; abandoning this task "
                         f"without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h).")
             uck.clear()
-        emit('log', f"Backend: {device_state.train_backend} | autocast: {ua} | bs={bs} | accum={as_} | lr={_peak_base_lr:g} | warmup={cc_warmup} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if config.ENGRAM_ACTIVE else 'off'} | optim={optim_capability._predict_optim(device_state.train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
+            solo_adamw.clear()
+        emit('log', f"Backend: {device_state.train_backend} | autocast: {ua} | bs={bs} | accum={as_} | lr={_peak_base_lr:g} | warmup={getattr(nfg, 'warmup_steps', cc_warmup)} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if config.ENGRAM_ACTIVE else 'off'} | optim={optim_capability._predict_optim(device_state.train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
         cs_ = time.time(); _train_t0 = time.monotonic(); _train_tt0 = tt; target_micro_steps = 100
         task_ce = loss_summary.NextTokenCE((_resumed or {}).get("next_token_ce"))
         if cohort_mode: target_micro_steps = int(cc_steps); emit('status', 'training')
@@ -421,11 +440,21 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         if not guard._weights_finite(model):
             emit('log', "The trained weights contain NaN/Inf; discarding this task without uploading "
                         "(the coordinator bans the whole subnet for 24 h on a non-finite delta).")
-            uck.clear(); return
+            uck.clear(); solo_adamw.clear(); return
         emit('status', 'uploading')
         for _o in (ob, oe):
             try: _o.zero_grad(set_to_none=True)
             except Exception: pass
+        if _is_solo_task and nfg.applied > 0 and not _oom_placement_changed:
+            solo_adamw.maybe_save(
+                ob,
+                model=model,
+                global_step=gs,
+                model_version=str(md.get("modelVersion") or ""),
+                opt_steps=int(nfg.applied),
+                prev_tasks=int(_solo_adamw_info.get("tasks", 0)),
+                emit=emit,
+            )
         if multi_runner is not None:
             try: multi_runner.close()
             except Exception: pass
