@@ -235,6 +235,9 @@ class SPK2Writer:
         self.sq_sel += float(np.dot(sel, sel)); self.sq_err += float(np.dot(err, err))
         if self.residual is not None:
             d[idx] -= deq
+            np.nan_to_num(d, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+            if self.residual.dtype == np.float16:
+                np.clip(d, -65504.0, 65504.0, out=d)
             self.residual[start:start + n] = d        # fp16 buffer: the documented precision
         if start + self.chunk > self.total:
             self.m_last = int(m)
