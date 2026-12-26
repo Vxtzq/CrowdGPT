@@ -204,11 +204,15 @@ class PreDownloadAutocastGateTests(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             for p in patches:
                 stack.enter_context(p)
+            release = stack.enter_context(
+                mock.patch.object(stub_client.transport, "_release_task_on_coordinator", return_value=True)
+            )
             with self.assertRaises(stub_client.errors.CohortMemoryAbort):
                 stub_client.rounds.run_single_round_wrapper(
                     "https://coord.example", "tok", threading.Event(), lambda *a: None
                 )
         self.assertEqual(step_calls[0], 2)
+        release.assert_called_once()
 
 
 @unittest.skipUnless(_HAS_TORCH, "requires torch")

@@ -438,6 +438,16 @@ def short_reason(t, items):
     if end is not None and end.get("result") != "submitted":
         return "Upload failed"
     o = next((e for e in items if e.get("kind") == "outcome" and t.get("pool") and e.get("pool") == t.get("pool")), None)
+    reason = str((o or {}).get("reason") or "")
+    closed_by = str((o or {}).get("closed_by") or "")
+    if reason == "missing_peer":
+        return "Round ended first" if closed_by == "round_end" else "Partner didn't finish"
+    if reason == "cross_check":
+        return "Results didn't match"
+    if reason == "memory":
+        return "Server busy"
+    if reason.startswith("adaptive_solo:"):
+        return "Solo check failed"
     clients, submitted = (o or {}).get("clients"), (o or {}).get("submitted")
     if isinstance(clients, int) and isinstance(submitted, int):
         return "Partner didn't finish" if submitted < clients else "Results didn't match"
@@ -445,6 +455,18 @@ def short_reason(t, items):
 
 
 def discard_reason(outcome):
+    reason = str(outcome.get("reason") or "")
+    closed_by = str(outcome.get("closed_by") or "")
+    if reason == "missing_peer":
+        if closed_by == "round_end":
+            return "the round ended before your partner finished"
+        return "your partner didn't deliver"
+    if reason == "cross_check":
+        return "the results in the pool didn't match"
+    if reason == "memory":
+        return "the coordinator ran short of memory while checking the pool"
+    if reason.startswith("adaptive_solo:"):
+        return "the solo sanity check didn't pass"
     clients, submitted = outcome.get("clients"), outcome.get("submitted")
     if isinstance(clients, int) and isinstance(submitted, int) and submitted < clients:
         return "your partner didn't deliver"
@@ -1217,7 +1239,10 @@ class Dash:
                     self.journal.add("outcome", ts=ev.get("ts") or time.time(), pool=p, chunk=t.get("chunk"),
                                      epoch=t.get("epoch"), round=t.get("round"), passed=etype == "pool_passed",
                                      clients=ev.get("clients") or t.get("poolSize"), submitted=ev.get("submitted"),
-                                     survivors=ev.get("survivors"), partners=subs.get(p, []))
+                                     survivors=ev.get("survivors"), partners=subs.get(p, []),
+                                     **({"reason": ev["reason"]} if ev.get("reason") else {}),
+                                     **({"closed_by": ev["closed_by"]} if ev.get("closed_by") else {}),
+                                     **({"rescued": bool(ev["rescued"])} if ev.get("rescued") is not None else {}))
                     seen.add(p)
 
     def snapshot(self):

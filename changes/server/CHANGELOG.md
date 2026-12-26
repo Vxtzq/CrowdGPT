@@ -4,6 +4,11 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.29 - 2026-12-26
+
+### Changed
+- Refusal counting, country lookup, proposal creation and object, delta and chunk uploads now move their blocking disk, lock, GeoIP and SQLite work off the event loop, so one slow request does not stall the others (#169).
+
 ## 3.28 - 2026-12-26
 
 ### Changed
