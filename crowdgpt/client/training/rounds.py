@@ -242,11 +242,24 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         )
         _oom_placement_changed = False
 
+        nfg = guard._NonFiniteGuard(warmup_steps=cc_warmup, base_lr=_peak_base_lr, eng_lr=_peak_eng_lr)
+        if _solo_adamw_info.get("skip_warmup"):
+            nfg.warmup_steps = 0
+        if cohort_mode:
+            nfg.limit = 1
+        if _resumed:
+            nfg.applied = int(_resumed.get("opt_steps", 0))
+
         def _on_step_down(_ladder):
             nonlocal ob, oe, _oom_placement_changed
             if not degrade_ladder._oom_rung_changes_placement(_ladder.stage):
                 emit('log', "   reduced loss chunk; keeping optimizer state")
                 return
+            if cohort_mode and (nfg.applied > 0 or optim_mode == "adamw8bit"):
+                raise errors.CohortMemoryAbort(
+                    "Out of memory in a cross-checked cohort; rebuilding optimizers or moving "
+                    "8-bit parameters to CPU would diverge from pool peers."
+                )
             _oom_placement_changed = True
             solo_adamw.clear()
             sparse_delta._sparse_reset_feedback()
@@ -261,19 +274,21 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 model, ladder, storage._MULTI_GPU_INDICES, device_state.train_backend, bs, sl,
                 _u8_override, _act_bytes_override,
                 predegrade if getattr(model, "optim_offload", False) else std_predegrade, emit,
+                allow_bf16_saved_acts=_allow_bf16_saved_acts,
             )
             if not multi_runner.active:
                 multi_runner.close(); multi_runner = None
-        nfg = guard._NonFiniteGuard(warmup_steps=cc_warmup, base_lr=_peak_base_lr, eng_lr=_peak_eng_lr)
-        if _solo_adamw_info.get("skip_warmup"):
-            nfg.warmup_steps = 0
-        if _resumed:
-            nfg.applied = int(_resumed.get("opt_steps", 0))
         def _abandon_nonfinite():
-            emit('log', f"Training produced non-finite gradients {nfg.skipped} times; abandoning this task "
-                        f"without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h).")
+            if cohort_mode:
+                emit('log', "Training produced non-finite gradients in a cross-checked cohort; "
+                            "releasing this task without uploading to avoid diverging from pool peers.")
+            else:
+                emit('log', f"Training produced non-finite gradients {nfg.skipped} times; abandoning this task "
+                            f"without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h).")
             uck.clear()
             solo_adamw.clear()
+            if tid:
+                transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
         emit('log', f"Backend: {device_state.train_backend} | autocast: {ua} | bs={bs} | accum={as_} | lr={_peak_base_lr:g} | warmup={getattr(nfg, 'warmup_steps', cc_warmup)} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if config.ENGRAM_ACTIVE else 'off'} | optim={optim_capability._predict_optim(device_state.train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
         cs_ = time.time(); _train_t0 = time.monotonic(); _train_tt0 = tt; target_micro_steps = 100
         task_ce = loss_summary.NextTokenCE((_resumed or {}).get("next_token_ce"))
@@ -516,7 +531,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         if not se.is_set() and hb.should_stop():
             return False   # A coordinator cutoff ends this attempt, not the training session.
         raise
-    except errors.CohortKernelAbort as e:
+    except errors.CohortAbort as e:
         exc_type = type(e); exc_text = f"{type(e).__name__}: {e}"[:200]
         if tid:
             transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)

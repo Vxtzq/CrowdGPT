@@ -73,9 +73,11 @@ class _MultiGpuMicrobatchRunner:
     preserving independent external cross-checking.
     """
     def __init__(self, primary, primary_ladder, gpu_indices, bn, bs, sl,
-                 u8_override, act_bytes_override, force_head_cpu, emit):
+                 u8_override, act_bytes_override, force_head_cpu, emit,
+                 allow_bf16_saved_acts=True):
         from concurrent.futures import ThreadPoolExecutor
         self.primary = primary
+        allow_bf16_saved_acts = bool(allow_bf16_saved_acts) and getattr(primary, "_allow_bf16_saved_acts", True)
         self.replicas = []
         self._workers = [(primary, primary_ladder)]
         self._pool = None
@@ -111,7 +113,7 @@ class _MultiGpuMicrobatchRunner:
                             u8_override=u8_override, act_bytes_override=act_bytes_override,
                             force_head_cpu=force_head_cpu, optim_offload=True,
                             deltanet_kernel=getattr(primary, "deltanet_kernel", None),
-                            allow_bf16_saved_acts=getattr(primary, "_allow_bf16_saved_acts", True),
+                            allow_bf16_saved_acts=allow_bf16_saved_acts,
                         )
                     else:
                         rep = transformer.SotaGPT(
