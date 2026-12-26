@@ -51,6 +51,10 @@ def _start_ui_health_watchdog(window, html_getter, api):
                     except Exception: pass
                 th = threading.Thread(target=_bridge, daemon=True); th.start(); th.join(10.0)
                 if isinstance(box.get("r"), str) and box["r"].endswith("-"):
+                    lab = getattr(api, "_lab", None)
+                    if lab is not None and lab.busy():
+                        log.info("[ui] pywebview bridge missing after reload while SENECA lab is busy; skipping restart")
+                        return
                     n = int(os.environ.get("CROWDGPT_UI_RESTARTS", "0") or 0)
                     if n < 2:
                         os.environ["CROWDGPT_UI_RESTARTS"] = str(n + 1)

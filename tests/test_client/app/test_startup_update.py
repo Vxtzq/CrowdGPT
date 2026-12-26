@@ -75,6 +75,36 @@ class Warmup(unittest.TestCase):
         check, restart, _ = self._warm(uploading=True)
         check.assert_not_called(); restart.assert_not_called()
 
+    def test_busy_seneca_lab_blocks_auto_update_and_restart(self):
+        state = {"lab_busy": True}
+        api = SimpleNamespace(
+            emit=mock.Mock(),
+            thread=None,
+            _lab=SimpleNamespace(busy=lambda: state["lab_busy"]),
+        )
+        with mock.patch.object(client.update_policy, "_update_mode", lambda: "auto"), \
+             mock.patch.object(client.hw_warmup.hwprobe, "_probe_backends_now", lambda a: None), \
+             mock.patch.object(client.hw_warmup.upload, "_upload_active", lambda: False), \
+             mock.patch.object(client, "check_for_update", return_value=True) as check, \
+             mock.patch.object(client, "_restart_self") as restart:
+            client.hw_warmup._hw_warmup(api, True)
+        check.assert_not_called()
+        restart.assert_not_called()
+
+        # Also block restart when lab becomes busy during check_for_update().
+        state["lab_busy"] = False
+        def start_lab_during_check():
+            state["lab_busy"] = True
+            return True
+        with mock.patch.object(client.update_policy, "_update_mode", lambda: "auto"), \
+             mock.patch.object(client.hw_warmup.hwprobe, "_probe_backends_now", lambda a: None), \
+             mock.patch.object(client.hw_warmup.upload, "_upload_active", lambda: False), \
+             mock.patch.object(client, "check_for_update", side_effect=start_lab_during_check) as check, \
+             mock.patch.object(client, "_restart_self") as restart:
+            client.hw_warmup._hw_warmup(api, True)
+        check.assert_called_once()
+        restart.assert_not_called()
+
     def test_ask_only_offers(self):
         check, restart, offer = self._warm(mode="ask")
         offer.assert_called_once(); check.assert_not_called(); restart.assert_not_called()

@@ -53,13 +53,17 @@ def _hw_warmup(api, check_updates):
         hwprobe._probe_backends_now(api)
     except Exception as e:
         log.warning(f"[hw] startup probe skipped: {e}")
+    def _lab_busy():
+        lab = getattr(api, "_lab", None)
+        return bool(lab is not None and lab.busy())
+
     try:
-        if check_updates and not upload._upload_active() and not update_policy._REPAIR_RUNNING.locked():
+        if check_updates and not upload._upload_active() and not update_policy._REPAIR_RUNNING.locked() and not _lab_busy():
             _m = update_policy._update_mode()
             if _m == "ask": update_policy._offer_update(api.emit)
             elif _m == "auto" and launcher.check_for_update():
-                # Nothing runs at start, but check anyway: a restart must never cut a round or an upload.
-                if (getattr(api, "thread", None) is not None and api.thread.is_alive()) or upload._upload_active() or update_policy._REPAIR_RUNNING.locked():
+                # Nothing runs at start, but check anyway: a restart must never cut a round, an upload or a lab job.
+                if (getattr(api, "thread", None) is not None and api.thread.is_alive()) or upload._upload_active() or update_policy._REPAIR_RUNNING.locked() or _lab_busy():
                     log.info("[update] new version installed; it takes over at the next round boundary or start")
                 else:
                     log.info("[update] new version installed; restarting")
