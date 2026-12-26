@@ -11,12 +11,7 @@ def _optim_offload_mode():
     return v if v in ("auto", "0", "1") else "auto"
 
 def _is_v17_cfg(model_cfg):
-    if not isinstance(model_cfg, dict):
-        return False
-    return (
-        str(model_cfg.get("architecture") or "") == "CrowdV17"
-        or str(model_cfg.get("modelVersion") or "").strip().lower() in ("v1.7", "1.7")
-    )
+    return memory_estimate._is_v17_cfg(model_cfg)
 
 def _model_cfg_for(model):
     if getattr(model, "_is_crowd_v17", False):
@@ -26,44 +21,16 @@ def _model_cfg_for(model):
 
 def _host_ram_spec(model_cfg=None):
     """Parameter and flat-weight byte counts for host-RAM budgeting (v1.6 default or Crowd-v1.7)."""
-    if _is_v17_cfg(model_cfg):
-        dim = int(model_cfg.get("dim", 1536))
-        vocab = int(model_cfg.get("vocabSize", 65536))
-        d_ff = int(model_cfg.get("mlpHidden", 4352))
-        n_layers = (
-            int(model_cfg.get("numEntryLayers", 6))
-            + int(model_cfg.get("numCoreLayers", 8))
-            + int(model_cfg.get("numExitLayers", 6))
-        )
-        head_params = vocab * dim * (1 if model_cfg.get("weightTying", True) else 2)
-        per_block = dim * d_ff * 3 + dim * dim * 4
-        eng_buckets = max(0, int(model_cfg.get("engramBuckets", 683593) or 0))
-        eng_dim = max(0, int(model_cfg.get("engramDim", 512) or 0))
-        mtp_params = (dim * dim * 2) if float(model_cfg.get("mtpWeight", 0.2) or 0.0) > 0.0 else 0
-        extra_params = mtp_params + (dim * eng_dim if eng_buckets > 0 else 0)
-        dense_params = head_params + n_layers * per_block + extra_params
-        engram_size = eng_buckets * eng_dim
-        return {
-            "n_layers": n_layers,
-            "head_params": head_params,
-            "per_block": per_block,
-            "extra_params": extra_params,
-            "dense_params": dense_params,
-            "model_flat_bytes": dense_params * 2,
-            "engram_size": engram_size,
-            "engram_flat_bytes": engram_size * 2,
-        }
-    per_block = memory_estimate._bytes_per_block_params()
-    head_params = config.VOCAB_SIZE * config.DIM
+    spec = memory_estimate.ModelSpec.from_config(model_cfg)
     return {
-        "n_layers": config.N_LAYERS,
-        "head_params": head_params,
-        "per_block": per_block,
-        "extra_params": 0,
-        "dense_params": head_params + config.N_LAYERS * per_block,
-        "model_flat_bytes": config.EXPECTED_MODEL_BYTES,
-        "engram_size": config.EXPECTED_ENGRAM_SIZE,
-        "engram_flat_bytes": config.EXPECTED_ENGRAM_BYTES,
+        "n_layers": spec.n_phys_layers,
+        "head_params": spec.head_params,
+        "per_block": spec.per_block_params,
+        "extra_params": spec.extra_params,
+        "dense_params": spec.dense_params,
+        "model_flat_bytes": spec.model_flat_bytes,
+        "engram_size": spec.engram_size,
+        "engram_flat_bytes": spec.engram_flat_bytes,
     }
 
 def _optim_offload_host_bytes(model_cfg=None):
@@ -76,13 +43,11 @@ def _offload_placement_gain(device, backend_name, bs, sl, act_bytes, model_cfg=N
     nothing extra on the GPU. Both plans use fp32 AdamW (offload is only used with adamw32)."""
     budget = placement._placement_budget_gb()
     if _is_v17_cfg(model_cfg):
-        from crowdgpt.client.model import crowd_v17
-        v17_cfg = {"dim": 1536, "vocabSize": 65536, **model_cfg}
-        std = crowd_v17._v17_plan_placement(
-            v17_cfg, device, backend_name, budget, bs=bs, sl=sl, u8=False, act_bytes=act_bytes
+        std = placement._v17_plan_placement(
+            model_cfg, device, backend_name, budget, bs=bs, sl=sl, u8=False, act_bytes=act_bytes
         )[:2]
-        off = crowd_v17._v17_plan_placement(
-            v17_cfg, device, backend_name, budget, bs=bs, sl=sl, u8=False, act_bytes=act_bytes, offload=True
+        off = placement._v17_plan_placement(
+            model_cfg, device, backend_name, budget, bs=bs, sl=sl, u8=False, act_bytes=act_bytes, offload=True
         )[:2]
     else:
         std = placement._plan_placement(device, backend_name, budget, bs=bs, sl=sl, u8=False, act_bytes=act_bytes)[:2]
