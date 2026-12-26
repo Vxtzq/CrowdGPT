@@ -1,10 +1,11 @@
 """Base weights from Hugging Face: content-addressed cache, safetensors loading, prefetch."""
-import gc, logging, os, re
+import gc, json, logging, os, re, tempfile, threading
+from pathlib import Path
 import requests
 import torch
 
 from crowdgpt.client.core import storage, config
-from crowdgpt.client.transfer import download, task_fetch, transport, upload
+from crowdgpt.client.transfer import checkpoint_diff, download, task_fetch, transport, upload
 
 log = logging.getLogger("client")
 
@@ -66,6 +67,87 @@ def _require_hf_url(url, label):
     if not ok: raise RuntimeError(f"{label}: weight URL is not on {' or '.join(allowed)}, refused: {str(url)[:120]}")
     return url
 
+def _fetch_diff_role(meta, role, revision, repo, row, se, emit):
+    """Only the pinned full target can replace a failed optional patch."""
+    se = se or threading.Event()
+    checkpoint_diff.check_stop(se)
+    size = row["size"]
+    required = meta["patchOnly"]
+    base = _weight_blob_path(role, row["baseSha256"], size, meta["baseRevision"])
+    target = _weight_blob_path(role, row["targetSha256"], size, revision)
+    label = role + "_bf16.safetensors"
+
+    def url(rev, filename):
+        return _require_hf_url(f"{config.MODELDATA_ENDPOINT}/{repo}/resolve/{rev}/{filename}", filename)
+
+    # Never nest locks for two weight blobs. Cold clients need the FULL anchor
+    # only when the requested commit contains no full target of its own.
+    if required:
+        if target.is_file() and target.stat().st_size == size and checkpoint_diff.digest(target, se) == row["targetSha256"]:
+            os.utime(target, None)
+            return target
+        download._download_file_with_progress(
+            url(meta["baseRevision"], label), base, emit, se, size, label,
+            expected_sha256=row["baseSha256"])
+
+    def apply_patch():
+        if not required and (not base.is_file() or base.stat().st_size != size):
+            return False
+        try:
+            name = role + "_bf16.xor.bin"
+            emit("log", f"Downloading {role} checkpoint patch ({row['patchSize']:,} bytes)")
+            with tempfile.TemporaryDirectory(dir=target.parent, prefix=".diff-") as tmp:
+                delta = Path(tmp) / name
+                try:
+                    download._download_file_with_progress(url(revision, name), delta, emit, se, row["patchSize"], name)
+                finally:
+                    # Unique scratch paths are never used by another worker.
+                    with download._DOWNLOAD_LOCKS_GUARD:
+                        download._DOWNLOAD_LOCKS.pop(delta, None)
+                checkpoint_diff.reconstruct(base, delta, target, row, se)
+            return True
+        except Exception as exc:
+            if required:
+                raise RuntimeError(f"Required {role} checkpoint patch failed") from exc
+            emit("log", f"{role} patch unavailable ({type(exc).__name__}), using full checkpoint")
+            return False
+
+    download._download_file_with_progress(
+        url(revision, label), target, emit, se, size, label, alternative=apply_patch,
+        expected_sha256=row["targetSha256"])
+    try:
+        os.utime(target, None)
+        if required:
+            (target.parent / (role + ".anchor")).write_text(target.name + "\n" + base.name, encoding="ascii")
+    except OSError:
+        pass  # Cache pruning may evict the anchor. It can always be fetched again.
+    return target
+
+
+def _fetch_diff_weights(wcfg, revision, repo, roles, se, emit):
+    meta = wcfg.get("checkpointDiff")
+    if not meta:
+        return None
+    try:
+        if os.getenv("CROWDGPT_CHECKPOINT_DIFF", "1") == "0":
+            raise ValueError("Checkpoint patches disabled")
+        rows = {role: checkpoint_diff.validate(meta, role, revision, repo, info.get("sha256"),
+                                               info.get("size"), wcfg.get("step"))
+                for role, info in roles.items()}
+    except (TypeError, ValueError):
+        if isinstance(meta, dict) and meta.get("patchOnly") is False:
+            return None
+        raise
+    emit("status", "downloading")
+    emit("overlay_show", {"title_key": "dl_weights", "indeterminate": False})
+    try:
+        return {role: _fetch_diff_role(meta, role, revision, repo, row, se, emit)
+                for role, row in rows.items()}
+    finally:
+        emit("overlay_hide", {})
+        emit("status", "preparing")
+
+
 def fetch_weights_from_hf(md, se, emit):
     wcfg = md.get("weights") or {}
     if wcfg.get("source") != "huggingface": raise RuntimeError("Task metadata does not advertise Hugging Face weights.")
@@ -74,6 +156,14 @@ def fetch_weights_from_hf(md, se, emit):
     model_info = files.get("model") or {}; engram_info = files.get("engram") or {}
     exp_model, exp_engram = task_fetch._expected_weight_params(md)
     need_engram = bool(config.ENGRAM_ACTIVE and exp_engram > 0)
+    roles = {"model": model_info}
+    if need_engram:
+        roles["engram"] = engram_info
+    patched = _fetch_diff_weights(wcfg, revision, repo_id, roles, se, emit)
+    if patched:
+        iw = _load_safetensors_flat(patched["model"], exp_model, "model weights")
+        ie = _load_safetensors_flat(patched["engram"], exp_engram, "engram weights") if need_engram else None
+        return iw, ie
     model_url = model_info.get("url") or f"{config.MODELDATA_ENDPOINT}/{repo_id}/resolve/{revision}/model_bf16.safetensors"
     engram_url = engram_info.get("url") or f"{config.MODELDATA_ENDPOINT}/{repo_id}/resolve/{revision}/engram_bf16.safetensors"
     _require_hf_url(model_url, "model_bf16.safetensors")
@@ -142,14 +232,36 @@ def prefetch_latest_hf_weights(se=None, emit=None, repo_id=None, need_engram=Non
         repo = repo_id or config.HF_MODEL_REPO_ID
         r = requests.get(f"{config.MODELDATA_ENDPOINT}/api/models/{repo}", timeout=15)
         if not r.ok: return
-        revision = r.json().get("sha")
+        listing = r.json()
+        revision = listing.get("sha")
         if not revision: return
+        meta = None
+        if (os.getenv("CROWDGPT_CHECKPOINT_DIFF", "1") != "0"
+                and any(f.get("rfilename") == "checkpoint_diff.json" for f in listing.get("siblings", []))
+                and re.fullmatch(r"[a-f0-9]{40}", revision)):
+            manifest = f"{config.MODELDATA_ENDPOINT}/{repo}/resolve/{revision}/checkpoint_diff.json"
+            with requests.get(_require_hf_url(manifest, "checkpoint diff"), stream=True, timeout=15) as response:
+                response.raise_for_status()
+                buf = bytearray()
+                for chunk in response.iter_content(chunk_size=8192):
+                    if len(buf) + len(chunk) > 8192:
+                        return
+                    buf.extend(chunk)
+                meta = json.loads(buf)
+        se = se or threading.Event()
         want_engram = bool(config.ENGRAM_ACTIVE) if need_engram is None else bool(config.ENGRAM_ACTIVE and need_engram)
         for role, fn, active in (("model", "model_bf16.safetensors", True),
                                  ("engram", "engram_bf16.safetensors", want_engram)):
             if not active or (se is not None and se.is_set()): continue
             url = f"{config.MODELDATA_ENDPOINT}/{repo}/resolve/{revision}/{fn}"
             cid, size = _hf_head_identity(url)
+            if meta:
+                row = checkpoint_diff.validate(meta, role, revision, repo,
+                                               meta["files"][role]["targetSha256"], size, meta["step"])
+                if cid != row["baseSha256" if meta["patchOnly"] else "targetSha256"]:
+                    return  # A newer full upload superseded this manifest.
+                _fetch_diff_role(meta, role, revision, repo, row, se, emit or (lambda *a: None))
+                continue
             path = _weight_blob_path(role, cid, size, revision)
             if path.exists() and (size is None or path.stat().st_size == int(size)): continue
             want = _etag_sha256(cid)
@@ -161,3 +273,6 @@ def prefetch_latest_hf_weights(se=None, emit=None, repo_id=None, need_engram=Non
                 except OSError: pass
     except Exception as e:
         log.debug(f"prefetch skipped: {e}")
+    except KeyboardInterrupt:
+        if se is None or not se.is_set():
+            raise

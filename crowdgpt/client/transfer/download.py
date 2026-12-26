@@ -88,7 +88,21 @@ def _cross_process_lock(lock_path, stop_evt=None, poll_s=0.2):
             pass
 
 
-def _download_file_with_progress(url, dest, emit, stop_evt, expected_size=None, label="file"):
+def _download_file_with_progress(url, dest, emit, stop_evt, expected_size=None, label="file",
+                                 *, alternative=None, expected_sha256=None):
+    def verified(path):
+        if expected_sha256 is None:
+            return True
+        from crowdgpt.client.transfer.checkpoint_diff import digest
+        return digest(path, stop_evt) == expected_sha256
+
+    def install(tmp):
+        if not verified(tmp):
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(f"SHA-256 mismatch for {label}")
+        os.replace(tmp, dest)
+        return dest
+
     with _DOWNLOAD_LOCKS_GUARD: lock = _DOWNLOAD_LOCKS.setdefault(Path(dest), threading.Lock())
     with lock:
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -96,10 +110,14 @@ def _download_file_with_progress(url, dest, emit, stop_evt, expected_size=None, 
             expected = int(expected_size) if expected_size is not None else None
             if dest.exists():
                 sz = dest.stat().st_size
-                if expected is not None and sz == expected: return dest
+                if expected is not None and sz == expected and verified(dest): return dest
                 if expected is None and sz > 10_000_000: return dest
                 try: dest.unlink()
                 except Exception: pass
+            # Prefetch and foreground callers share this destination lock. A patch
+            # must install an exact verified target atomically or yield to the full file.
+            if alternative is not None and alternative():
+                return dest
             # The lock above serialises processes sharing one cache so a second --gpu worker
             # reuses the finished blob instead of downloading 2 GB twice; each worker still
             # writes into its own .gpu-<tag>.part for crash-safe resumption.
@@ -115,13 +133,13 @@ def _download_file_with_progress(url, dest, emit, stop_evt, expected_size=None, 
                     except Exception: pass
                     done = 0
                 if expected is not None and done == expected:
-                    os.replace(tmp, dest); return dest
+                    return install(tmp)
                 try:
                     hdrs = {"Range": f"bytes={done}-"} if done > 0 else {}
                     r = requests.get(url, headers=hdrs, stream=True, timeout=(STREAM_CONNECT_TIMEOUT, STREAM_READ_TIMEOUT), allow_redirects=True)
                     if r.status_code == 416:
                         if expected is not None and done >= expected:
-                            os.replace(tmp, dest); return dest
+                            return install(tmp)
                         try: tmp.unlink()
                         except Exception: pass
                         done = 0
@@ -136,10 +154,12 @@ def _download_file_with_progress(url, dest, emit, stop_evt, expected_size=None, 
                         for chunk in r.iter_content(chunk_size=1024 * 1024):
                             if stop_evt.is_set(): raise KeyboardInterrupt("Stop requested")
                             if not chunk: continue
+                            if expected is not None and done + len(chunk) > expected:
+                                raise RuntimeError(f"Oversized response for {label}")
                             f.write(chunk); done += len(chunk); now = time.time()
                             if now - last_emit > 0.25: emit("overlay_progress", {"done": done, "total": total}); last_emit = now
                     if expected is not None and done != expected: raise RuntimeError(f"Size mismatch for {label}: got {done}, expected {expected}")
-                    os.replace(tmp, dest); return dest
+                    return install(tmp)
                 except KeyboardInterrupt:
                     # Keep the partial file so a later run can resume from it.
                     raise

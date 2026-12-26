@@ -45,7 +45,14 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
                 for f in blobs.glob("*.safetensors"): groups.setdefault(f.name.split("__", 1)[0], []).append(f)
                 for role, fs in groups.items():
                     fs.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
+                    # Several intermediate commits can share one full anchor.
+                    # Retain it only while its target is current, subject to the same size cap.
+                    try:
+                        target, anchor = (blobs / (role + ".anchor")).read_text(encoding="ascii").splitlines()
+                    except (OSError, ValueError):
+                        target = anchor = None
                     for f in fs[MAX_CACHED_REVISIONS:]:
+                        if fs[0].name == target and f.name == anchor: continue
                         try: sz = f.stat().st_size; f.unlink(); _log(f"[cache] pruned old {role} weights ({sz/1024**2:.0f} MB)")
                         except Exception: pass
                 files = sorted(blobs.glob("*.safetensors"), key=lambda p: p.stat().st_mtime if p.exists() else 0)
