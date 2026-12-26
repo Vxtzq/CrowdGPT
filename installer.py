@@ -1672,10 +1672,10 @@ def _torch_below_2_6(torch_ver):
 def _fla_core_spec(backend: str, torch_ver: str, triton_ver: str = "") -> str:
     """Return the pip requirement for fla-core, matching gpu_extras.py.
 
-    Linux ROCm (backend == "amd") on Torch 2.9 + Triton 3.5 stays on 0.5.2
+    ROCm (backend in ("amd", "rocm")) on Torch 2.9 + Triton 3.5 stays on 0.5.2
     because 0.6.2 timed out on first kernel use on R9700.
     """
-    if (backend == "amd"
+    if (backend in ("amd", "rocm")
             and (torch_ver or "").startswith("2.9.")
             and (triton_ver or "").startswith("3.5.")):
         return "fla-core==0.5.2"
@@ -1867,8 +1867,10 @@ class InstallerAPI:
         self.finished = False
         self.ok = False
         self._worker = None
+        self._run_lock = threading.Lock()
         self._proc = None
         self._proc_lock = threading.Lock()
+        self._wmi_gpu_names_cache = None
 
         self._log_buffer: list[tuple[str, str]] = []
         self._log_lock = threading.Lock()
@@ -2003,16 +2005,18 @@ class InstallerAPI:
             prefix = {"err": "[FAIL] ", "warn": "[WARN] ", "ok": "[ OK ] "}.get(kind, "")
             print(prefix + line, flush=True)
             return
+        batch = None
         with self._log_lock:
             self._log_buffer.append((line, kind))
             if len(self._log_buffer) >= 25:
-                self._flush_logs_locked()
+                batch = list(self._log_buffer)
+                self._log_buffer.clear()
+        if batch:
+            self._emit_log_batch(batch)
 
-    def _flush_logs_locked(self):
-        if not self._log_buffer:
+    def _emit_log_batch(self, batch):
+        if not batch or self.headless or not self._window:
             return
-        batch = list(self._log_buffer)
-        self._log_buffer.clear()
         try:
             self._window.evaluate_js("window.onLogBatch(" + json.dumps(batch) + ");")
         except Exception:
@@ -2022,7 +2026,11 @@ class InstallerAPI:
         if self.headless or not self._window:
             return
         with self._log_lock:
-            self._flush_logs_locked()
+            if not self._log_buffer:
+                return
+            batch = list(self._log_buffer)
+            self._log_buffer.clear()
+        self._emit_log_batch(batch)
 
     def _log_flusher_loop(self):
         lock = getattr(self, "_log_lock", None)
@@ -2123,6 +2131,7 @@ class InstallerAPI:
             self.cancelled = False
             self.finished = False
             self.ok = False
+            self._wmi_gpu_names_cache = None
             need_flusher = (
                 not getattr(self, "_log_flusher_started", False)
                 and not getattr(self, "headless", False)
@@ -2148,16 +2157,35 @@ class InstallerAPI:
                 raise
 
     # ---------- Public API ----------
+    def _try_start_worker(self, target, setup=None):
+        run_lock = getattr(self, "_run_lock", None)
+
+        def _launch():
+            existing = getattr(self, "_worker", None)
+            if existing is not None and existing.is_alive() is True and not getattr(self, "finished", False):
+                return False
+            if setup is not None:
+                setup()
+            self._prepare_run()
+            worker = threading.Thread(target=target, daemon=True)
+            self._worker = worker
+            worker.start()
+            return True
+
+        if run_lock is not None:
+            with run_lock:
+                return _launch()
+        return _launch()
+
     def start_install(self, mode=None, lang=None, seneca=False):
-        self._install_seneca = seneca is True and not self.headless and _seneca_supported()
-        if mode:
-            self.mode = _normalize_mode(mode)
-        if lang:
-            self.set_language(lang)
-        self._prepare_run()
-        worker = threading.Thread(target=self._run_install, daemon=True)
-        self._worker = worker
-        worker.start()
+        def _setup():
+            self._install_seneca = seneca is True and not self.headless and _seneca_supported()
+            if mode:
+                self.mode = _normalize_mode(mode)
+            if lang:
+                self.set_language(lang)
+
+        self._try_start_worker(self._run_install, setup=_setup)
 
     def resize_window(self, width, height):
         if self.headless or not self._window:
@@ -2168,12 +2196,11 @@ class InstallerAPI:
             pass
 
     def start_uninstall(self, lang=None):
-        if lang:
-            self.set_language(lang)
-        self._prepare_run()
-        worker = threading.Thread(target=self._run_uninstall, daemon=True)
-        self._worker = worker
-        worker.start()
+        def _setup():
+            if lang:
+                self.set_language(lang)
+
+        self._try_start_worker(self._run_uninstall, setup=_setup)
 
     def cancel_install(self):
         self.cancelled = True
@@ -2469,9 +2496,12 @@ class InstallerAPI:
 
     def _wmi_gpu_names(self) -> list:
         """GPU names via PowerShell CIM. Works even if nvidia-smi is
-        missing or on a non-PATH directory."""
+        missing or on a non-PATH directory. Cached per run after a successful query."""
         if self.os_name != "Windows":
             return []
+        cached = getattr(self, "_wmi_gpu_names_cache", None)
+        if cached is not None:
+            return list(cached)
         rc, out = run_capture([
             "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
             "Get-CimInstance -ClassName Win32_VideoController | ForEach-Object { $_.Name }"
@@ -2479,7 +2509,9 @@ class InstallerAPI:
         if rc != 0:
             self.log(f"WMI GPU query failed (rc={rc}): {out[:200]}", "warn")
             return []
-        return [ln.strip() for ln in out.splitlines() if ln.strip()]
+        names = [ln.strip() for ln in out.splitlines() if ln.strip()]
+        self._wmi_gpu_names_cache = list(names)
+        return names
 
     def _find_nvidia_smi(self):
         """Locate nvidia-smi regardless of PATH."""
@@ -3058,8 +3090,11 @@ class InstallerAPI:
             try:
                 final.rename(backup)
                 self._venv_backup = backup
-            except OSError:
-                shutil.rmtree(final, ignore_errors=True)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"Could not replace existing virtual environment at {final} ({exc}). "
+                    "Close any running CrowdGPT process and retry."
+                ) from exc
         try:
             staging.rename(final)
         except Exception:
@@ -3292,7 +3327,7 @@ class InstallerAPI:
         if _torch_below_2_6(self.torch_ver):
             self.log(f"torch {self.torch_ver} < 2.6 → pinning transformers 4.x")
             self._uv_pip("install", "transformers>=4.45,<5.0")
-        if self.backend in ("nvidia", "amd"):
+        if self.backend in ("nvidia", "amd", "rocm"):
             self.log("Installing bitsandbytes (8-bit optimizer)...")
             rc = self._uv_pip("install", "bitsandbytes", check=False)
             if rc != 0:
@@ -3305,7 +3340,7 @@ class InstallerAPI:
                 self._windows_triton(py)
             triton_ver = (
                 self._triton_version(py)
-                if self.backend == "amd" and (self.torch_ver or "").startswith("2.9.")
+                if self.backend in ("amd", "rocm") and (self.torch_ver or "").startswith("2.9.")
                 else ""
             )
             fla_spec = _fla_core_spec(self.backend, self.torch_ver, triton_ver)
@@ -3339,7 +3374,7 @@ class InstallerAPI:
             self.backend = "burn-cuda"
             self.wheel_note = "Rust Burn (CUDA)"
             return
-        if self.os_name == "Windows" and self._wmi_gpu_names():
+        if self.os_name == "Windows":
             names = self._wmi_gpu_names()
             if any("nvidia" in n.lower() for n in names):
                 self.backend = "burn-cuda"
