@@ -256,6 +256,12 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(stream.read(5), b'abcd')
         self.assertEqual((events[-1]['phase'], events[-1]['size']), ('sample', 4))
 
+    def test_parallel_kit_keeps_its_own_progress_counter(self):
+        original = mock.Mock()
+        client = SimpleNamespace(history=original, PARALLEL_HISTORY=True)
+        lab_desktop.observe_history(client, mock.Mock())
+        self.assertIs(client.history, original)
+
     def test_cached_snapshot_and_partial_update_do_not_inflate_speed(self):
         events = []
         def request(path, *args, **kwargs):

@@ -17,7 +17,7 @@ FEED = "https://raw.githubusercontent.com/seneca-lm/seneca-lm/lab-updates/deskto
 RELEASE = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.{}/SENECA-Lab.zip"
 MAX_DESCRIPTOR = 4096
 MAX_PACKAGE = 8 * 1024**2
-PIN = "4.11"
+PIN = "4.12"
 log = logging.getLogger(__name__)
 
 

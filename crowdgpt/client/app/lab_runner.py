@@ -15,8 +15,8 @@ import urllib.request
 import zipfile
 
 # The installer and the final fallback always use this client release's pin.
-URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.11/SENECA-Lab.zip"
-DIGEST = "ae78947a644a0cb09e6602fd4832a159c51c7b3aca8905421a04385ea2c689ad"
+URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.12/SENECA-Lab.zip"
+DIGEST = "8c1001c0f514b150af88e34de1bb1789646afb33aefee795a9c05118d168b71e"
 MAXIMUM = 8 * 1024**2
 ASYNC = ("pilot", "pilot_direct", "pilot_optimize")
 MODES = ("speed", *ASYNC, "receipt", "reference")

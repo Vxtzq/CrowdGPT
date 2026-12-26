@@ -1822,7 +1822,7 @@ function labOptions(){
     'Train a test model without waiting for a partner. A second GPU checks each update separately.';
   $('lab-consent-label').hidden=$('lab-data').hidden=local;
   $('lab-sharing').textContent='Send SENECA my BF16 profile and updates (3 × 40 microsteps).';
-  $('lab-data').textContent='Participants can download verified updates and checkpoints. Diagnostics stay local. Per session, allow 14 GiB free disk space, up to 340 MB up and 11.3 GB down plus setup and retries. A precision retry needs about 12 GiB free system RAM.';
+  $('lab-data').textContent='Participants can download verified updates and checkpoints through SENECA or its private Hugging Face mirror. The local cache keeps up to 4 GiB. Diagnostics stay local. Per session, allow 14 GiB free disk space, up to 340 MB up and 11.3 GB down plus setup and retries. A precision retry needs about 12 GiB free system RAM.';
   if(test==='pilot'&&$('lab-repeat').checked){
     $('lab-sharing').textContent+=' Repeat these uploads each session until stopped or limited (20 sessions per public IP in 24 hours).';
   }
