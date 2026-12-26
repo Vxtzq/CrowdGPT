@@ -96,10 +96,7 @@ def _backward_batch(model, x, y, sl, ua, ad, ls, preview, loss_chunk):
 def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit, *, window=None):
     # One list per optimiser update and replica. Keep only the CPU token tensors
     # and scalars. No graph or copy of the accumulated gradients is needed.
-    v17 = getattr(model, "_is_crowd_v17", False) is True
-    if not v17:
-        window = None
-    missing_prefix = v17 and not window and any(p.grad is not None for p in model.parameters())
+    missing_prefix = not window and any(p.grad is not None for p in model.parameters())
     retry = False
     while True:
         try:
