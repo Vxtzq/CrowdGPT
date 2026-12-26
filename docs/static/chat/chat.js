@@ -281,6 +281,8 @@ function scrollLog(force = false) {
 
 function clearChat() {
   if (state.busy) return
+  state.wasmTurn = null
+  if (state.model?.reset) state.model.reset()
   state.messages = []
   for (const el of logEl.querySelectorAll('.chat-msg')) el.remove()
   showEmpty()
@@ -543,6 +545,7 @@ async function createWasmModel(signal, onProgress) {
       previous = Array.from(ids)
       return new Float32Array(w.memory.buffer, ptr, 65536).slice()
     },
+    processedIds() { return previous.slice() },
     reset() { w.reset_engine(); previous = [] },
   }
 }
@@ -762,7 +765,21 @@ async function generateReply(assistant, body, history) {
   const temperature = chosenTemperature()
   const thinking = thinkingEl ? !thinkingEl.checked : true
   state.prefillKind = history.length > 1 ? 'conversation' : 'prompt'
-  const ids = promptIds(history, maxNew, thinking)
+  let ids = null
+  const turn = state.wasmTurn
+  if (model.kind === 'wasm' && turn && history.length === turn.history.length + 2 &&
+      history[turn.history.length] === turn.assistant &&
+      history[turn.history.length + 1].role === 'user' &&
+      turn.history.every((m, i) => history[i] === m)) {
+    const user = history[history.length - 1]
+    const content = String(user.content || '').trim().replace(/<\|/g, '< |')
+    const suffix = `<|im_end|>\n<|im_start|>user\n${content}<|im_end|>\n<|im_start|>assistant\n` +
+      (thinking ? '' : '<|think|>\n<|/think|>\n')
+    const candidate = turn.processed.concat(turn.pending, tok.encodeIds(suffix))
+    if (candidate.length <= Math.max(64, MAX_CONTEXT - maxNew)) ids = candidate
+  }
+  if (!ids) ids = promptIds(history, maxNew, thinking)
+  let started = false
   const THINK_START = 65480, THINK_END = 65481
   let inThink = false
   const thinkIds = [], answerIds = []
@@ -802,6 +819,7 @@ async function generateReply(assistant, body, history) {
     if (state.stopRequested) break
     setStatus(tr('generating', { n: step }), null)
     const logits = await model.nextLogits(ids)
+    started = true
     const next = sampleToken(logits, temperature)
     if (STOP_IDS.has(next)) break
     ids.push(next)
@@ -817,6 +835,17 @@ async function generateReply(assistant, body, history) {
     else body.textContent = assistant.content
   } else if (answerIds.length || thinkIds.length) {
     render()
+  }
+  if (model.kind === 'wasm' && started) {
+    const processed = model.processedIds ? model.processedIds() : ids
+    state.wasmTurn = {
+      history: history.slice(),
+      assistant,
+      processed: processed.slice(),
+      pending: ids.slice(processed.length),
+    }
+  } else {
+    state.wasmTurn = null
   }
   body.classList.remove('pending')
   scrollLog()
@@ -843,6 +872,7 @@ async function submitPrompt(text) {
     await generateReply(assistant, body, history)
     setStatus('', null)
   } catch (e) {
+    state.wasmTurn = null
     body.classList.remove('pending')
     if (e?.name === 'AbortError') {
       if (!assistant.content) { assistant.content = tr('stopped_reply'); body.textContent = assistant.content }
