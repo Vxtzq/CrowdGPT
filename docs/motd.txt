@@ -1,5 +1,5 @@
-CrowdGPT Client v4.54 changelog:
+CrowdGPT Client v4.56 changelog:
 - Speed fixes
-- Less VRAM used
+- Merged PRs
 - Software rendering to spare VRAM
 Check GitHub or Discord for more infos
