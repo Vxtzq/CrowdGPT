@@ -69,6 +69,12 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 raise errors.ArchIncompatible(f"GPU {_dev_idx} has no matching kernels in installed PyTorch")
 
         optim_mode = task_meta._cohort_optimizer(cc_optim, emit)
+        # Resolve autocast BEFORE downloading ~2 GB of weights so an incompatible
+        # bf16 cohort releases the task immediately without wasting bandwidth.
+        ua, ad, _autocast_ok = round_autocast.resolve(device_state.train_backend, cohort_mode, cc_autocast, emit)
+        if not _autocast_ok:
+            transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
+            return
         _weights_t0 = time.monotonic()
         need_engram = bool(config.ENGRAM_ACTIVE and task_fetch._expected_weight_params(md)[1] > 0)
         if config.USE_HF_WEIGHTS:
@@ -106,6 +112,10 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             hb.tid = tid
             if not tid: emit('log', "Coordinator task metadata missing taskId."); return
             optim_mode = task_meta._cohort_optimizer(cc_optim, emit)
+            ua, ad, _autocast_ok = round_autocast.resolve(device_state.train_backend, cohort_mode, cc_autocast, emit)
+            if not _autocast_ok:
+                transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
+                return
             bbl, ebl, needed = task_fetch._inline_weight_sizes(md)
             if len(wb) < needed: raise RuntimeError(f"Incomplete coordinator payload: got {len(wb)}, expected {needed}")
             iw = dense_delta._bf16_from_bytes(wb, 0, bbl); ie = dense_delta._bf16_from_bytes(wb, bbl, ebl) if (config.ENGRAM_ACTIVE and ebl > 0) else None
@@ -115,11 +125,6 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         if ie is not None:
             _weight_bytes += int(ie.numel() * 2)
         timing.phase("weights", time.monotonic() - _weights_t0, bytes=_weight_bytes)
-
-        # Resolve autocast BEFORE model build so the VRAM planner sees the
-        # ACTUAL activation dtype, not the client's native one.
-        ua, ad, _autocast_ok = round_autocast.resolve(device_state.train_backend, cohort_mode, cc_autocast, emit)
-        if not _autocast_ok: return
 
         # Planner overrides from the ACTUAL (post-cohort) plan.
         _u8_override = True if optim_mode == "adamw8bit" else (False if optim_mode == "adamw32" else None)
@@ -204,7 +209,12 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                           budget_gb=device_state.memory_config.get("ram_gb"), auto_budget_gb=device_state.memory_config.get("auto_gb"),
                           compiled=bool(getattr(model, "_compiled_blocks", None)) if hasattr(model, "_compiled_blocks") else None)
 
-        iew = ie.view(model.engram.table.weight.shape) if (config.ENGRAM_ACTIVE and ie is not None) else None; ie = None; heap._trim_heap()
+        _has_engram = (
+            config.ENGRAM_ACTIVE and ie is not None
+            and getattr(model, "engram", None) is not None
+            and hasattr(model.engram, "table")
+        )
+        iew = ie.view(model.engram.table.weight.shape) if _has_engram else None; ie = None; heap._trim_heap()
         mbt = bs * sl; as_ = int(cc_accum) if (cohort_mode and cc_accum) else max(1, round(131072 / mbt))
         _force_lr = bool(cohort_mode and cc_lr_from_srv)
         if _force_lr and (os.environ.get("CROWDGPT_CLIENT_LR") or os.environ.get("CROWDGPT_CLIENT_ENGRAM_LR")):
@@ -241,12 +251,18 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             emit=emit,
         )
         _oom_placement_changed = False
+        nfg = None
 
         def _on_step_down(_ladder):
             nonlocal ob, oe, _oom_placement_changed
             if not degrade_ladder._oom_rung_changes_placement(_ladder.stage):
                 emit('log', "   reduced loss chunk; keeping optimizer state")
                 return
+            if cohort_mode and not _is_solo_task and nfg is not None and nfg.applied > 0:
+                raise errors.CohortMemoryAbort(
+                    "VRAM placement degraded after optimizer steps in a cross-checked cohort; "
+                    "rebuilding optimizers would clear Adam moments and diverge from cohort peers."
+                )
             _oom_placement_changed = True
             solo_adamw.clear()
             sparse_delta._sparse_reset_feedback()
@@ -324,7 +340,10 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         else:
             rh = max(0.1, rs.get("max_round_hours", 2.0) - rs.get("round_elapsed_hours", 0))
             eta_elapsed = time.time() - cs_
-            if model.main_device.type == 'cpu': eta_elapsed *= (sl / max(1, min(sl, int(os.environ.get("CROWDGPT_CPU_CAL_TOKENS", "32")))))
+            if model.main_device.type == 'cpu':
+                try: _cal_tok = int(os.environ.get("CROWDGPT_CPU_CAL_TOKENS", "32"))
+                except (TypeError, ValueError): _cal_tok = 32
+                eta_elapsed *= (sl / max(1, min(sl, max(8, min(128, _cal_tok)))))
             remaining = max(60, (rh * 3600) - eta_elapsed - (config.UPLOAD_BUFFER_MIN * 60)); dl = time.time() + remaining
             target_micro_steps = micro_step + int(remaining / max(eta_elapsed / max(1, micro_step), 0.001)) if micro_step > 0 else 1000
         emit('status', 'training'); last_stats_emit = 0.0

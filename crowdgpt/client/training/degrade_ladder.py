@@ -54,7 +54,12 @@ class DegradeLadder:
             else: return False
             break
         if self.on_step_down is not None:
-            try: self.on_step_down(self)
-            except errors.CohortAbort: raise
-            except Exception: pass
+            try:
+                self.on_step_down(self)
+            except errors.CohortAbort:
+                raise
+            except Exception as exc:
+                if emit:
+                    emit('log', f"❌ OOM placement recovery failed ({type(exc).__name__}: {exc}); aborting round")
+                raise
         accel._clear_accel_cache(m.accel_device); return True

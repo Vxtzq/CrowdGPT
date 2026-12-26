@@ -199,7 +199,11 @@ class InlineWeightSizeTest(unittest.TestCase):
                      mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md), \
                      mock.patch.object(client.task_fetch, "fetch_task", return_value=(md, memoryview(bytes(weight_bytes)))), \
                      mock.patch.object(client.dense_delta, "_bf16_from_bytes", side_effect=fake_decode), \
-                     mock.patch.object(client.round_autocast, "resolve", return_value=(False, None, False)):
+                     mock.patch.object(client.round_autocast, "resolve", return_value=(False, None, True)), \
+                     mock.patch.object(client.dataset, "StreamingShardDataset"), \
+                     mock.patch.object(client.batch_sizing, "recommend_batch_size", return_value=1), \
+                     mock.patch.object(client.offload_plan, "decide", return_value=False), \
+                     mock.patch.object(client.model_build, "build_with_oom_retry", return_value=(None, 1)):
                     client.rounds.run_single_round_wrapper(SERVER, "tok", threading.Event(), _Events())
                 self.assertEqual(decoded, expected_slices)
 
@@ -241,7 +245,11 @@ class InlineWeightSizeTest(unittest.TestCase):
              mock.patch.object(client.weights, "fetch_weights_from_hf", return_value=(_FakeTensor(64), None)) as hf_fetch, \
              mock.patch.object(client.hf_cache, "prune_hf_cache") as prune, \
              mock.patch.object(client.task_fetch, "fetch_task") as inline_fetch, \
-             mock.patch.object(client.round_autocast, "resolve", return_value=(False, None, False)) as resolve:
+             mock.patch.object(client.round_autocast, "resolve", return_value=(False, None, True)) as resolve, \
+             mock.patch.object(client.dataset, "StreamingShardDataset"), \
+             mock.patch.object(client.batch_sizing, "recommend_batch_size", return_value=1), \
+             mock.patch.object(client.offload_plan, "decide", return_value=False), \
+             mock.patch.object(client.model_build, "build_with_oom_retry", return_value=(None, 1)):
             client.rounds.run_single_round_wrapper(SERVER, "tok", threading.Event(), _Events())
         hf_fetch.assert_called_once()
         self.assertTrue(any("log_fn" in c.kwargs for c in prune.call_args_list), prune.call_args_list)
