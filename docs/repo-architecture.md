@@ -375,3 +375,11 @@ Setting up and running from a checkout is described in the README, section "Run 
 
 Changes to `client.py` itself should stay rare: it is the trust root, and any change to it or to
 `crowdgpt/client/` needs a new signed release before installed clients will accept it.
+
+## Documentation review
+
+[review/OPEN_QUESTIONS.md](review/OPEN_QUESTIONS.md) lists what the documentation does not explain about the client, and where it
+contradicts the code, as numbered questions; [review/changemap.html](review/changemap.html) shows the same audit change by change.
+`python3 scripts/review_refs.py check` verifies every reference in it, and `build` regenerates the list.
+A question that has a decision record in [for-agents/decision-records/](for-agents/decision-records/) shows it as a proposed answer; `check` verifies that
+the question and the record's `Open question:` line name each other.
