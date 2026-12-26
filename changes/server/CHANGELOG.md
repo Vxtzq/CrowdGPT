@@ -4,6 +4,14 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.25 - 2026-12-25
+
+### New
+- An admin can tune adaptive replication while the server runs, for example lowering the spot-check floor a step at a time or putting it straight back to 100%, and the setting is kept across restarts (#166).
+
+### Changed
+- Adaptive replication pairs every task by default again, so accounts with a good record are only checked less often once an admin lowers the floor (#166).
+
 ## 3.24 - 2026-12-25
 
 ### New
