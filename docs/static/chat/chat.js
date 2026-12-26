@@ -756,7 +756,7 @@ async function generateReply(assistant, body, history) {
   const model = state.model
   const maxNew = chosenMaxTokens()
   const temperature = chosenTemperature()
-  const thinking = thinkingEl ? thinkingEl.checked : true
+  const thinking = thinkingEl ? !thinkingEl.checked : true
   const ids = promptIds(history, maxNew, thinking)
   const THINK_START = 65480, THINK_END = 65481
   let inThink = false
@@ -887,8 +887,9 @@ try {
     if (Number.isFinite(savedT)) temperatureEl.value = String(Math.min(2, Math.max(0, savedT)))
   }
   if (thinkingEl) {
-    const savedThinking = localStorage.getItem('crowd_chat_thinking')
-    if (savedThinking === '0') thinkingEl.checked = false
+    const savedDisable = localStorage.getItem('crowd_chat_disable_thinking')
+    const oldThinking = localStorage.getItem('crowd_chat_thinking')
+    thinkingEl.checked = savedDisable === '1' || (savedDisable === null && oldThinking === '0')
   }
 } catch {}
 maxTokensEl?.addEventListener('change', () => {
@@ -900,7 +901,7 @@ temperatureEl?.addEventListener('change', () => {
   try { localStorage.setItem('crowd_chat_temperature', temperatureEl.value) } catch {}
 })
 thinkingEl?.addEventListener('change', () => {
-  try { localStorage.setItem('crowd_chat_thinking', thinkingEl.checked ? '1' : '0') } catch {}
+  try { localStorage.setItem('crowd_chat_disable_thinking', thinkingEl.checked ? '1' : '0') } catch {}
 })
 for (const btn of document.querySelectorAll('[data-prompt]')) {
   btn.addEventListener('click', () => {
