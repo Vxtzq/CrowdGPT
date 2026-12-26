@@ -201,6 +201,16 @@ class TestSoloErrorFeedback(unittest.TestCase):
             self.assertIsNone(self.sparse_delta._SPARSE["residual"])
             self.assertTrue(any("low RAM" in str(x) for x in logs))
 
+        # Unknown RAM (e.g. psutil unavailable) fails closed so we never allocate blindly.
+        with patch.object(self.sparse_delta, "_available_ram_bytes", return_value=None), \
+                patch.dict(os.environ, CROWDGPT_SOLO_ERROR_FEEDBACK="1", CROWDGPT_EF_MIN_AVAIL_GB="3.0"), \
+                patch.dict(self.sparse_delta._SPARSE, self._fresh_sparse_dict(), clear=True):
+            buf, info = self.sparse_delta._prepare_solo_feedback(
+                is_solo=True, container="spk2", total=661_049_233, frac=0.0625, cfg=cfg,
+                global_step=10, model_version="v1.7")
+            self.assertIsNone(buf)
+            self.assertEqual(info["status"], "low_ram")
+
         with patch.object(self.sparse_delta, "_has_ram_for_residual", return_value=True), \
                 patch.dict(os.environ, CROWDGPT_SOLO_ERROR_FEEDBACK="0"), \
                 patch.dict(self.sparse_delta._SPARSE, self._fresh_sparse_dict(), clear=True):
@@ -209,6 +219,54 @@ class TestSoloErrorFeedback(unittest.TestCase):
                 global_step=10, model_version="v1.7")
             self.assertIsNone(buf)
             self.assertEqual(info["status"], "disabled")
+
+    def test_short_solo_task_pauses_residual_and_defaults_match_online_cadence(self):
+        cfg = self.sparse.SparseConfig(frac=0.0625, error_feedback=True)
+        with patch.dict(os.environ, {}, clear=False):
+            for k in ("CROWDGPT_EF_DECAY", "CROWDGPT_EF_MAX_STEP_GAP", "CROWDGPT_EF_MIN_SCALE_RATIO"):
+                os.environ.pop(k, None)
+            defaults = self.sparse_delta._solo_ef_config()
+            self.assertAlmostEqual(defaults["decay"], 0.985)
+            self.assertEqual(defaults["max_step_gap"], 64)
+            self.assertAlmostEqual(defaults["min_scale_ratio"], 0.65)
+
+        s_full = self.sparse_delta._effective_step_scale(100, warmup_steps=10, target_lr=4e-4)
+        s_short = self.sparse_delta._effective_step_scale(2, warmup_steps=10, target_lr=4e-4)
+        self.assertLess(s_short / s_full, 0.05)
+
+        with patch.object(self.sparse_delta, "_has_ram_for_residual", return_value=True), \
+                patch.dict(os.environ, CROWDGPT_SOLO_ERROR_FEEDBACK="1",
+                           CROWDGPT_EF_DECAY="0.985", CROWDGPT_EF_MAX_STEP_GAP="64",
+                           CROWDGPT_EF_MIN_SCALE_RATIO="0.65"), \
+                patch.dict(self.sparse_delta._SPARSE, self._fresh_sparse_dict(), clear=True):
+            # Full 100-step solo task at global_step 100 populates the residual.
+            buf, info = self.sparse_delta._prepare_solo_feedback(
+                is_solo=True, container="spk2", total=16, frac=0.0625, cfg=cfg,
+                global_step=100, model_version="v1.7", task_scale=s_full)
+            self.assertTrue(info["active"])
+            buf[:] = 5.0
+            self.sparse_delta._commit_solo_feedback(
+                layout=info["layout"], global_step=100, prev_tasks=0, resid_scale=info["resid_scale"])
+
+            # Short 2-step solo task at global_step 110 pauses EF untouched so norm_envelope stays safe.
+            buf_s, info_s = self.sparse_delta._prepare_solo_feedback(
+                is_solo=True, container="spk2", total=16, frac=0.0625, cfg=cfg,
+                global_step=110, model_version="v1.7", task_scale=s_short)
+            self.assertIsNone(buf_s)
+            self.assertFalse(info_s["active"])
+            self.assertEqual(info_s["status"], "paused_short")
+            np.testing.assert_allclose(self.sparse_delta._SPARSE["residual"].astype(np.float32), 5.0, rtol=1e-2)
+            self.assertEqual(self.sparse_delta._SPARSE["ef_meta"]["last_step"], 100)
+
+            # Next full 100-step solo task at global_step 125 (gap=25 <= 64) resumes with decayed residual!
+            buf_n, info_n = self.sparse_delta._prepare_solo_feedback(
+                is_solo=True, container="spk2", total=16, frac=0.0625, cfg=cfg,
+                global_step=125, model_version="v1.7", task_scale=s_full)
+            self.assertIsNotNone(buf_n)
+            self.assertTrue(info_n["active"])
+            self.assertEqual(info_n["status"], "decayed")
+            self.assertAlmostEqual(info_n["scale"], 0.985 ** 24, places=5)
+            np.testing.assert_allclose(buf_n.astype(np.float32), 5.0 * (0.985 ** 24), rtol=2e-2)
 
     def test_sk1_error_feedback_scale_and_spk2_fp16_finite_guard(self):
         fb = self.sparse.ErrorFeedback()
@@ -229,8 +287,16 @@ class TestSoloErrorFeedback(unittest.TestCase):
     def test_rounds_passes_solo_error_feedback_ctx_without_unconditional_reset(self):
         rounds_py = Path(__file__).resolve().parents[3] / "crowdgpt" / "client" / "training" / "rounds.py"
         src = rounds_py.read_text(encoding="utf-8")
-        self.assertNotIn("sparse_delta._sparse_reset_feedback()", src)
+        # Must not reset unconditionally at task start (before weight fetch).
+        pre_weights = src[:src.index("fetch_weights_from_hf")]
+        self.assertNotIn("sparse_delta._sparse_reset_feedback()", pre_weights)
+        # Must free residual on OOM placement step-down and when training stops.
+        step_down = src[src.index("def _on_step_down("):src.index("ladder = degrade_ladder")]
+        self.assertIn("sparse_delta._sparse_reset_feedback()", step_down)
+        finally_blk = src[src.index("finally:"):]
+        self.assertIn("if se.is_set():\n            sparse_delta._sparse_reset_feedback()", finally_blk)
         self.assertIn("error_feedback_ctx=", src)
+        self.assertIn('"opt_steps": int(nfg.applied)', src)
         self.assertIn("cohortSize", src)
 
 

@@ -224,6 +224,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             if not degrade_ladder._oom_rung_changes_placement(_ladder.stage):
                 emit('log', "   reduced loss chunk; keeping optimizer state")
                 return
+            sparse_delta._sparse_reset_feedback()
             # Preserve optim_mode and targetLr: flipping back to native/1e-4 mid-round would
             # submit a delta trained with wrong hyperparameters, silently failing cross-check
             ob, oe = adamw._build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr); emit('log', "   rebuilt optimizers for new placement")
@@ -439,12 +440,19 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             "oomDownscales": int(batch_sizing._BS_STATE["downscales"]),
             **report_stats,
         }
-        _cc_cohort_size = (md.get("crossCheck") or {}).get("cohortSize")
-        _is_solo_task = (int(_cc_cohort_size) == 1) if _cc_cohort_size is not None else (not cohort_mode)
+        _cc_obj = md.get("crossCheck") or {}
+        if _cc_obj.get("isSolo") is not None:
+            _is_solo_task = bool(_cc_obj.get("isSolo"))
+        else:
+            _cc_cohort_size = _cc_obj.get("cohortSize")
+            _is_solo_task = (int(_cc_cohort_size) == 1) if _cc_cohort_size is not None else (not cohort_mode)
         _ef_ctx = {
             "is_solo": _is_solo_task,
             "global_step": gs,
             "model_version": str(md.get("modelVersion") or ""),
+            "opt_steps": int(nfg.applied),
+            "warmup_steps": int(cc_warmup or 0),
+            "target_lr": float(_peak_base_lr),
         }
         try:
             with profiler.section("encode"):
@@ -483,6 +491,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             multi_runner = None
         profiler.end(prof, emit)
         rejected = hb.close(); model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
+        if se.is_set():
+            sparse_delta._sparse_reset_feedback()
         # Trim only once the model and both optimizers are unreachable: the engram optimizer
         # owns two full-size moment tensors (2.8 GB for a 350M-parameter table), and trimming
         # while it was still referenced left that memory resident for the next task to inherit.

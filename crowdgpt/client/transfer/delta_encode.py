@@ -44,6 +44,13 @@ def encode(model, iw, iew, task_fields, submit_extra, emit, *, error_feedback_ct
             _ef_container = ("spk3" if protected
                              else ("spk2" if delta_codec.SPARSE_CONTAINER == "sk2" else "sk1"))
             _ef_total = spk3.COMPACT if protected else int(iw.numel())
+            _ef_task_scale = error_feedback_ctx.get("task_scale")
+            if _ef_task_scale is None and error_feedback_ctx.get("opt_steps") is not None:
+                _ef_task_scale = sparse_delta._effective_step_scale(
+                    error_feedback_ctx.get("opt_steps"),
+                    warmup_steps=error_feedback_ctx.get("warmup_steps") or 0,
+                    target_lr=error_feedback_ctx.get("target_lr"),
+                )
             _ef_buf, _ef_info = sparse_delta._prepare_solo_feedback(
                 is_solo=bool(error_feedback_ctx.get("is_solo", False)),
                 container=_ef_container,
@@ -52,6 +59,7 @@ def encode(model, iw, iew, task_fields, submit_extra, emit, *, error_feedback_ct
                 cfg=_sparse_cfg,
                 global_step=error_feedback_ctx.get("global_step"),
                 model_version=error_feedback_ctx.get("model_version") or "",
+                task_scale=_ef_task_scale,
                 emit=emit,
             )
         try:
@@ -71,6 +79,7 @@ def encode(model, iw, iew, task_fields, submit_extra, emit, *, error_feedback_ct
                 layout=_ef_info["layout"],
                 global_step=error_feedback_ctx.get("global_step"),
                 prev_tasks=_ef_info.get("tasks", 0),
+                resid_scale=_ef_info.get("resid_scale"),
             )
         _base_meta = {"baseCodec": "sparse", "baseBytes": len(_block),
                       "baseCount": _sparse_stats["emitted"]}
@@ -92,6 +101,8 @@ def encode(model, iw, iew, task_fields, submit_extra, emit, *, error_feedback_ct
                                 + (f" x{_ef_info['scale']:.2f}" if _ef_info["scale"] < 1.0 else ""))
                 elif _ef_info["status"] == "paused":
                     _ef_note = ", EF paused (paired)"
+                elif _ef_info["status"] == "paused_short":
+                    _ef_note = ", EF paused (short task)"
             emit('log', f"[CODEC] {'SPK3' if protected else delta_codec.SPARSE_CONTAINER} {_sparse_cfg.frac:.1%}: "
                         f"{_sparse_stats['emitted']:,}/{_sparse_stats['coords']:,} entries "
                         f"({_m:.1%} of |delta|), {delta_size / (1024 * 1024):.1f} MB"
