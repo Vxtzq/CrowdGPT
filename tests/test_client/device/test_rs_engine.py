@@ -92,6 +92,8 @@ class RsEngineTest(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--state-dir") + 1], tmp)
             self.assertNotIn("session-example", cmd)
             self.assertEqual(popen.call_args.kwargs["env"].get("CROWDGPT_TOKEN"), "session-example")
+            self.assertEqual(popen.call_args.kwargs["env"].get("CROWDGPT_CLIENT_VERSION"),
+                             burn_backend.launcher.CLIENT_VERSION)
             log = (Path(tmp) / "crowdgpt-rs" / "rs.log").read_text(encoding="utf-8")
             self.assertTrue(log.startswith("$ /bin/rs run"))
             self.assertNotIn("session-example", log)
@@ -104,6 +106,7 @@ class RsEngineTest(unittest.TestCase):
             cmd = popen.call_args.args[0]
             self.assertEqual(cmd[0], "/bin/burn")
             self.assertNotIn("--state-dir", cmd)
+            self.assertNotIn("CROWDGPT_CLIENT_VERSION", popen.call_args.kwargs["env"])
             self.assertTrue((Path(tmp) / "crowdgpt-burn" / "burn.log").is_file())
 
     def test_missing_rs_binary_says_how_to_point_at_it(self):
