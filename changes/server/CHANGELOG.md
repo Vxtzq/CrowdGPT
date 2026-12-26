@@ -4,6 +4,11 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.33 - 2026-12-26
+
+### Fixed
+- The orchestrator state store now supports nested transactions with SQLite savepoints instead of failing and rolling back the outer one, and loading pools, pool stats and proposals runs a few batched queries instead of one or two per pool or proposal (#176).
+
 ## 3.32 - 2026-12-26
 
 ### Changed
