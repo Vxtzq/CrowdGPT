@@ -188,6 +188,7 @@ const sendEl = $('#chat-send')
 const stopEl = $('#chat-stop')
 const maxTokensEl = $('#chat-max-tokens')
 const temperatureEl = $('#chat-temperature')
+const thinkingEl = $('#chat-thinking')
 const clearEl = $('#chat-clear')
 const statusEl = $('#chat-status')
 const statusTextEl = $('#chat-status-text')
@@ -658,7 +659,7 @@ async function ensureModel() {
   return state.loading
 }
 
-function formatChat(messages) {
+function formatChat(messages, thinking = true) {
   let out = '<|begin_of_text|>'
   for (const m of messages) {
     const role = m.role === 'assistant' ? 'assistant' : 'user'
@@ -672,6 +673,7 @@ function formatChat(messages) {
     out += `<|im_start|>${role}\n${content}<|im_end|>\n`
   }
   out += '<|im_start|>assistant\n'
+  if (!thinking) out += '<|think|>\n<|/think|>\n'
   return out
 }
 
@@ -700,14 +702,14 @@ function chosenTemperature() {
   return Math.round(Math.max(0, Math.min(2, t)) * 100) / 100
 }
 
-function promptIds(history, maxNew) {
+function promptIds(history, maxNew, thinking = true) {
   const tok = state.tokenizer
   let start = 0
-  let ids = tok.encodeIds(formatChat(history))
+  let ids = tok.encodeIds(formatChat(history, thinking))
   const limit = Math.max(64, MAX_CONTEXT - maxNew)
   while (ids.length > limit && start + 2 <= history.length - 1) {
     start += 2
-    ids = tok.encodeIds(formatChat(history.slice(start)))
+    ids = tok.encodeIds(formatChat(history.slice(start), thinking))
   }
   if (ids.length > limit) ids = ids.slice(ids.length - Math.max(32, limit))
   return ids
@@ -754,7 +756,8 @@ async function generateReply(assistant, body, history) {
   const model = state.model
   const maxNew = chosenMaxTokens()
   const temperature = chosenTemperature()
-  const ids = promptIds(history, maxNew)
+  const thinking = thinkingEl ? thinkingEl.checked : true
+  const ids = promptIds(history, maxNew, thinking)
   const THINK_START = 65480, THINK_END = 65481
   let inThink = false
   const thinkIds = [], answerIds = []
@@ -883,6 +886,10 @@ try {
     const savedT = Number.parseFloat(String(localStorage.getItem('crowd_chat_temperature') || '').replace(',', '.'))
     if (Number.isFinite(savedT)) temperatureEl.value = String(Math.min(2, Math.max(0, savedT)))
   }
+  if (thinkingEl) {
+    const savedThinking = localStorage.getItem('crowd_chat_thinking')
+    if (savedThinking === '0') thinkingEl.checked = false
+  }
 } catch {}
 maxTokensEl?.addEventListener('change', () => {
   maxTokensEl.value = String(chosenMaxTokens())
@@ -891,6 +898,9 @@ maxTokensEl?.addEventListener('change', () => {
 temperatureEl?.addEventListener('change', () => {
   temperatureEl.value = String(chosenTemperature())
   try { localStorage.setItem('crowd_chat_temperature', temperatureEl.value) } catch {}
+})
+thinkingEl?.addEventListener('change', () => {
+  try { localStorage.setItem('crowd_chat_thinking', thinkingEl.checked ? '1' : '0') } catch {}
 })
 for (const btn of document.querySelectorAll('[data-prompt]')) {
   btn.addEventListener('click', () => {

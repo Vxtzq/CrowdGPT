@@ -66,6 +66,8 @@
 .chat-settings{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
 .chat-tokens,.chat-temp{display:inline-flex;align-items:center;gap:7px;color:var(--soft);font-size:13px;white-space:nowrap}
 .chat-tokens input,.chat-temp input{width:64px;min-height:34px;padding:0 6px;border:1px solid var(--rule);border-radius:8px;background:var(--paper);color:var(--ink);font:500 14px/1 var(--mono);text-align:center;-moz-appearance:textfield}
+.chat-thinking{display:inline-flex;align-items:center;gap:7px;color:var(--soft);font-size:13px;white-space:nowrap;cursor:pointer;user-select:none}
+.chat-thinking input{width:16px;height:16px;margin:0;accent-color:var(--both);cursor:pointer}
 .chat-tokens input::-webkit-inner-spin-button,.chat-tokens input::-webkit-outer-spin-button,.chat-temp input::-webkit-inner-spin-button,.chat-temp input::-webkit-outer-spin-button{opacity:1}
 .chat-send-buttons{display:flex;align-items:center;gap:8px;margin-inline-start:auto}
 .chat-form .press{min-height:38px;padding:0 15px;border-radius:9px;font-size:15px}

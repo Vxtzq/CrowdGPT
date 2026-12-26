@@ -13,7 +13,7 @@
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../../static/site.css?v=018796da5e1c">
-<link rel="stylesheet" href="../../static/chat/chat.css?v=f3eef22f5111">
+<link rel="stylesheet" href="../../static/chat/chat.css?v=d66b1cf38814">
 </head>
 <body class="chat">
 <a class="skip" href="#main">Saltar para o texto</a>
@@ -43,6 +43,7 @@
 <div class="chat-settings">
 <label class="chat-tokens" for="chat-max-tokens"><span>Máx. tokens</span><input id="chat-max-tokens" type="number" min="16" max="512" step="16" value="96" inputmode="numeric"></label>
 <label class="chat-temp" for="chat-temperature"><span>Temperatura</span><input id="chat-temperature" type="number" min="0" max="2" step="0.1" value="0.8" inputmode="decimal"></label>
+<label class="chat-thinking" for="chat-thinking"><input id="chat-thinking" type="checkbox" checked><span>Raciocínio</span></label>
 </div>
 <div class="chat-send-buttons"><button class="press line" id="chat-stop" type="button" hidden>Parar</button><button class="press" id="chat-send" type="submit">Enviar</button></div>
 </div>
@@ -65,6 +66,6 @@
 <script src="../../static/chat/webgpu_v17.js?v=168e1142b671"></script>
 <script src="../../static/chat/webgpu_forward.js?v=c2f275406a93"></script>
 <script src="../../static/chat/webgpu_tokenizer.js?v=d335f85d3d9b"></script>
-<script src="../../static/chat/chat.js?v=d920b53c9193"></script>
+<script src="../../static/chat/chat.js?v=b6e866d1fc1a"></script>
 </body>
 </html>
