@@ -544,6 +544,28 @@ class _v17_CompactEngramTable(nn.Module):
         return torch.tanh(self.gate).to(target_dtype) * self.proj(self.norm(e))
 
 
+def _v17_torch_recurrence(u, w, q, qk, decay, key, *, flat):
+    """Run the same chunk order and FP32 state with one batch axis for bmm."""
+    b, heads, count, size, dim = u.shape
+    inputs = (u, w, q, qk, decay[..., None, None], key)
+    if flat:
+        # Fold batch and heads once. Repeating the broadcasting matmul path
+        # for each chunk builds hundreds of redundant views in autograd.
+        inputs = tuple(x.flatten(0, 1) for x in inputs)
+    mm = torch.bmm if flat else torch.matmul
+    state = u.new_zeros((*inputs[0].shape[:-3], dim, dim), dtype=torch.float32)
+    # Slicing a single chunk at a time would allocate a whole-history
+    # gradient per slice. Unbind once and keep the reduction order intact.
+    chunks = zip(*(x.unbind(-3) for x in inputs))
+    outs = []
+    for i, (ui, wi, qi, qki, di, ki) in enumerate(chunks):
+        adjusted = ui - mm(wi, state)
+        outs.append(mm(qi, state) + mm(qki, adjusted))
+        if i + 1 < count:  # no consumer for a final carry in training
+            state = state * di + mm(ki.transpose(-1, -2), adjusted)
+    return torch.cat(outs, dim=-2).view(b, heads, count * size, dim)
+
+
 class _v17_GatedDeltaNetAttention(nn.Module):
     """Exact Chunkwise-Parallel Gated DeltaNet with fused GEMMs and pure-matmul block inverse."""
 
@@ -685,19 +707,10 @@ class _v17_GatedDeltaNetAttention(nn.Module):
         k_decay_end = k * (g_end - g_cum).clamp(-20.0, 20.0).exp().unsqueeze(-1)
         chunk_decay = g_end.squeeze(-1).exp()
 
-        state = torch.zeros((b, nh, hd, hd), device=h.device, dtype=torch.float32)
-        outs = []
-        # Unbind once. Indexing the full history in every iteration makes
-        # autograd allocate a full-sized slice gradient for each chunk.
-        chunks = zip(u_all.unbind(2), w_all.unbind(2), q_scaled.unbind(2),
-                     qk_causal.unbind(2), chunk_decay.unbind(2), k_decay_end.unbind(2))
-        for u_i, w_i, q_i, qk_i, decay_i, k_i in chunks:
-            u_adj = u_i - torch.matmul(w_i, state)
-            o_chunk = torch.matmul(q_i, state) + torch.matmul(qk_i, u_adj)
-            outs.append(o_chunk)
-            state = state * decay_i[..., None, None] + torch.matmul(k_i.transpose(-1, -2), u_adj)
-
-        out = torch.cat(outs, dim=2)[:, :, :t, :]
+        out = _v17_torch_recurrence(
+            u_all, w_all, q_scaled, qk_causal, chunk_decay, k_decay_end,
+            flat=h.device.type in ("cpu", "cuda") and not low_mem,
+        )[:, :, :t, :]
         out = self.o_norm(out.to(orig_dtype)) * g_out.to(orig_dtype)
         return self.proj(out.transpose(1, 2).contiguous().view(b, t, self.inner_dim))
 
@@ -1006,6 +1019,16 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
             # ce_extra headroom above 2 * ce_extra until non-MPS budgeting is measured.
             spare = max(ce_extra, spare - ce_extra)
         unckpt = max(0, min(n_eff, int(spare // max(1, per_eff_block))))
+        # The uncheckpointed suffix starts at the exit blocks. They only
+        # run GQA, so BF16 there doesn't need the FP32 DeltaNet allowance.
+        # Keep a full extra FP32 block in reserve. Never relax the budget
+        # for the recurrent core, a checkpointed loss or an offloaded plan.
+        exit_layers = min(n_eff, int(cfg.get("numExitLayers", 0)))
+        if (hybrid and deltanet_kernel == "torch" and act_bytes == 2
+                and not use_loss_ckpt and not offload and 0 < unckpt < exit_layers):
+            exit_cost = max(1, per_eff_block // 2)
+            exit_fit = (spare - per_eff_block) // exit_cost
+            unckpt = max(unckpt, min(exit_layers, exit_fit))
         ckpt_blocks = max(0, n_eff - unckpt)
         return ckpt_blocks, True
     except Exception:
