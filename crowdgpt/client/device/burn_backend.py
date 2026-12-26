@@ -23,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from crowdgpt.client.core import storage
+from crowdgpt.client.core import launcher, storage
 from crowdgpt.client.device import rs_release
 from crowdgpt.client.model import tokenizer
 
@@ -468,6 +468,8 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
     if rs:
         # The same device id and Hugging Face weight cache as the rest of the client.
         cmd += ["--state-dir", str(storage.CHECKPOINT_DIR)]
+        # The server sees this client's version, not the one built into the binary.
+        env["CROWDGPT_CLIENT_VERSION"] = str(launcher.CLIENT_VERSION)
     burn_dir = storage.CHECKPOINT_DIR / ("crowdgpt-rs" if rs else "crowdgpt-burn")
     log_path = burn_dir / ("rs.log" if rs else "burn.log")
     log_file = None

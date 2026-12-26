@@ -28,6 +28,29 @@ use crate::http::HttpClient;
 use crate::params::{DIM, HEAD_DIM, LOSS_CHUNK, MLP_HIDDEN, N_HEADS, N_KV_HEADS, N_LAYERS, VOCAB};
 
 pub const CLIENT_VERSION: &str = "4.45";
+
+/// The version sent to the server. The Python client passes its own in
+/// `CROWDGPT_CLIENT_VERSION` when it starts this binary, so a raised minimum
+/// version on the server does not lock out an up to date client. Run alone,
+/// the binary uses `CLIENT_VERSION`.
+pub fn client_version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| version_from(std::env::var("CROWDGPT_CLIENT_VERSION").ok().as_deref()))
+}
+
+fn version_from(env: Option<&str>) -> String {
+    match env.map(str::trim) {
+        Some(v)
+            if !v.is_empty()
+                && v.len() <= 16
+                && v.split('.')
+                    .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            v.to_string()
+        }
+        _ => CLIENT_VERSION.to_string(),
+    }
+}
 pub const DEFAULT_SERVER: &str = "https://server.crowdgpt.net";
 pub const DATASET_REPO_ID: &str = "Vxtzq/CrowdGPT";
 pub const HF_MODEL_REPO_ID: &str = "Vxtzq/Crowd-v1.6";
@@ -513,8 +536,11 @@ impl Client {
         best
     }
 
+    /// Kept apart from the Python client's entry for the same card. The two
+    /// engines train at different speeds, and one shared estimate oversizes
+    /// the slower one's tasks.
     pub(crate) fn throughput_key(&self) -> String {
-        format!("{}|{}", self.backend_kind.header_name(), self.gpu_name)
+        format!("RS-{}|{}", self.backend_kind.header_name(), self.gpu_name)
     }
 
     /// Measured training throughput for this device by precision
@@ -602,7 +628,7 @@ impl Client {
             ("X-Client-Compiled".into(), "0".into()),
             ("X-Client-Device".into(), self.device_id.clone()),
             ("X-Client-Compute-Cap".into(), self.compute_cap.clone()),
-            ("X-Client-Version".into(), CLIENT_VERSION.into()),
+            ("X-Client-Version".into(), client_version().into()),
             ("X-Client-Model-Versions".into(), MODEL_VERSIONS.into()),
             ("X-Client-DeltaNet-Kernel".into(), DELTANET_KERNEL.into()),
             engine_header(),
@@ -627,7 +653,7 @@ impl Client {
             h.push(("Authorization".into(), format!("Bearer {t}")));
         }
         h.push(("X-Client-Device".into(), self.device_id.clone()));
-        h.push(("X-Client-Version".into(), CLIENT_VERSION.into()));
+        h.push(("X-Client-Version".into(), client_version().into()));
         h.push(("X-Client-Engram-Codec".into(), "q4".into()));
         h.push(("X-Client-Model-Versions".into(), MODEL_VERSIONS.into()));
         h.push(("X-Client-DeltaNet-Kernel".into(), DELTANET_KERNEL.into()));
@@ -972,7 +998,8 @@ pub fn run_client(cfg: ClientConfig) -> Result<i32> {
         sparse_container,
     };
     log_info(&format!(
-        "[client] v{CLIENT_VERSION} {} {} | autocast {} | budget {:.2} GB | engram {} | device {}…",
+        "[client] v{} {} {} | autocast {} | budget {:.2} GB | engram {} | device {}…",
+        client_version(),
         backend_kind.label(),
         client.gpu_name,
         client.precision.label(),
@@ -1064,6 +1091,22 @@ pub(crate) fn sorted_json_obj(v: &Value) -> BTreeMap<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_comes_from_the_python_client_when_it_is_a_plain_version() {
+        assert_eq!(version_from(Some("4.57")), "4.57");
+        assert_eq!(version_from(Some(" 4.57.1 ")), "4.57.1");
+        for bad in [
+            None,
+            Some(""),
+            Some("4..5"),
+            Some("4.5a"),
+            Some("4.5\nX"),
+            Some("1.2.3.4.5.6.7.8.9"),
+        ] {
+            assert_eq!(version_from(bad), CLIENT_VERSION, "{bad:?}");
+        }
+    }
 
     #[test]
     fn engine_header_names_crowdgpt_rs_and_its_version() {
