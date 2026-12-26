@@ -1,10 +1,9 @@
 """The dashboard API's training control: start, stop, and the loop that runs the rounds."""
-import threading, time
+import threading
 from crowdgpt.client.core import errors, storage
-from crowdgpt.client.device import device_state, hwprobe, vram_budget, autopause, backend_setup, low_vram, burn_backend
+from crowdgpt.client.device import device_state, hwprobe, autopause, backend_setup, low_vram, burn_backend
 from crowdgpt.client.model import tokenizer
-from crowdgpt.client.app import update_policy
-from crowdgpt.client.training import rounds
+from crowdgpt.client.app import session_loop, update_policy
 
 
 class TrainingControl:
@@ -164,70 +163,59 @@ class TrainingControl:
         if burn_backend.is_burn_backend(self.selected_backend):
             self._run_burn_session()
             return
-        round_count = 0; fails = 0
-        while not self.stop_event.is_set():
-            if pending(): self.emit('log', "⏹ Stopping as requested (stop after current task)."); break
-            if self._hw_changed:   # GPU or backend picked during the last round: switch between rounds
-                self._hw_changed = False
-                try: backend_setup._do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
-                except Exception as e:
-                    self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
-            if not backend_setup._gpu_preflight(self.vram_gb, self.stop_event, self.emit): break
-            if pending(): self.emit('log', "⏹ Stopping as requested (stop after current task)."); break
-            round_count += 1; vram_budget.apply_vram_override(self.vram_gb)
-            self.emit('log', f"{'='*40}\nStarting Round Cycle #{round_count}\n{'='*40}")
-            try: rounds.run_single_round_wrapper(self.server_url, self.auth_token, self.stop_event, self.emit, stop_after=sac)
-            except errors.AuthRejected:
-                self.auth_token = None; self.emit('status', 'idle'); self.emit('log', "🔒 Session expired — please log in again.")
-                try: storage.AUTH_TOKEN_FILE.unlink(missing_ok=True)
-                except Exception: pass
-                self.emit('logged_out', {}); return
-            except errors.CoordinatorRejected as e:
-                if e.status == 426:
-                    self.emit('log', f"⛔ This client version is no longer accepted ({e}). Training stopped — checking for an update; if none installs, update the client and press Start again.")
-                    self._check_updates_between_rounds()       # installs and restarts if a signed update exists
-                else:                                          # 403: the reason may be temporary (e.g. a timed subnet block)
-                    self.emit('log', f"⛔ The coordinator refused to hand out work ({e}). Training stopped — press Start again once this is resolved.")
-                self.emit('status', 'idle'); return            # idle last: Start must not be re-enabled while the check runs
-            except errors.CohortMemoryAbort as e:
-                if not low_vram._low_vram_fallback_ok():
-                    self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
-                    self.emit('status', 'idle')
-                    return
-                self.emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {low_vram.LOW_VRAM_GB:g} GB) from the next round.")
-                self.set_vram(low_vram.LOW_VRAM_GB); self.emit('vram', {'current': self.vram_gb})
-                self._hw_changed = True; fails += 1
-            except errors.CohortKernelAbort as e:
-                self.emit('log', f"⚠️ {e}")
-                self._hw_changed = True; fails += 1
-            except errors.CohortAbort as e:
-                self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
-                self.emit('status', 'idle')
-                return
-            except errors.ArchIncompatible as e:
-                self.emit('status', 'idle'); self.emit('log', f"⛔ Cannot train: {e}. Fix the PyTorch/GPU mismatch above, or pick a different GPU/backend, then press Start again."); return
-            except KeyboardInterrupt: self.stop_event.set(); break
-            except Exception as e:
-                import traceback; tb = traceback.format_exc()
-                for ln in tb.splitlines()[-14:]: self.emit('log', ln)
-                self.emit('log', f"Round failed: {e}")
-                fails += 1
-            else: fails = 0
-            if self.stop_event.is_set(): break
-            if pending(): self.emit('log', "⏹ Stopping after the current task (as requested)."); break
-            if self._round_cap_reached(round_count): break
-            wait_s = 10 if not fails else min(10 * 2 ** (fails - 1), 300)     # back off on repeated failures: each retry re-downloads the weights
-            self._check_updates_between_rounds(); self.emit('status', 'waiting')
+        def _prepare():
+            if not self._hw_changed: return True
+            self._hw_changed = False
+            try: backend_setup._do_backend_setup(self.selected_backend, self.vram_gb, self.emit); return True
+            except Exception as e: self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return False
+
+        def _low_vram(_e):
+            self.set_vram(low_vram.LOW_VRAM_GB); self.emit('vram', {'current': self.vram_gb})
+            self._hw_changed = True; return True
+
+        def _round_error(e, tb):
+            for ln in tb.splitlines()[-14:]: self.emit('log', ln)
+            self.emit('log', f"Round failed: {e}")
+
+        def _wait_start(wait_s, fails):
+            self.emit('status', 'waiting')
             self.emit('log', f"✅ Round complete. Auto-relaunching next round in {wait_s}s..." if not fails
                       else f"⚠️ Round failed ({fails} in a row). Retrying in {wait_s}s...")
-            for _ in range(wait_s):
-                if self.stop_event.is_set() or pending(): break
-                time.sleep(1)
+
+        try:
+            result = session_loop.run_round_loop(
+                server_url=self.server_url, get_auth_token=lambda: self.auth_token,
+                get_vram_gb=lambda: self.vram_gb, stop_event=self.stop_event, emit=self.emit,
+                stop_after=sac, prepare_round=_prepare,
+                on_round_start=lambda _rc, cyc: self.emit('log', f"{'='*40}\nStarting Round Cycle #{cyc}\n{'='*40}"),
+                on_low_vram_switch=_low_vram,
+                on_kernel_abort=lambda _e: setattr(self, "_hw_changed", True),
+                on_round_error=_round_error, round_cap_reached=self._round_cap_reached,
+                on_between_rounds_update=self._check_updates_between_rounds, on_wait_start=_wait_start,
+            )
+        except errors.AuthRejected:
+            self.auth_token = None; self.emit('status', 'idle'); self.emit('log', "🔒 Session expired — please log in again.")
+            try: storage.AUTH_TOKEN_FILE.unlink(missing_ok=True)
+            except Exception: pass
+            self.emit('logged_out', {}); return
+        except errors.CoordinatorRejected as e:
+            if e.status == 426:
+                self.emit('log', f"⛔ This client version is no longer accepted ({e}). Training stopped — checking for an update; if none installs, update the client and press Start again.")
+                self._check_updates_between_rounds()       # installs and restarts if a signed update exists
+            else:                                          # 403: the reason may be temporary (e.g. a timed subnet block)
+                self.emit('log', f"⛔ The coordinator refused to hand out work ({e}). Training stopped — press Start again once this is resolved.")
+            self.emit('status', 'idle'); return            # idle last: Start must not be re-enabled while the check runs
+        except errors.CohortAbort as e:
+            self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
+            self.emit('status', 'idle'); return
+        except errors.ArchIncompatible as e:
+            self.emit('status', 'idle'); self.emit('log', f"⛔ Cannot train: {e}. Fix the PyTorch/GPU mismatch above, or pick a different GPU/backend, then press Start again."); return
+        if result.setup_failed: return
         if getattr(self, "_restart_pending", False):
             self.emit('status', 'waiting')
             self.emit('log', "↻ Restarting training with the new backend…")
             return
-        if getattr(self,"_lab",None) and pending() and not fails:
+        if getattr(self,"_lab",None) and pending() and not result.consecutive_failures:
             self._lab.boundary = True
         monitor = getattr(self, "_activity_monitor", None)
         paused = monitor is not None and monitor._fired        # it sets stop_event too, and has logged its reason
