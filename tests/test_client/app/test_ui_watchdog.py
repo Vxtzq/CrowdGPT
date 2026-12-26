@@ -85,6 +85,58 @@ class UiWatchdogUploadDrain(unittest.TestCase):
         self.assertEqual(join_calls, [(api.stop_event, True, None)])
         self.assertEqual(order, ["load_html", "sleep_2", "join_upload", ("restart", True)])
 
+    def test_bridge_loss_skips_restart_while_seneca_lab_is_busy(self):
+        reloads = [0]
+
+        class _FakeWindow:
+            def load_html(self, _html):
+                reloads[0] += 1
+
+            def evaluate_js(self, script):
+                if "document.readyState" in script:
+                    return "complete|1" if reloads[0] > 0 else None
+                if "view-login" in script:
+                    return "L|-"
+                return None
+
+        api = types.SimpleNamespace(
+            _ui_ready=threading.Event(),
+            auth_token="tok",
+            username="alice",
+            stop_event=threading.Event(),
+            thread=None,
+            _lab=types.SimpleNamespace(busy=lambda: True),
+            emit=lambda *a, **k: None,
+            get_backends=lambda: None,
+        )
+        api._ui_ready.set()
+
+        fake_sys = types.SimpleNamespace(**{**vars(sys), "platform": "linux"})
+        fake_time = types.SimpleNamespace(sleep=lambda _s: None, time=lambda: 0.0)
+        started = []
+        real_thread = threading.Thread
+
+        def capture_thread(*args, **kwargs):
+            th = real_thread(*args, **kwargs)
+            if kwargs.get("name") == "ui-health":
+                started.append(th)
+            return th
+
+        fake_threading = types.SimpleNamespace(**{**vars(threading), "Thread": capture_thread})
+
+        with mock.patch.dict(os.environ, {"CROWDGPT_UI_WATCHDOG": "1", "CROWDGPT_UI_RESTARTS": "0"}), \
+             mock.patch.object(client.ui_watchdog, "sys", fake_sys), \
+             mock.patch.object(client.ui_watchdog, "time", fake_time), \
+             mock.patch.object(client.ui_watchdog, "threading", fake_threading), \
+             mock.patch.object(client, "_restart_self", side_effect=AssertionError("must not restart during lab")) as restart:
+            client.ui_watchdog._start_ui_health_watchdog(_FakeWindow(), lambda: "<html/>", api)
+            for th in started:
+                th.join(5.0)
+        self.assertEqual(len(started), 1)
+        self.assertFalse(started[0].is_alive())
+        self.assertGreater(reloads[0], 0)
+        restart.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

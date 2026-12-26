@@ -356,3 +356,51 @@ def main(app, args):
             lab_runner.Budget(path).change('2026-10',0,15)
             self.assertEqual(lab_runner.Budget(path).change('2026-10',60),15)
             self.assertEqual(lab_runner.Budget(path).change('2026-11',60),60)
+
+    def test_terminate_ignores_already_exited_process_group(self):
+        import subprocess
+        import types
+        proc = mock.Mock()
+        proc.pid = 999999
+        proc.poll.return_value = None
+        proc.stdin.close.return_value = None
+        proc.wait.side_effect = [subprocess.TimeoutExpired("cmd", 6), 0]
+        fake_os = types.SimpleNamespace(**{
+            **vars(os),
+            "name": "posix",
+            "killpg": mock.Mock(side_effect=ProcessLookupError("already dead")),
+        })
+        fake_sig = types.SimpleNamespace(SIGKILL=9)
+        with mock.patch.object(lab_runner, "os", fake_os), \
+             mock.patch.object(lab_runner, "signal", fake_sig):
+            lab_runner.terminate(proc)
+        fake_os.killpg.assert_called_once_with(999999, 9)
+
+    def test_broken_pipe_on_reply_write_does_not_crash_runner(self):
+        import queue
+        replies = queue.Queue()
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            script = folder / 'child.py'
+            script.write_text(
+                "import os, sys, time\n"
+                "sys.stdin.close()\n"
+                "try:\n"
+                "    os.close(0)\n"
+                "except OSError:\n"
+                "    pass\n"
+                "print('LAB {\"event\":\"setup\"}', flush=True)\n"
+                "time.sleep(0.6)\n"
+                "print('LAB {\"event\":\"done\"}', flush=True)\n",
+                encoding='ascii',
+            )
+
+            def notify(ev):
+                if ev.get('event') == 'setup':
+                    replies.put(True)
+
+            with mock.patch.object(Path, 'home', return_value=folder), \
+                    mock.patch.object(lab_runner, 'package', return_value=script):
+                status = lab_runner.run('speed', 1, threading.Event(), notify, replies=replies)
+            self.assertTrue(replies.empty())
+            self.assertEqual(status, 'done')

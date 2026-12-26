@@ -70,6 +70,17 @@ class UiPrefsStorage(_PrefsCase):
         self.assertIn("crowdgpt-show-activity", client.ui_prefs.UI_PREF_KEYS)
         self.assertNotIn("crowdgpt-show-loss", client.ui_prefs.UI_PREF_KEYS)
 
+    def test_desktop_dashboard_and_motd_keys_round_trip(self):
+        want = {
+            "crowdgpt_motd_last_day": "2026-12-26",
+            "crowdgpt-dz-board": "verified",
+            "crowdgpt-dz-page": "2",
+            "seneca-async-start": "pilot_direct",
+        }
+        for k, v in want.items():
+            self.api.set_ui_pref(k, v)
+        self.assertEqual(client.ui_prefs._load_ui_prefs(), want)
+
     def test_open_install_folder_uses_the_client_directory(self):
         folder = str(client.Path(client.__file__).resolve().parent)
         # Windows opens it through os.startfile, the others start a program. Every system is tried on every runner.

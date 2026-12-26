@@ -150,3 +150,30 @@ class ManagedTest(unittest.TestCase):
                 self.assertEqual(list(self.venv.iterdir()), [])
                 gpu.activate(self.base)
                 self.assertNotIn(str(target), sys.path)
+
+    def test_stage_succeeds_if_concurrent_process_already_published_ready_target(self):
+        target = gpu._target(self.base)
+
+        def fake_run(args, timeout):
+            if args[0] == "-m":
+                Path(args[args.index("--target") + 1]).mkdir()
+                # Simulate another client process winning the race before our rename.
+                target.mkdir(exist_ok=True)
+                (target / ".ready").touch()
+
+        with mock.patch.object(gpu, "_run", side_effect=fake_run):
+            gpu._stage(target, [gpu._WHEELS["fla"]])
+        self.assertTrue((target / ".ready").is_file())
+        self.assertEqual(list(self.venv.iterdir()), [target])
+
+    def test_stage_reraises_rename_error_when_target_not_ready(self):
+        target = gpu._target(self.base)
+
+        def fake_run(args, timeout):
+            if args[0] == "-m":
+                Path(args[args.index("--target") + 1]).mkdir()
+
+        with mock.patch.object(gpu, "_run", side_effect=fake_run), \
+             mock.patch.object(Path, "rename", side_effect=PermissionError("locked")):
+            with self.assertRaises(PermissionError):
+                gpu._stage(target, [gpu._WHEELS["fla"]])

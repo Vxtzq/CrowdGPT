@@ -121,16 +121,23 @@ class Budget:
         self.path = path
 
     def change(self, month, cap, refund=0):
-        db = sqlite3.connect(self.path,timeout=5)
+        db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
         try:
-            with db:
-                db.execute("BEGIN IMMEDIATE")
-                db.execute("CREATE TABLE IF NOT EXISTS usage(month TEXT PRIMARY KEY, seconds INTEGER)")
-                row = db.execute("SELECT seconds FROM usage WHERE month=?",(month,)).fetchone()
+            db.execute("CREATE TABLE IF NOT EXISTS usage(month TEXT PRIMARY KEY, seconds INTEGER)")
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("SELECT seconds FROM usage WHERE month=?", (month,)).fetchone()
                 used = row[0] if row else 0
-                amount = -refund if refund else max(0,cap-used)
-                db.execute("INSERT OR REPLACE INTO usage VALUES(?,?)",(month,max(0,used+amount)))
+                amount = -refund if refund else max(0, cap - used)
+                db.execute("INSERT OR REPLACE INTO usage VALUES(?,?)", (month, max(0, used + amount)))
+                db.execute("COMMIT")
                 return amount
+            except BaseException:
+                try:
+                    db.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                raise
         finally:
             db.close()
 
@@ -138,18 +145,28 @@ class Budget:
 def terminate(proc):
     if proc.poll() is not None:
         return
+    if proc.stdin is not None:
+        try:
+            proc.stdin.close()  # runner cancels its worker and waits for it
+        except OSError:
+            pass
     try:
-        proc.stdin.close()  # runner cancels its worker and waits for it
         proc.wait(timeout=6)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
         if proc.poll() is None:
-            if os.name == "nt":
-                subprocess.run([str(Path(os.environ["SystemRoot"])/"System32"/"taskkill.exe"),
-                                "/PID",str(proc.pid),"/T","/F"], capture_output=True,
-                               creationflags=subprocess.CREATE_NO_WINDOW, timeout=12)
-            else:
-                os.killpg(proc.pid,signal.SIGKILL)
-            proc.wait(timeout=10)
+            try:
+                if os.name == "nt":
+                    subprocess.run([str(Path(os.environ["SystemRoot"])/"System32"/"taskkill.exe"),
+                                    "/PID",str(proc.pid),"/T","/F"], capture_output=True,
+                                   creationflags=subprocess.CREATE_NO_WINDOW, timeout=12)
+                else:
+                    os.killpg(proc.pid,signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError, subprocess.TimeoutExpired):
+                pass
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False):
@@ -223,8 +240,15 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False):
                         check()
                         if replies is not None and not replies.empty():
                             response = replies.get_nowait()
-                            proc.stdin.write(b's' if response == b's' else b'y' if response is True else b'n')
-                            proc.stdin.flush()
+                            try:
+                                proc.stdin.write(b's' if response == b's' else b'y' if response is True else b'n')
+                                proc.stdin.flush()
+                            except (BrokenPipeError, OSError):
+                                try:
+                                    proc.stdin.close()
+                                except OSError:
+                                    pass
+                                break
                         cancel.wait(.25)
                 finally:
                     terminate(proc)

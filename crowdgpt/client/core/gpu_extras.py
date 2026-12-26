@@ -134,7 +134,11 @@ def _stage(target, packages):
               "--retries", "1", "--timeout", "12", "--target", str(stage), "-r", str(req)], 180)
         _run(["-c", _VERIFY, str(stage)], 60)
         (stage / ".ready").touch()
-        stage.rename(target)
+        try:
+            stage.rename(target)
+        except OSError:
+            if target.is_symlink() or not (target / ".ready").is_file():
+                raise
 
 
 def provision(base, progress, say):

@@ -8,8 +8,17 @@ log = logging.getLogger("client")
 
 # ---- desktop appearance (theme, custom CSS, tab icon) ----
 UI_PREFS_FILE = storage.CHECKPOINT_DIR / "ui_prefs.json"
-UI_PREF_KEYS = frozenset({"crowdgpt-theme", "crowdgpt-user-theme", "crowdgpt-favicon",
-                          "crowdgpt-show-activity", "crowdgpt-dz-loss-mode"})  # client.html's localStorage keys
+UI_PREF_KEYS = frozenset({
+    "crowdgpt-theme",
+    "crowdgpt-user-theme",
+    "crowdgpt-favicon",
+    "crowdgpt-show-activity",
+    "crowdgpt-dz-loss-mode",
+    "crowdgpt-dz-board",
+    "crowdgpt-dz-page",
+    "crowdgpt_motd_last_day",
+    "seneca-async-start",
+})  # client.html's localStorage keys
 UI_PREF_MAX_CHARS = 65536
 _UI_PREFS_LOCK = threading.Lock()  # pywebview runs every js_api call on its own thread
 
