@@ -5,11 +5,12 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, TryLockError};
-use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use flate2::{Decompress, FlushDecompress, Status as ZlibStatus};
 use reqwest::header::{CONTENT_LENGTH, HeaderMap, RANGE};
 use reqwest::redirect::Policy;
 use reqwest::{Client, StatusCode};
@@ -40,6 +41,9 @@ const STALE_PART: Duration = Duration::from_secs(60 * 60);
 /// What a cached file must exceed when its size is unknown.
 const MIN_UNSIZED: u64 = 10_000_000;
 const RETRY_WAIT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
+const DIFF_CODEC: &str = "xor-zlib-v1";
+const DIFF_BLOCK: usize = 256 * 1024;
+const MAX_DIFF_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 enum Role {
@@ -61,6 +65,130 @@ impl Role {
             Self::Engram => "engram_bf16.safetensors",
         }
     }
+
+    fn patch_file(self) -> &'static str {
+        match self {
+            Self::Model => "model_bf16.xor.bin",
+            Self::Engram => "engram_bf16.xor.bin",
+        }
+    }
+}
+
+struct DiffRow {
+    base_sha256: String,
+    target_sha256: String,
+    patch_sha256: String,
+    size: u64,
+    patch_size: u64,
+}
+
+struct CheckpointDiff {
+    base_revision: String,
+    row: DiffRow,
+}
+
+fn field_str<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
+    value
+        .get(name)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("Checkpoint diff is missing {name}").into())
+}
+
+fn field_u64(value: &Value, name: &str) -> Result<u64> {
+    value
+        .get(name)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| format!("Checkpoint diff has no integer {name}").into())
+}
+
+fn lower_hex(value: &str, width: usize) -> bool {
+    value.len() == width
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn valid_repo(repo: &str) -> bool {
+    let mut parts = repo.split('/');
+    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let valid = |part: &str| {
+        let mut chars = part.chars();
+        matches!(chars.next(), Some(first) if first.is_ascii_alphanumeric() || first == '_')
+            && chars.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, '_' | '.' | '-'))
+    };
+    valid(owner) && valid(name)
+}
+
+/// The coordinator's verified patch for `role`, when this task requires one. A task whose
+/// checkpoint has a full target URL keeps the plain download path.
+fn parse_diff(
+    hf: &Value,
+    role: Role,
+    info: &Value,
+    revision: &str,
+    repo: &str,
+) -> Result<Option<CheckpointDiff>> {
+    let Some(meta) = hf.get("checkpointDiff").filter(|meta| !meta.is_null()) else {
+        return Ok(None);
+    };
+    if meta.get("patchOnly").and_then(Value::as_bool) != Some(true) {
+        return Ok(None);
+    }
+    if field_str(meta, "codec")? != DIFF_CODEC {
+        return Err("Unsupported checkpoint diff codec".into());
+    }
+    let base_revision = field_str(meta, "baseRevision")?.to_owned();
+    if !lower_hex(&base_revision, 40)
+        || !lower_hex(revision, 40)
+        || base_revision == revision
+        || !valid_repo(repo)
+    {
+        return Err("Invalid checkpoint diff revision or repository".into());
+    }
+    let step = field_u64(meta, "step")?;
+    let base_step = field_u64(meta, "baseStep")?;
+    if base_step >= step || hf["step"].as_u64() != Some(step) {
+        return Err("Invalid checkpoint diff step".into());
+    }
+    let files = meta
+        .get("files")
+        .and_then(Value::as_object)
+        .ok_or("Checkpoint diff has no files")?;
+    let row = files
+        .get(role.name())
+        .ok_or("Checkpoint diff has no row for this role")?;
+    let target_sha256 = field_str(row, "targetSha256")?.to_owned();
+    let base_sha256 = field_str(row, "baseSha256")?.to_owned();
+    let patch_sha256 = field_str(row, "patchSha256")?.to_owned();
+    let size = field_u64(row, "size")?;
+    let patch_size = field_u64(row, "patchSize")?;
+    let info_sha = info["sha256"].as_str().unwrap_or_default();
+    let info_size = info["size"].as_u64().unwrap_or_default();
+    if target_sha256 != info_sha
+        || size != info_size
+        || size == 0
+        || size > MAX_DIFF_BYTES
+        || !lower_hex(&target_sha256, 64)
+        || !lower_hex(&base_sha256, 64)
+        || !lower_hex(&patch_sha256, 64)
+        || base_sha256 == target_sha256
+        || patch_size == 0
+        || u128::from(patch_size) * 10 > u128::from(size) * 9
+    {
+        return Err("Incompatible checkpoint diff".into());
+    }
+    Ok(Some(CheckpointDiff {
+        base_revision,
+        row: DiffRow {
+            base_sha256,
+            target_sha256,
+            patch_sha256,
+            size,
+            patch_size,
+        },
+    }))
 }
 
 /// The files a model of `config` reads, with the weights each holds.
@@ -228,54 +356,142 @@ pub async fn from_hf(
         .as_str()
         .filter(|revision| !revision.is_empty())
         .unwrap_or("main");
+    let repo = hf["repo"]
+        .as_str()
+        .filter(|repo| !repo.is_empty())
+        .unwrap_or_else(|| model_repo(config));
     let direct = net::builder().redirect(Policy::none()).build()?;
     fs::create_dir_all(cache)?;
     let (mut files, mut hits, mut overlay) = (Vec::new(), 0, None);
     for (role, len) in roles(config) {
         let info = &hf["files"][role.name()];
-        let url = info["url"]
-            .as_str()
-            .map_or_else(|| resolve_url(config, revision, role), str::to_owned);
-        let (id, head_size) = identity(&direct, &url).await;
-        let positive = |size: &u64| *size > 0;
-        let size = match info["size"]
-            .as_u64()
-            .filter(positive)
-            .or(head_size.filter(positive))
-        {
-            Some(size) => Some(size),
-            None => content_length(client, &url).await,
-        };
-        let path = cache.join(blob_name(role, id.as_deref(), size, revision));
-        if is_cached(&path, size) {
-            hits += 1;
-            log::info!(
-                "{} unchanged on Hugging Face: using the cached copy",
-                role.file()
+        let path = if let Some(diff) = parse_diff(hf, role, info, revision, repo)? {
+            let size = diff.row.size;
+            let base_name = blob_name(
+                role,
+                Some(&diff.row.base_sha256),
+                Some(size),
+                &diff.base_revision,
             );
-        } else {
-            if overlay.is_none() {
-                view::status(Status::Downloading);
-                overlay = Some(view::show(Overlay::DownloadWeights));
-            }
-            log::info!("Downloading {} from Hugging Face...", role.file());
-            download(client, &url, &path, size, true).await?;
-            if let Some(want) = info["sha256"].as_str().filter(|want| !want.is_empty()) {
-                let got = tokio::task::spawn_blocking({
-                    let path = path.clone();
-                    move || sha256(&path)
-                })
-                .await??;
-                if got != want.to_lowercase() {
-                    fs::remove_file(&path).ok();
-                    return Err(format!(
-                        "{} SHA-256 mismatch: expected {want}, got {got}",
-                        role.file()
+            let target = cache.join(blob_name(
+                role,
+                Some(&diff.row.target_sha256),
+                Some(size),
+                revision,
+            ));
+            let cached = if is_cached(&target, Some(size)) {
+                file_sha256(&target).await? == diff.row.target_sha256
+            } else {
+                false
+            };
+            if cached {
+                hits += 1;
+                log::info!(
+                    "{} checkpoint patch target is cached; using the cached copy",
+                    role.file()
+                );
+            } else {
+                if overlay.is_none() {
+                    view::status(Status::Downloading);
+                    overlay = Some(view::show(Overlay::DownloadWeights));
+                }
+                let CheckpointDiff { base_revision, row } = diff;
+                let base = cache.join(&base_name);
+                if !is_cached(&base, Some(row.size)) {
+                    log::info!("Downloading {} checkpoint base from Hugging Face...", role.file());
+                    download(
+                        client,
+                        &resolve_repo_url(repo, &base_revision, role.file()),
+                        &base,
+                        Some(row.size),
+                        true,
                     )
-                    .into());
+                    .await?;
+                }
+                let stamp = SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_or(0, |time| time.as_nanos());
+                let patch = cache.join(format!(
+                    ".{}-{}-{}.xor.bin",
+                    role.name(),
+                    std::process::id(),
+                    stamp
+                ));
+                log::info!(
+                    "Downloading {} checkpoint patch ({:.1} MB)...",
+                    role.file(),
+                    row.patch_size as f64 / (1 << 20) as f64
+                );
+                if let Err(error) = download(
+                    client,
+                    &resolve_repo_url(repo, revision, role.patch_file()),
+                    &patch,
+                    Some(row.patch_size),
+                    true,
+                )
+                .await
+                {
+                    cleanup_patch(&patch);
+                    return Err(error);
+                }
+                fs::remove_file(&target).ok();
+                let (base_copy, patch_copy, target_copy) =
+                    (base.clone(), patch.clone(), target.clone());
+                let rebuilt = tokio::task::spawn_blocking(move || {
+                    reconstruct_diff(&base_copy, &patch_copy, &target_copy, &row)
+                })
+                .await?;
+                cleanup_patch(&patch);
+                rebuilt?;
+            }
+            write_anchor(cache, role, &target, &base_name)?;
+            target
+        } else {
+            let url = info["url"]
+                .as_str()
+                .map_or_else(|| resolve_url(config, revision, role), str::to_owned);
+            let (id, head_size) = identity(&direct, &url).await;
+            let positive = |size: &u64| *size > 0;
+            let size = match info["size"]
+                .as_u64()
+                .filter(positive)
+                .or(head_size.filter(positive))
+            {
+                Some(size) => Some(size),
+                None => content_length(client, &url).await,
+            };
+            let path = cache.join(blob_name(role, id.as_deref(), size, revision));
+            if is_cached(&path, size) {
+                hits += 1;
+                log::info!(
+                    "{} unchanged on Hugging Face: using the cached copy",
+                    role.file()
+                );
+            } else {
+                if overlay.is_none() {
+                    view::status(Status::Downloading);
+                    overlay = Some(view::show(Overlay::DownloadWeights));
+                }
+                log::info!("Downloading {} from Hugging Face...", role.file());
+                download(client, &url, &path, size, true).await?;
+                if let Some(want) = info["sha256"].as_str().filter(|want| !want.is_empty()) {
+                    let got = tokio::task::spawn_blocking({
+                        let path = path.clone();
+                        move || sha256(&path)
+                    })
+                    .await??;
+                    if got != want.to_lowercase() {
+                        fs::remove_file(&path).ok();
+                        return Err(format!(
+                            "{} SHA-256 mismatch: expected {want}, got {got}",
+                            role.file()
+                        )
+                        .into());
+                    }
                 }
             }
-        }
+            path
+        };
         // The newest file of a role is the one pruning keeps.
         File::options()
             .write(true)
@@ -290,6 +506,112 @@ pub async fn from_hf(
     remove_parts(cache);
     prune(cache);
     Ok(start)
+}
+
+async fn file_sha256(path: &Path) -> Result<String> {
+    let path = path.to_path_buf();
+    Ok(tokio::task::spawn_blocking(move || sha256(&path)).await??)
+}
+
+fn cleanup_patch(path: &Path) {
+    fs::remove_file(path).ok();
+    for suffix in [".part", ".lock"] {
+        fs::remove_file(with_suffix(path, suffix)).ok();
+    }
+}
+
+fn write_anchor(cache: &Path, role: Role, target: &Path, base_name: &str) -> Result<()> {
+    let Some(target_name) = target.file_name().and_then(|name| name.to_str()) else {
+        return Ok(());
+    };
+    let anchor = cache.join(format!("{}.anchor", role.name()));
+    let content = format!("{target_name}\n{base_name}\n");
+    fs::write(anchor, content)?;
+    Ok(())
+}
+
+fn reconstruct_diff(base: &Path, patch: &Path, dest: &Path, row: &DiffRow) -> Result<()> {
+    if fs::metadata(base)?.len() != row.size || fs::metadata(patch)?.len() != row.patch_size {
+        return Err("Checkpoint diff size mismatch".into());
+    }
+    let parent = dest.parent().ok_or("checkpoint target has no parent folder")?;
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |time| time.as_nanos());
+    let scratch = parent.join(format!(".rebuild-{}-{stamp}", std::process::id()));
+    fs::create_dir(&scratch)?;
+    let staged = scratch.join("weights");
+    let result = (|| -> Result<()> {
+        let mut source = BufReader::with_capacity(1 << 20, File::open(base)?);
+        let mut delta = BufReader::with_capacity(1 << 20, File::open(patch)?);
+        let mut output = io::BufWriter::with_capacity(
+            1 << 20,
+            File::options()
+                .write(true)
+                .create_new(true)
+                .open(&staged)?,
+        );
+        let (mut old_hash, mut new_hash, mut patch_hash) =
+            (Sha256::new(), Sha256::new(), Sha256::new());
+        let mut before = vec![0u8; DIFF_BLOCK];
+        for offset in (0..row.size).step_by(DIFF_BLOCK) {
+            let count = (row.size - offset).min(DIFF_BLOCK as u64) as usize;
+            let bytes = &mut before[..count];
+            source.read_exact(bytes)?;
+            old_hash.update(&*bytes);
+            let mut header = [0u8; 4];
+            delta.read_exact(&mut header)?;
+            let length = u32::from_le_bytes(header) as usize;
+            if length == 0 || length > DIFF_BLOCK + 1024 {
+                return Err("Invalid checkpoint frame".into());
+            }
+            let mut part = vec![0u8; length];
+            delta.read_exact(&mut part)?;
+            let mut diff = vec![0u8; count + 1];
+            let mut decoder = Decompress::new(true);
+            let status = decoder
+                .decompress(&part, &mut diff, FlushDecompress::Finish)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            if status != ZlibStatus::StreamEnd
+                || decoder.total_in() as usize != length
+                || decoder.total_out() as usize != count
+            {
+                return Err("Invalid checkpoint block".into());
+            }
+            for (byte, xor) in bytes.iter_mut().zip(&diff[..count]) {
+                *byte ^= *xor;
+            }
+            new_hash.update(&*bytes);
+            patch_hash.update(header);
+            patch_hash.update(&part);
+            output.write_all(bytes)?;
+        }
+        output.flush()?;
+        let mut trailing = [0u8; 1];
+        if source.read(&mut trailing)? != 0 || delta.read(&mut trailing)? != 0 {
+            return Err("Checkpoint diff has trailing bytes".into());
+        }
+        let hex = |hash: Sha256| {
+            hash.finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        if hex(old_hash) != row.base_sha256
+            || hex(new_hash) != row.target_sha256
+            || hex(patch_hash) != row.patch_sha256
+        {
+            return Err("Checkpoint diff verification failed".into());
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        fs::remove_dir_all(&scratch).ok();
+        return Err(error);
+    }
+    fs::rename(&staged, dest)?;
+    fs::remove_dir_all(&scratch).ok();
+    Ok(())
 }
 
 /// Downloads the model repo's newest files into `cache`, so that a task whose weights are on
@@ -321,12 +643,12 @@ pub async fn prefetch(client: &Client, cache: &Path, config: &ModelConfig) -> Re
     Ok(())
 }
 
+fn resolve_repo_url(repo: &str, revision: &str, filename: &str) -> String {
+    format!("https://huggingface.co/{repo}/resolve/{revision}/{filename}")
+}
+
 fn resolve_url(config: &ModelConfig, revision: &str, role: Role) -> String {
-    format!(
-        "https://huggingface.co/{}/resolve/{revision}/{}",
-        model_repo(config),
-        role.file()
-    )
+    resolve_repo_url(model_repo(config), revision, role.file())
 }
 
 /// A file's content id and size from Hugging Face's answer to its address, without following
@@ -598,6 +920,28 @@ pub fn prune(cache: &Path) {
         }
     }
     blobs.sort_by_key(|&(_, _, modified)| Reverse(modified));
+    let mut newest = HashMap::<String, String>::new();
+    let mut anchors = HashMap::<String, String>::new();
+    for (path, ..) in &blobs {
+        let name = file_name(path);
+        let Some((role, _)) = name.split_once("__") else {
+            continue;
+        };
+        if !newest.contains_key(role) {
+            newest.insert(role.to_owned(), name.to_owned());
+        }
+        if !anchors.contains_key(role) {
+            let anchor = cache.join(format!("{role}.anchor"));
+            if let Ok(content) = fs::read_to_string(anchor) {
+                let mut lines = content.lines();
+                if let (Some(target), Some(base)) = (lines.next(), lines.next()) {
+                    if newest.get(role).is_some_and(|current| current == target) {
+                        anchors.insert(role.to_owned(), base.to_owned());
+                    }
+                }
+            }
+        }
+    }
     let mut seen = HashMap::new();
     let mut kept = Vec::new();
     for (path, len, modified) in blobs {
@@ -607,7 +951,11 @@ pub fn prune(cache: &Path) {
             .unwrap_or_default()
             .to_owned();
         let count = seen.entry(role.clone()).or_insert(0);
-        if *count < KEEP_PER_ROLE {
+        if *count < KEEP_PER_ROLE
+            || anchors
+                .get(&role)
+                .is_some_and(|anchor| file_name(&path) == anchor)
+        {
             *count += 1;
             kept.push((path, len, modified));
         } else if fs::remove_file(&path).is_ok() {
@@ -1069,6 +1417,174 @@ mod tests {
                 &config
             ))
             .is_err()
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    fn digest(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    fn frame(before: &[u8], after: &[u8]) -> Vec<u8> {
+        let xor: Vec<u8> = before.iter().zip(after).map(|(a, b)| a ^ b).collect();
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(3));
+        encoder.write_all(&xor).unwrap();
+        let part = encoder.finish().unwrap();
+        let mut frame = (part.len() as u32).to_le_bytes().to_vec();
+        frame.extend(part);
+        frame
+    }
+
+    #[test]
+    fn checkpoint_patches_reconstruct_and_verify() {
+        let size = DIFF_BLOCK * 2 + 1234;
+        let base_bytes: Vec<u8> = (0..size)
+            .map(|i| ((i * 37 + (i >> 8) * 11) % 251) as u8)
+            .collect();
+        let mut target_bytes = base_bytes.clone();
+        for (i, byte) in target_bytes.iter_mut().enumerate() {
+            if i % 997 == 3 {
+                *byte ^= 0x5a;
+            }
+            if i % 4099 == 7 {
+                *byte = byte.wrapping_add((i % 231) as u8);
+            }
+        }
+        let mut patch_bytes = Vec::new();
+        for start in (0..size).step_by(DIFF_BLOCK) {
+            let end = (start + DIFF_BLOCK).min(size);
+            patch_bytes.extend(frame(&base_bytes[start..end], &target_bytes[start..end]));
+        }
+        let dir = scratch("checkpoint-patch");
+        let (base, patch, dest) = (dir.join("base"), dir.join("patch"), dir.join("target"));
+        fs::write(&base, &base_bytes).unwrap();
+        fs::write(&patch, &patch_bytes).unwrap();
+        let row = DiffRow {
+            base_sha256: digest(&base_bytes),
+            target_sha256: digest(&target_bytes),
+            patch_sha256: digest(&patch_bytes),
+            size: size as u64,
+            patch_size: patch_bytes.len() as u64,
+        };
+        reconstruct_diff(&base, &patch, &dest, &row).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), target_bytes);
+        assert_eq!(names(&dir), ["base", "patch", "target"]);
+
+        fs::remove_file(&dest).unwrap();
+        let mut bad = patch_bytes.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 0xff;
+        fs::write(&patch, &bad).unwrap();
+        assert!(reconstruct_diff(&base, &patch, &dest, &row).is_err());
+        assert!(!dest.exists());
+
+        fs::write(&patch, &patch_bytes).unwrap();
+        fs::write(&base, &[base_bytes.as_slice(), &[0]].concat()).unwrap();
+        assert!(reconstruct_diff(&base, &patch, &dest, &row).is_err());
+        assert!(!dest.exists());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn checkpoint_diff_manifests_are_validated() {
+        let base_revision = "a".repeat(40);
+        let revision = "b".repeat(40);
+        let target = "1".repeat(64);
+        let base = "2".repeat(64);
+        let patch = "3".repeat(64);
+        let repo = "CrowdGPT/Crowd-v1.7";
+        let row = json!({
+            "baseSha256": base,
+            "targetSha256": target,
+            "patchSha256": patch,
+            "size": 1000,
+            "patchSize": 100,
+        });
+        let meta = json!({
+            "codec": DIFF_CODEC,
+            "baseRevision": base_revision,
+            "baseStep": 1,
+            "step": 2,
+            "patchOnly": true,
+            "files": {"model": row},
+        });
+        let hf = json!({"repo": repo, "step": 2, "checkpointDiff": meta});
+        let info = json!({"size": 1000, "sha256": target});
+        let diff = parse_diff(&hf, Role::Model, &info, &revision, repo)
+            .unwrap()
+            .unwrap();
+        assert_eq!(diff.base_revision, base_revision);
+        assert_eq!(diff.row.size, 1000);
+        assert_eq!(diff.row.patch_size, 100);
+
+        let mut full = meta.clone();
+        full["patchOnly"] = json!(false);
+        assert!(
+            parse_diff(
+                &json!({"step": 2, "checkpointDiff": full}),
+                Role::Model,
+                &info,
+                &revision,
+                repo
+            )
+            .unwrap()
+            .is_none()
+        );
+        for (path, value) in [
+            ("files.model.patchSize", json!(901)),
+            ("codec", json!("other")),
+            ("baseRevision", json!(revision)),
+            ("files.model.targetSha256", json!("9".repeat(64))),
+        ] {
+            let mut bad = meta.clone();
+            let mut slot = &mut bad;
+            let parts: Vec<&str> = path.split('.').collect();
+            for part in &parts[..parts.len() - 1] {
+                slot = &mut slot[*part];
+            }
+            slot[parts[parts.len() - 1]] = value;
+            assert!(
+                parse_diff(
+                    &json!({"step": 2, "checkpointDiff": bad}),
+                    Role::Model,
+                    &info,
+                    &revision,
+                    repo
+                )
+                .is_err(),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn prune_keeps_current_patch_anchor() {
+        let dir = scratch("anchor-prune");
+        let now = SystemTime::now();
+        let make = |name: &str, minutes_ago: u64| {
+            let file = File::create(dir.join(name)).unwrap();
+            file.set_len(4).unwrap();
+            file.set_modified(now - Duration::from_secs(60 * minutes_ago))
+                .unwrap();
+        };
+        let target = "model__target__4.safetensors";
+        let base = "model__base__4.safetensors";
+        make(target, 5);
+        make(base, 20);
+        make("model__old__4.safetensors", 30);
+        fs::write(dir.join("model.anchor"), format!("{target}\n{base}\n")).unwrap();
+        prune(&dir);
+        assert_eq!(
+            names(&dir),
+            [
+                "model.anchor",
+                "model__base__4.safetensors",
+                "model__target__4.safetensors",
+            ]
         );
         fs::remove_dir_all(&dir).ok();
     }

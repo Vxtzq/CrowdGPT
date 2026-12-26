@@ -9,7 +9,7 @@
 
 use anyhow::Result;
 
-use crate::backend::{Arg, Buf, Device};
+use crate::backend::{Arg, Buf, Device, MetalDnState};
 use crate::v17::V17Config;
 use crate::v17_engine::*;
 
@@ -30,6 +30,9 @@ pub struct DnScratch {
     /// `k_dn_recur_bwd`, CS = 64 and HD = 96 only) instead of five small
     /// launches per chunk. `CROWDGPT_DN_FUSED=0` turns it off.
     pub fused: bool,
+    /// Fused Metal Gated DeltaNet (`gdn_v6`) saved state (fp32, cs=64, hd=96).
+    /// When `Some`, all legacy scratch buffers below are 1-element placeholders.
+    pub(crate) metal: Option<MetalDnState>,
     /// Batched path: gradient of the state after each chunk, `[BH, nchunk, HD, HD]`.
     pub dstates: Buf,
     /// Batched path: chunk-layout gradients `[BH*nchunk, CS]` and `d(k_decay)`.
@@ -117,8 +120,11 @@ impl DnScratch {
     /// holds every chunk at once (~0.5 GiB more at T=2048, ~1 GiB at T=4096
     /// with the default config); if that does not fit, fall back to the
     /// streamed path, which keeps one chunk.
-    pub fn new(dev: &Device, cfg: &V17Config, b: usize, t: usize) -> Result<Self> {
+    pub fn new(dev: &Device, cfg: &V17Config, b: usize, t: usize, bf16: bool) -> Result<Self> {
         let cs = cfg.deltanet_chunk.min(t.max(1)).max(16);
+        if dev.has_metal_deltanet(cs, cfg.head_dim, t, cfg.rms_eps, bf16) {
+            return Self::build_metal(dev, cfg, b, t);
+        }
         let want_batched = t.is_multiple_of(cs) && !crate::env_flag("CROWDGPT_DN_STREAMED");
         if !want_batched {
             return Self::build(dev, cfg, b, t, false);
@@ -130,6 +136,104 @@ impl DnScratch {
                 Self::build(dev, cfg, b, t, false)
             }
         }
+    }
+
+    fn build_metal(dev: &Device, cfg: &V17Config, b: usize, t: usize) -> Result<Self> {
+        let nh = cfg.n_heads;
+        let hd = cfg.head_dim;
+        let cs = cfg.deltanet_chunk.min(t.max(1)).max(16);
+        let nchunk = t / cs;
+        let bh = b * nh;
+        let nt_h = bh * t * hd;
+        let nt_hh = b * t * nh;
+        let metal = Some(MetalDnState::new(dev, b, nh, t)?);
+        let p = dev.alloc(1)?;
+        Ok(Self {
+            aligned: true,
+            fused: true,
+            metal,
+            dstates: p.clone(),
+            dgcum: p.clone(),
+            dbt: p.clone(),
+            dkdec: p.clone(),
+            b,
+            nh,
+            t,
+            hd,
+            cs,
+            nchunk,
+            bh,
+            nt_h,
+            nt_hh,
+            qn: p.clone(),
+            kn: p.clone(),
+            v: p.clone(),
+            g_raw: p.clone(),
+            o_raw: p.clone(),
+            gout: p.clone(),
+            o_norm_val: p.clone(),
+            o_rstd: p.clone(),
+            qnorm: p.clone(),
+            q_raw: p.clone(),
+            k_raw: p.clone(),
+            knorm: p.clone(),
+            alpha_raw: p.clone(),
+            beta_raw: p.clone(),
+            q: p.clone(),
+            k: p.clone(),
+            vc: p.clone(),
+            la: p.clone(),
+            bt: p.clone(),
+            gcum: p.clone(),
+            decs: p.clone(),
+            decc: p.clone(),
+            flag: p.clone(),
+            kk: p.clone(),
+            a: p.clone(),
+            ainv: p.clone(),
+            rhsw: p.clone(),
+            rhsu: p.clone(),
+            wm: p.clone(),
+            um: p.clone(),
+            uadj: p.clone(),
+            qkc: p.clone(),
+            qs: p.clone(),
+            kdec: p.clone(),
+            cdec: p.clone(),
+            states: p.clone(),
+            dS: p.clone(),
+            dO: p.clone(),
+            duadj: p.clone(),
+            dqkc: p.clone(),
+            dqs: p.clone(),
+            dW: p.clone(),
+            dU: p.clone(),
+            dAinv: p.clone(),
+            dA: p.clone(),
+            dkk: p.clone(),
+            drhsw: p.clone(),
+            drhsu: p.clone(),
+            dq_c: p.clone(),
+            dk_c: p.clone(),
+            dv_c: p.clone(),
+            tmp_v1: p.clone(),
+            tmp_st: p.clone(),
+            tmp_st2: p.clone(),
+            tmp_m1: p.clone(),
+            tmp_m2: p.clone(),
+            kd_exp: p.clone(),
+            kd_flag: p.clone(),
+            cdec_grad: p.clone(),
+            dq_hm: p.clone(),
+            dk_hm: p.clone(),
+            dv_hm: p.clone(),
+            dg_hm: p.clone(),
+            d_out: p.clone(),
+            dout_eff: p.clone(),
+            d_oraw: p.clone(),
+            la_tok: p.clone(),
+            bt_tok: p,
+        })
     }
 
     fn build(dev: &Device, cfg: &V17Config, b: usize, t: usize, aligned: bool) -> Result<Self> {
@@ -162,6 +266,7 @@ impl DnScratch {
                 && dev.has_kernel("k_dn_recur_bwd")
                 && (std::env::var_os("CROWDGPT_DN_FUSED").is_none()
                     || crate::env_flag("CROWDGPT_DN_FUSED")),
+            metal: None,
             dstates: dev.alloc(if aligned { st * nchunk } else { 1 })?,
             dgcum: dev.alloc(if aligned { rows } else { 1 })?,
             dbt: dev.alloc(if aligned { rows } else { 1 })?,
@@ -699,6 +804,12 @@ pub fn dn_forward(
     tmp_hm: &Buf,
     bf16: bool,
 ) -> Result<()> {
+    if !bf16 && let Some(mst) = s.metal.as_ref() {
+        return dev.metal_deltanet_fwd(
+            q_flat, k_flat, v_flat, g_flat, alpha_flat, beta_flat, o_norm_w, out_flat, mst, s.b,
+            s.t, s.nh,
+        );
+    }
     let rows_hd = s.bh * s.t;
     let _ = tmp_hm;
     // Layout, L2 norm, SiLU and the output norm and gate: fused passes on
@@ -842,6 +953,23 @@ pub fn dn_backward(
     d_onorm_w: &Buf,
     bf16: bool,
 ) -> Result<()> {
+    if !bf16 && let Some(mst) = s.metal.as_ref() {
+        return dev.metal_deltanet_bwd(
+            d_out_flat,
+            o_norm_w,
+            dq_flat,
+            dk_flat,
+            dv_flat,
+            dg_flat,
+            d_alpha_flat,
+            d_beta_flat,
+            d_onorm_w,
+            mst,
+            s.b,
+            s.t,
+            s.nh,
+        );
+    }
     let bh = s.bh;
     let nh = s.nh;
     let hd = s.hd;

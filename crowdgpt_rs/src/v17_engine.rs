@@ -477,7 +477,7 @@ pub(crate) fn gqa_v_prep(
     dev: &Device,
     raw: &Buf,
     mix: &Buf,
-    v_exp: &Buf,
+    v_exp: Option<&Buf>,
     pre: Option<&Buf>,
     v0_out: Option<&Buf>,
     src: &Buf,
@@ -495,7 +495,7 @@ pub(crate) fn gqa_v_prep(
         &[
             Arg::buf(raw),
             Arg::buf(mix),
-            Arg::buf(v_exp),
+            opt_buf(v_exp),
             opt_buf(pre),
             opt_buf(v0_out),
             Arg::buf(src),
@@ -576,6 +576,7 @@ pub struct V17Scratch {
     pub v_exp: Buf,
     pub o: Buf,
     pub o_flat: Buf,
+    pub lse: Buf,
     pub x1: Buf,
     pub u1: Buf,
     pub u2: Buf,
@@ -626,6 +627,8 @@ impl V17Scratch {
         // bf16 linear_bwd keeps the rounded weight and its dW side by side: 2 * n * k.
         let tmp_w_len = (cfg.vocab.clamp(1, 8192) * d).max(2 * mlp * d);
         let staging = |n: usize| dev.alloc(if bf16 { n } else { 1 });
+        let flash = dev.has_flash_attn_gqa(hd, t, bf16);
+        let non_flash = |n: usize| dev.alloc(if flash { 1 } else { n });
         Ok(Self {
             ln_a: dev.alloc(nt * d)?,
             ln_b: dev.alloc(nt * d)?,
@@ -634,16 +637,17 @@ impl V17Scratch {
             q: dev.alloc(nt * qd)?,
             k: dev.alloc(nt * kvd)?,
             v: dev.alloc(nt * kvd)?,
-            k_exp: dev.alloc(nt * qd)?,
-            v_exp: dev.alloc(nt * qd)?,
-            o: dev.alloc(nt * qd)?,
+            k_exp: non_flash(nt * qd)?,
+            v_exp: non_flash(nt * qd)?,
+            o: non_flash(nt * qd)?,
             o_flat: dev.alloc(nt * qd)?,
+            lse: dev.alloc(if flash { bh * t } else { 1 })?,
             x1: dev.alloc(nt * d)?,
             u1: dev.alloc(nt * mlp)?,
             u2: dev.alloc(nt * mlp)?,
             z: dev.alloc(nt * mlp)?,
-            scores: dev.alloc(bh * 256 * t)?,
-            dp: dev.alloc(bh * 256 * t)?,
+            scores: non_flash(bh * 256 * t)?,
+            dp: non_flash(bh * 256 * t)?,
             dq: dev.alloc(nt * qd)?,
             dk_exp: dev.alloc(nt * qd)?,
             t1: dev.alloc(nt * qd)?,
@@ -1247,6 +1251,13 @@ pub(crate) fn k_reduce_heads_hm(
     )
 }
 
+/// Attention output (and logsumexp for FlashAttention) kept by a GQA block's
+/// forward so its backward skips recomputing attention.
+pub(crate) struct AttnKeep {
+    pub(crate) o_flat: Buf,
+    pub(crate) lse: Option<Buf>,
+}
+
 /// Forward of one GQA block. Returns v_raw if `return_v` (stored in `v0_out`),
 /// otherwise writes into scratch. Leaves the post-MLP output in `x_out`.
 #[allow(clippy::too_many_arguments)]
@@ -1265,10 +1276,11 @@ pub(crate) fn gqa_block_forward(
     film_m: Option<&Buf>,
     v0_in: Option<&Buf>,
     v0_out: Option<&Buf>,
-    o_keep: Option<&Buf>,
+    o_keep: Option<&AttnKeep>,
     act: Option<&ActKeep>,
 ) -> Result<()> {
     let fr = fused_round(dev, bf16);
+    let flash = dev.has_flash_attn_gqa(cfg.head_dim, t, bf16);
     let nt = b * t;
     let d = cfg.dim;
     let nh = cfg.n_heads;
@@ -1365,7 +1377,7 @@ pub(crate) fn gqa_block_forward(
         gqa_qk_prep(
             dev,
             &sc.k,
-            Some(&sc.k_exp),
+            (!flash).then_some(&sc.k_exp),
             act.map(|a| &a.proj[1]),
             &rstd_k,
             &sc.t1,
@@ -1403,7 +1415,7 @@ pub(crate) fn gqa_block_forward(
             dev,
             &sc.v,
             &sc.dv_mix,
-            &sc.v_exp,
+            (!flash).then_some(&sc.v_exp),
             act.map(|a| &a.proj[2]),
             v0_out,
             &sc.t1,
@@ -1470,16 +1482,23 @@ pub(crate) fn gqa_block_forward(
         } else {
             k_copy(dev, &sc.dv_mix, &sc.v, nt * kvd)?;
         }
-        expand_kv_hm(dev, &sc.k_exp, &sc.k, b, t, nkv, nh, hd, cfg.n_rep())?;
-        expand_kv_hm(dev, &sc.v_exp, &sc.dv_mix, b, t, nkv, nh, hd, cfg.n_rep())?;
+        if !flash {
+            expand_kv_hm(dev, &sc.k_exp, &sc.k, b, t, nkv, nh, hd, cfg.n_rep())?;
+            expand_kv_hm(dev, &sc.v_exp, &sc.dv_mix, b, t, nkv, nh, hd, cfg.n_rep())?;
+        }
     }
-    attention_forward(
-        dev, &sc.q, &sc.k_exp, &sc.v_exp, &sc.o, &sc.scores, b, t, nh, hd, bf16,
-    )?;
-    // With `o_keep` the attention output also stays for this block's backward,
-    // which then skips recomputing the attention.
-    let o_flat = o_keep.cloned().unwrap_or_else(|| sc.o_flat.clone());
-    heads_to_flat(dev, &o_flat, &sc.o, b, t, nh, hd, bf16)?;
+    // With `o_keep` the attention output (and lse for FlashAttention) stays for
+    // this block's backward, which then skips recomputing the attention.
+    let o_flat = o_keep.map_or_else(|| sc.o_flat.clone(), |k| k.o_flat.clone());
+    if flash {
+        let lse = o_keep.and_then(|k| k.lse.as_ref()).unwrap_or(&sc.lse);
+        dev.flash_attn_gqa_fwd(&sc.q, &sc.k, &sc.dv_mix, &o_flat, lse, b, t, nh, nkv, hd)?;
+    } else {
+        attention_forward(
+            dev, &sc.q, &sc.k_exp, &sc.v_exp, &sc.o, &sc.scores, b, t, nh, hd, bf16,
+        )?;
+        heads_to_flat(dev, &o_flat, &sc.o, b, t, nh, hd, bf16)?;
+    }
     // With kept activations x1 and the MLP projections are written where
     // the backward reads them.
     let x1 = act.map_or_else(|| sc.x1.clone(), |a| a.x1.clone());
@@ -1737,10 +1756,15 @@ pub struct V17Engine {
     pub offs: V17Offsets,
     pub w_gpu: Buf,
     pub w_host: Vec<f32>,
+    /// True when `w_gpu` was updated by the GPU optimizer and `w_host` has not
+    /// been copied back yet (see [`V17Engine::sync_w_host`]).
+    w_host_dirty: bool,
     pub g_gpu: Buf,
     pub g_host: Vec<f32>,
     pub m_host: Option<Vec<f32>>,
     pub v_host: Option<Vec<f32>>,
+    pub m_gpu: Option<Buf>,
+    pub v_gpu: Option<Buf>,
     pub opt_t: u64,
     pub lr: f32,
     pub eng_lr: f32,
@@ -1810,7 +1834,7 @@ pub struct V17Engine {
     /// Per effective layer: the attention output its forward keeps for its
     /// backward (GQA layers, as many as free memory allows; see
     /// `plan_attn_keep`). None: the backward recomputes the attention.
-    attn_keep: Vec<Option<Buf>>,
+    attn_keep: Vec<Option<AttnKeep>>,
     attn_keep_planned: bool,
     /// How far the first micro-step took the allocator's live bytes above
     /// what it held at the end (its scratch at the peak), when the backend
@@ -2058,7 +2082,7 @@ impl V17Engine {
         let nt = batch * seq;
         let d = cfg.dim;
         let sc = V17Scratch::new(&dev, &cfg, batch, seq, precision == Precision::Bf16)?;
-        let dn = crate::dn::DnScratch::new(&dev, &cfg, batch, seq)?;
+        let dn = crate::dn::DnScratch::new(&dev, &cfg, batch, seq, precision == Precision::Bf16)?;
         let n_eff = cfg.effective_layers();
         let mut ckpt = Vec::with_capacity(n_eff + 1);
         for _ in 0..=n_eff {
@@ -2104,10 +2128,13 @@ impl V17Engine {
             offs,
             w_gpu,
             w_host,
+            w_host_dirty: false,
             g_gpu,
             g_host: Vec::new(),
             m_host: None,
             v_host: None,
+            m_gpu: None,
+            v_gpu: None,
             opt_t: 0,
             lr: 1e-4,
             eng_lr: 1e-4,
@@ -2801,10 +2828,11 @@ fn gqa_block_backward(
     dv0_add: Option<&Buf>,
     d_vres_alpha_accum: Option<&Buf>,
     dv_raw_extra: Option<&Buf>,
-    o_keep: Option<&Buf>,
+    o_keep: Option<&AttnKeep>,
     act: Option<&ActKeep>,
 ) -> Result<()> {
     let fr = fused_round(dev, bf16);
+    let flash = dev.has_flash_attn_gqa(cfg.head_dim, t, bf16);
     let nt = b * t;
     let d = cfg.dim;
     let nh = cfg.n_heads;
@@ -2912,7 +2940,7 @@ fn gqa_block_backward(
         gqa_qk_prep(
             dev,
             &sc.k,
-            Some(&sc.k_exp),
+            (!flash).then_some(&sc.k_exp),
             Some(&k_pre_rope),
             &rstd_k,
             &k_src,
@@ -2950,7 +2978,7 @@ fn gqa_block_backward(
             dev,
             &sc.v,
             &sc.dv_mix,
-            &sc.v_exp,
+            (!flash).then_some(&sc.v_exp),
             None,
             None,
             &v_src,
@@ -3069,20 +3097,37 @@ fn gqa_block_backward(
         } else {
             k_copy(dev, &sc.dv_mix, &sc.v, nt * kvd)?;
         }
-        expand_kv_hm(dev, &sc.k_exp, &sc.k, b, t, nkv, nh, hd, cfg.n_rep())?;
-        expand_kv_hm(dev, &sc.v_exp, &sc.dv_mix, b, t, nkv, nh, hd, cfg.n_rep())?;
-    }
-    // The attention output, kept by the forward or recomputed (the attention
-    // backward recomputes the probabilities itself and needs only q, k, v).
-    let o_flat = match o_keep {
-        Some(o) => o.clone(),
-        None => {
-            attention_forward(
-                dev, &sc.q, &sc.k_exp, &sc.v_exp, &sc.o, &sc.scores, b, t, nh, hd, bf16,
-            )?;
-            heads_to_flat(dev, &sc.o_flat, &sc.o, b, t, nh, hd, bf16)?;
-            sc.o_flat.clone()
+        if !flash {
+            expand_kv_hm(dev, &sc.k_exp, &sc.k, b, t, nkv, nh, hd, cfg.n_rep())?;
+            expand_kv_hm(dev, &sc.v_exp, &sc.dv_mix, b, t, nkv, nh, hd, cfg.n_rep())?;
         }
+    }
+    // The attention output (and lse for FlashAttention), kept by the forward or recomputed.
+    let (o_flat, lse_buf) = if flash {
+        match o_keep {
+            Some(AttnKeep {
+                o_flat,
+                lse: Some(lse),
+            }) => (o_flat.clone(), Some(lse.clone())),
+            _ => {
+                dev.flash_attn_gqa_fwd(
+                    &sc.q, &sc.k, &sc.dv_mix, &sc.o_flat, &sc.lse, b, t, nh, nkv, hd,
+                )?;
+                (sc.o_flat.clone(), Some(sc.lse.clone()))
+            }
+        }
+    } else {
+        let o_flat = match o_keep {
+            Some(k) => k.o_flat.clone(),
+            None => {
+                attention_forward(
+                    dev, &sc.q, &sc.k_exp, &sc.v_exp, &sc.o, &sc.scores, b, t, nh, hd, bf16,
+                )?;
+                heads_to_flat(dev, &sc.o_flat, &sc.o, b, t, nh, hd, bf16)?;
+                sc.o_flat.clone()
+            }
+        };
+        (o_flat, None)
     };
 
     // ---- MLP backward ----
@@ -3280,23 +3325,41 @@ fn gqa_block_backward(
         false,
         true,
     )?;
-    // convert d_o_flat [nt, nh*hd] -> head-major o gradient
-    let d_o = dev.alloc_uninit(nt * qd)?;
-    flat_to_heads(dev, &d_o, &d_o_flat, b, t, nh, hd)?;
-
     // ---- attention backward ----
     let dq_out = dev.alloc_uninit(nt * qd)?;
-    let dk_exp = dev.alloc_uninit(nt * qd)?;
-    let dv_exp = dev.alloc_uninit(nt * qd)?;
-    attention_backward(
-        dev, &sc.q, &sc.k_exp, &sc.v_exp, &d_o, &dq_out, &dk_exp, &dv_exp, &sc.scores, &sc.dp, b,
-        t, nh, hd, bf16,
-    )?;
-    // dk_exp/dv_exp are [B, nh*T, hd] head-major for all query heads; reduce to kv heads.
     let dk_red = dev.alloc_uninit(nt * kvd)?;
     let dv_red = dev.alloc_uninit(nt * kvd)?;
-    k_reduce_heads_hm(dev, &dk_red, &dk_exp, b, t, nkv, nh, hd, cfg.n_rep(), bf16)?;
-    k_reduce_heads_hm(dev, &dv_red, &dv_exp, b, t, nkv, nh, hd, cfg.n_rep(), bf16)?;
+    if flash {
+        dev.flash_attn_gqa_bwd(
+            &sc.q,
+            &sc.k,
+            &sc.dv_mix,
+            &o_flat,
+            lse_buf.as_ref().unwrap(),
+            &d_o_flat,
+            &dq_out,
+            &dk_red,
+            &dv_red,
+            b,
+            t,
+            nh,
+            nkv,
+            hd,
+        )?;
+    } else {
+        // convert d_o_flat [nt, nh*hd] -> head-major o gradient
+        let d_o = dev.alloc_uninit(nt * qd)?;
+        flat_to_heads(dev, &d_o, &d_o_flat, b, t, nh, hd)?;
+        let dk_exp = dev.alloc_uninit(nt * qd)?;
+        let dv_exp = dev.alloc_uninit(nt * qd)?;
+        attention_backward(
+            dev, &sc.q, &sc.k_exp, &sc.v_exp, &d_o, &dq_out, &dk_exp, &dv_exp, &sc.scores, &sc.dp,
+            b, t, nh, hd, bf16,
+        )?;
+        // dk_exp/dv_exp are [B, nh*T, hd] head-major for all query heads; reduce to kv heads.
+        k_reduce_heads_hm(dev, &dk_red, &dk_exp, b, t, nkv, nh, hd, cfg.n_rep(), bf16)?;
+        k_reduce_heads_hm(dev, &dv_red, &dv_exp, b, t, nkv, nh, hd, cfg.n_rep(), bf16)?;
+    }
 
     // ---- q: inverse RoPE -> qk-norm backward -> q_proj ----
     let dq_hm = dev.alloc_uninit(nt * qd)?;
@@ -4101,6 +4164,21 @@ fn head_forward_backward(
     let max_rows = chunk_tok.min(nt);
     let nc = nt.div_ceil(chunk_tok);
     let mut y_chunk_host = vec![0i32; max_rows];
+    // Contiguous chunked-K BMM + fused online-softmax CE/Z-loss head (Metal fp32):
+    // stores logits as [S, rows, KS] (KS=4096) instead of strided [rows, V] so
+    // dX and dW read contiguous 4096-col slices with one batched GEMM each.
+    const BMM_KS: usize = 4096;
+    let use_bmm_head = !bf16
+        && vocab >= BMM_KS
+        && vocab.is_multiple_of(BMM_KS)
+        && dev.has_kernel("k_bmm_ce_z_grad")
+        && dev.has_kernel("k_sum_batch_f4");
+    let bmm_s = vocab / BMM_KS;
+    let dx_part_buf = if use_bmm_head {
+        Some(dev.alloc_uninit(bmm_s * max_rows * d)?)
+    } else {
+        None
+    };
     for ci in 0..nc {
         let start = ci * chunk_tok;
         let rows = chunk_tok.min(nt - start);
@@ -4124,6 +4202,113 @@ fn head_forward_backward(
         let yv = sc.y_chunk.slice(0..rows);
         dev.memcpy_htod_i32(&y_chunk_host[..rows], &yv)?;
         let logv_full = sc.logits.slice(0..rows * vocab);
+        if use_bmm_head {
+            // logits3[S, rows, KS] = xv[rows, D] @ wte[S, KS, D]^T
+            dev.bgemm_ld(
+                bmm_s,
+                false,
+                true,
+                rows,
+                BMM_KS,
+                d,
+                1.0,
+                &xv,
+                d,
+                0,
+                wte,
+                d,
+                BMM_KS * d,
+                0.0,
+                &logv_full,
+                BMM_KS,
+                rows * BMM_KS,
+            )?;
+            dev.launch(
+                "k_bmm_ce_z_grad",
+                (rows as u32, 1, 1),
+                (256, 1, 1),
+                &[
+                    Arg::buf(&logv_full),
+                    Arg::buf(&yv),
+                    i32a(rows as i32),
+                    i32a(bmm_s as i32),
+                    i32a(BMM_KS as i32),
+                    Arg::F32(scale),
+                    Arg::F32(z_weight),
+                    Arg::buf(&sc.loss_val.slice(0..1)),
+                    Arg::buf(&sc.loss_val.slice(1..2)),
+                ],
+            )?;
+            let dxv = sc.dx_chunk.slice(0..rows * d);
+            let dxp = dx_part_buf.as_ref().unwrap().slice(0..bmm_s * rows * d);
+            // dx_part[S, rows, D] = grad3[S, rows, KS] @ wte[S, KS, D]
+            dev.bgemm_ld(
+                bmm_s,
+                false,
+                false,
+                rows,
+                d,
+                BMM_KS,
+                1.0,
+                &logv_full,
+                BMM_KS,
+                rows * BMM_KS,
+                wte,
+                d,
+                BMM_KS * d,
+                0.0,
+                &dxp,
+                d,
+                rows * d,
+            )?;
+            let rd = rows * d;
+            dev.launch(
+                "k_sum_batch_f4",
+                (grid_for(rd.div_ceil(4)), 1, 1),
+                (256, 1, 1),
+                &[
+                    Arg::buf(&dxv),
+                    Arg::buf(&dxp),
+                    i32a(bmm_s as i32),
+                    Arg::I64(rd as i64),
+                ],
+            )?;
+            dev.launch(
+                "k_unpack_rows",
+                (rows as u32, 1, 1),
+                (256, 1, 1),
+                &[
+                    Arg::buf(dxe),
+                    Arg::buf(&dxv),
+                    i32a(1),
+                    i32a(nt as i32),
+                    i32a(d as i32),
+                    i32a(start as i32),
+                    i32a(rows as i32),
+                ],
+            )?;
+            // g_wte[S, KS, D] += grad3[S, rows, KS]^T @ xv[rows, D]
+            dev.bgemm_ld(
+                bmm_s,
+                true,
+                false,
+                BMM_KS,
+                d,
+                rows,
+                1.0,
+                &logv_full,
+                BMM_KS,
+                rows * BMM_KS,
+                &xv,
+                d,
+                0,
+                1.0,
+                g_wte,
+                d,
+                BMM_KS * d,
+            )?;
+            continue;
+        }
         // Native bf16 GEMM: operands are rounded while being packed.
         let native = bf16 && dev.native_bf16_gemm();
         // The chunk's hidden rows feed 2 GEMMs per vocab slice: convert once.
@@ -5132,22 +5317,37 @@ impl V17Engine {
             None => free,
         }
         .saturating_sub(margin_mb << 20);
+        let n = self.w_host.len() as u64 * 4;
+        let gpu_adam = self.gpu.unified_memory()
+            && self.gpu.has_kernel("k_adamw_f32")
+            && self.gpu.has_kernel("k_emb_row_mean")
+            && self.gpu.has_kernel("k_emb_center")
+            && !crate::env_flag("CROWDGPT_CPU_ADAMW");
+        let pending_gpu = if gpu_adam {
+            (usize::from(self.m_gpu.is_none()) + usize::from(self.v_gpu.is_none())) as u64 * n
+        } else {
+            0
+        };
         if self.gpu.unified_memory() {
-            let n = self.w_host.len() as u64 * 4;
-            let pending = [
-                self.g_host.is_empty(),
-                self.m_host.is_none(),
-                self.v_host.is_none(),
-            ];
-            budget = budget.saturating_sub(pending.iter().filter(|&&p| p).count() as u64 * n);
+            let pending = if gpu_adam {
+                pending_gpu
+            } else {
+                (usize::from(self.g_host.is_empty())
+                    + usize::from(self.m_host.is_none())
+                    + usize::from(self.v_host.is_none())) as u64
+                    * n
+            };
+            budget = budget.saturating_sub(pending);
         }
         if let Some(cap) = self.mem_cap {
             // What this process holds: the allocator's high-water mark, or
-            // else everything in use on the device.
+            // else everything in use on the device, plus any GPU optimizer
+            // state the first window end has yet to allocate.
             let used = self
                 .gpu
                 .peak_reserved_bytes()
-                .unwrap_or(total.saturating_sub(free));
+                .unwrap_or(total.saturating_sub(free))
+                .saturating_add(pending_gpu);
             budget = budget.min(cap.saturating_sub(used));
         }
         budget
@@ -5178,23 +5378,41 @@ impl V17Engine {
         }
         let exit_base = cfg.num_entry + cfg.num_core * cfg.num_loops;
         gqa.extend(exit_base..exit_base + cfg.num_exit);
+        let flash =
+            self.gpu
+                .has_flash_attn_gqa(cfg.head_dim, self.seq, self.precision == Precision::Bf16);
         let len = self.nt * cfg.q_dim();
-        let per = (len * 4) as u64;
+        let lse_len = if flash {
+            self.batch * cfg.n_heads * self.seq
+        } else {
+            0
+        };
+        let per = ((len + lse_len) * 4) as u64;
         let n = if mode == "all" {
             gqa.len()
         } else {
             (self.plan_budget() / per).min(gqa.len() as u64) as usize
         };
-        self.attn_keep = vec![None; n_eff];
+        self.attn_keep = (0..n_eff).map(|_| None).collect();
         let mut kept = 0usize;
         for &li in gqa.iter().take(n) {
-            match self.gpu.alloc_uninit(len) {
-                Ok(buf) => {
-                    self.attn_keep[li] = Some(buf);
-                    kept += 1;
-                }
+            let o_buf = match self.gpu.alloc_uninit(len) {
+                Ok(buf) => buf,
                 Err(_) => break,
-            }
+            };
+            let lse_buf = if flash {
+                match self.gpu.alloc_uninit(lse_len) {
+                    Ok(buf) => Some(buf),
+                    Err(_) => break,
+                }
+            } else {
+                None
+            };
+            self.attn_keep[li] = Some(AttnKeep {
+                o_flat: o_buf,
+                lse: lse_buf,
+            });
+            kept += 1;
         }
         if crate::env_flag("CROWDGPT_ATTN_KEEP_LOG") {
             eprintln!(
@@ -5477,7 +5695,15 @@ impl V17Engine {
             ("q", &sc.q, nt * cfg.q_dim()),
             ("k", &sc.k, nt * cfg.kv_dim()),
             ("v", &sc.dv_mix, nt * cfg.kv_dim()),
-            ("o", &sc.o, nt * cfg.q_dim()),
+            (
+                "o",
+                if sc.o.len() == nt * cfg.q_dim() {
+                    &sc.o
+                } else {
+                    &sc.o_flat
+                },
+                nt * cfg.q_dim(),
+            ),
             ("x1", &sc.x1, nt * d),
             ("out", &out, nt * d),
         ] {
@@ -5519,6 +5745,16 @@ impl V17Engine {
 // ---------------------------------------------------------------------------
 
 impl V17Engine {
+    /// Ensure `self.w_host` reflects the latest GPU weights (needed before delta
+    /// export or host inspection when the GPU AdamW path is active).
+    pub fn sync_w_host(&mut self) -> Result<()> {
+        if self.w_host_dirty {
+            self.gpu.copy_dtoh(&self.w_gpu, &mut self.w_host)?;
+            self.w_host_dirty = false;
+        }
+        Ok(())
+    }
+
     /// Ends an accumulation window. `accum_count < accum_target` rescales the
     /// partial window to a full-window mean first. Returns
     /// `(seconds, pre-clip grad norm, finite)`; a non-finite window is skipped.
@@ -5564,19 +5800,14 @@ impl V17Engine {
                 .engram_grads
                 .values()
                 .all(|g| g.iter().all(|v| v.is_finite()));
+        let gpu_adam = dev.unified_memory()
+            && dev.has_kernel("k_adamw_f32")
+            && dev.has_kernel("k_emb_row_mean")
+            && dev.has_kernel("k_emb_center")
+            && !crate::env_flag("CROWDGPT_CPU_ADAMW");
+        let mut grads_zeroed = false;
         if finite {
             let coef = (1.0f32 / (norm + 1e-6)).min(1.0);
-            if coef < 1.0 {
-                k_scale(&dev, &self.g_gpu, total, coef)?;
-            }
-            if self.g_host.len() != total {
-                self.g_host = vec![0f32; total];
-            }
-            dev.copy_dtoh(&self.g_gpu, &mut self.g_host)?;
-            if self.m_host.is_none() {
-                self.m_host = Some(vec![0f32; total]);
-                self.v_host = Some(vec![0f32; total]);
-            }
             let t = self.opt_t + 1;
             let warm = if self.warmup_steps > 0 {
                 ((self.opt_t + 1) as f64 / self.warmup_steps as f64).min(1.0) as f32
@@ -5587,66 +5818,181 @@ impl V17Engine {
             let eng_lr = self.eng_lr * warm;
             let d = self.cfg.dim;
             let emb = self.offs.embed;
-            let m0 = if self.emb_beta < 1.0 {
-                Some(row_mean(&self.w_host[emb.off..emb.off + emb.len], d))
-            } else {
-                None
-            };
-            {
-                let (b1, b2) = (BASE_BETA1, BASE_BETA2);
-                let bc1 = 1.0 - b1.powf(t as f32);
-                let bc2 = 1.0 - b2.powf(t as f32);
-                let step_size = lr / bc1;
-                let inv_bc2_sqrt = 1.0 / bc2.sqrt();
-                let w = &mut self.w_host;
-                let m = self.m_host.as_mut().unwrap();
-                let v = self.v_host.as_mut().unwrap();
-                let g = &self.g_host;
-                for &(p, wd) in &self.offs.all {
-                    let r = p.off..p.off + p.len;
+            let (b1, b2) = (BASE_BETA1, BASE_BETA2);
+            let bc1 = 1.0 - b1.powf(t as f32);
+            let bc2 = 1.0 - b2.powf(t as f32);
+            let step_size = lr / bc1;
+            let inv_bc2_sqrt = 1.0 / bc2.sqrt();
+
+            if gpu_adam {
+                if self.m_gpu.is_none() {
+                    self.m_gpu = Some(dev.alloc(total)?);
+                    self.v_gpu = Some(dev.alloc(total)?);
+                }
+                let emb_rows = emb.len / d;
+                let emb_m0 = if self.emb_beta < 1.0 {
+                    let m0 = dev.alloc_uninit(d)?;
+                    let wte = self.w_gpu.slice(emb.off..emb.off + emb.len);
+                    dev.launch(
+                        "k_emb_row_mean",
+                        (d as u32, 1, 1),
+                        (256, 1, 1),
+                        &[
+                            Arg::buf(&m0),
+                            Arg::buf(&wte),
+                            i32a(emb_rows as i32),
+                            i32a(d as i32),
+                        ],
+                    )?;
+                    Some(m0)
+                } else {
+                    None
+                };
+
+                // Merge contiguous same-wd spans from `offs.all` so AdamW runs in ~80 launches.
+                let m_gpu = self.m_gpu.as_ref().unwrap();
+                let v_gpu = self.v_gpu.as_ref().unwrap();
+                let mut i = 0usize;
+                let all = &self.offs.all;
+                let mut covered = 0usize;
+                while i < all.len() {
+                    let start_off = all[i].0.off;
+                    let wd = all[i].1;
+                    let mut end_off = start_off + all[i].0.len;
+                    i += 1;
+                    while i < all.len() && all[i].1 == wd && all[i].0.off == end_off {
+                        end_off += all[i].0.len;
+                        i += 1;
+                    }
+                    let span_len = end_off - start_off;
+                    covered += span_len;
                     let decay = 1.0 - lr * if wd { BASE_WD } else { 0.0 };
-                    let upd = |ws: &mut [f32], ms: &mut [f32], vs: &mut [f32], gs: &[f32]| {
-                        for i in 0..ws.len() {
-                            let gv = gs[i];
-                            let mv = b1 * ms[i] + (1.0 - b1) * gv;
-                            let vv = b2 * vs[i] + (1.0 - b2) * gv * gv;
-                            ms[i] = mv;
-                            vs[i] = vv;
-                            let denom = vv.sqrt() * inv_bc2_sqrt + BASE_EPS;
-                            ws[i] = ws[i] * decay - step_size * (mv / denom);
+                    let ws = self.w_gpu.slice(start_off..end_off);
+                    let ms = m_gpu.slice(start_off..end_off);
+                    let vs = v_gpu.slice(start_off..end_off);
+                    let gs = self.g_gpu.slice(start_off..end_off);
+                    dev.launch(
+                        "k_adamw_f32",
+                        (grid_for(span_len), 1, 1),
+                        (256, 1, 1),
+                        &[
+                            Arg::buf(&ws),
+                            Arg::buf(&ms),
+                            Arg::buf(&vs),
+                            Arg::buf(&gs),
+                            Arg::I64(span_len as i64),
+                            Arg::F32(coef),
+                            Arg::F32(b1),
+                            Arg::F32(1.0 - b1),
+                            Arg::F32(b2),
+                            Arg::F32(1.0 - b2),
+                            Arg::F32(decay),
+                            Arg::F32(step_size),
+                            Arg::F32(inv_bc2_sqrt),
+                            Arg::F32(BASE_EPS),
+                        ],
+                    )?;
+                }
+                grads_zeroed = covered == total;
+
+                if let Some(m0) = emb_m0 {
+                    let m1 = dev.alloc_uninit(d)?;
+                    let wte = self.w_gpu.slice(emb.off..emb.off + emb.len);
+                    dev.launch(
+                        "k_emb_row_mean",
+                        (d as u32, 1, 1),
+                        (256, 1, 1),
+                        &[
+                            Arg::buf(&m1),
+                            Arg::buf(&wte),
+                            i32a(emb_rows as i32),
+                            i32a(d as i32),
+                        ],
+                    )?;
+                    dev.launch(
+                        "k_emb_center",
+                        (grid_for(emb.len), 1, 1),
+                        (256, 1, 1),
+                        &[
+                            Arg::buf(&wte),
+                            Arg::buf(&m0),
+                            Arg::buf(&m1),
+                            i32a(emb_rows as i32),
+                            i32a(d as i32),
+                            Arg::F32(1.0 - self.emb_beta),
+                        ],
+                    )?;
+                }
+                self.w_host_dirty = true;
+            } else {
+                if coef < 1.0 {
+                    k_scale(&dev, &self.g_gpu, total, coef)?;
+                }
+                if self.g_host.len() != total {
+                    self.g_host = vec![0f32; total];
+                }
+                dev.copy_dtoh(&self.g_gpu, &mut self.g_host)?;
+                if self.m_host.is_none() {
+                    self.m_host = Some(vec![0f32; total]);
+                    self.v_host = Some(vec![0f32; total]);
+                }
+                let m0 = if self.emb_beta < 1.0 {
+                    Some(row_mean(&self.w_host[emb.off..emb.off + emb.len], d))
+                } else {
+                    None
+                };
+                {
+                    let w = &mut self.w_host;
+                    let m = self.m_host.as_mut().unwrap();
+                    let v = self.v_host.as_mut().unwrap();
+                    let g = &self.g_host;
+                    for &(p, wd) in &self.offs.all {
+                        let r = p.off..p.off + p.len;
+                        let decay = 1.0 - lr * if wd { BASE_WD } else { 0.0 };
+                        let upd = |ws: &mut [f32], ms: &mut [f32], vs: &mut [f32], gs: &[f32]| {
+                            for i in 0..ws.len() {
+                                let gv = gs[i];
+                                let mv = b1 * ms[i] + (1.0 - b1) * gv;
+                                let vv = b2 * vs[i] + (1.0 - b2) * gv * gv;
+                                ms[i] = mv;
+                                vs[i] = vv;
+                                let denom = vv.sqrt() * inv_bc2_sqrt + BASE_EPS;
+                                ws[i] = ws[i] * decay - step_size * (mv / denom);
+                            }
+                        };
+                        const CH: usize = 16384;
+                        let (ws, ms, vs, gs) = (
+                            &mut w[r.clone()],
+                            &mut m[r.clone()],
+                            &mut v[r.clone()],
+                            &g[r],
+                        );
+                        if ws.len() >= 2 * CH {
+                            ws.par_chunks_mut(CH)
+                                .zip(ms.par_chunks_mut(CH))
+                                .zip(vs.par_chunks_mut(CH))
+                                .zip(gs.par_chunks(CH))
+                                .for_each(|(((a, b), c), e)| upd(a, b, c, e));
+                        } else {
+                            upd(ws, ms, vs, gs);
                         }
-                    };
-                    const CH: usize = 16384;
-                    let (ws, ms, vs, gs) = (
-                        &mut w[r.clone()],
-                        &mut m[r.clone()],
-                        &mut v[r.clone()],
-                        &g[r],
-                    );
-                    if ws.len() >= 2 * CH {
-                        ws.par_chunks_mut(CH)
-                            .zip(ms.par_chunks_mut(CH))
-                            .zip(vs.par_chunks_mut(CH))
-                            .zip(gs.par_chunks(CH))
-                            .for_each(|(((a, b), c), e)| upd(a, b, c, e));
-                    } else {
-                        upd(ws, ms, vs, gs);
                     }
                 }
+                if let Some(m0) = m0 {
+                    let wte = &mut self.w_host[emb.off..emb.off + emb.len];
+                    let m1 = row_mean(wte, d);
+                    let f = (1.0 - self.emb_beta) as f64;
+                    let dm: Vec<f32> = (0..d).map(|j| ((m1[j] - m0[j]) * f) as f32).collect();
+                    wte.par_chunks_mut(d).for_each(|row| {
+                        for j in 0..d {
+                            row[j] -= dm[j];
+                        }
+                    });
+                }
+                let wv = self.w_gpu.slice(0..total);
+                dev.memcpy_htod(&self.w_host[..], &wv)?;
+                self.w_host_dirty = false;
             }
-            if let Some(m0) = m0 {
-                let wte = &mut self.w_host[emb.off..emb.off + emb.len];
-                let m1 = row_mean(wte, d);
-                let f = (1.0 - self.emb_beta) as f64;
-                let dm: Vec<f32> = (0..d).map(|j| ((m1[j] - m0[j]) * f) as f32).collect();
-                wte.par_chunks_mut(d).for_each(|row| {
-                    for j in 0..d {
-                        row[j] -= dm[j];
-                    }
-                });
-            }
-            let wv = self.w_gpu.slice(0..total);
-            dev.memcpy_htod(&self.w_host[..], &wv)?;
             for c in &self.w_bf16 {
                 c.stale();
             }
@@ -5667,7 +6013,9 @@ impl V17Engine {
             self.opt_t = t;
         }
         self.engram_grads.clear();
-        k_zero(&dev, &self.g_gpu, total)?;
+        if !grads_zeroed {
+            k_zero(&dev, &self.g_gpu, total)?;
+        }
         dev.sync()?;
         Ok((start.elapsed().as_secs_f64(), norm, finite))
     }
