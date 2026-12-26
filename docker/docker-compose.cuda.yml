@@ -3,10 +3,10 @@ services:
     image: crowdgpt:cuda
     build:
       args:
-        BASE_IMAGE: "${BASE_IMAGE:-pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime}"
+        BASE_IMAGE: "${BASE_IMAGE:-pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime}"
         BACKEND: cuda
         TORCH_INDEX: ""
-        TORCH_SPEC: "torch==2.6.0"
+        TORCH_SPEC: "torch==2.14.1"
         INSTALL_BITSANDBYTES: "1"
     environment:
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-all}"

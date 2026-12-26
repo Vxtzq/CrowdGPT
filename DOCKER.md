@@ -443,9 +443,9 @@ Set these in `.env` or in your shell:
 ## 9. Troubleshooting
 
 - **NVIDIA Blackwell (RTX 50-series) `ArchIncompatible` (`sm_120`):**
-  Build with a CUDA 12.8+ PyTorch image:
+  Build with the CUDA 13.0 PyTorch 2.14.1 image:
   ```bash
-  BASE_IMAGE=pytorch/pytorch:2.7.0-cuda12.8-cudnn9-runtime ./docker/run.sh cuda build
+  BASE_IMAGE=pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime ./docker/run.sh cuda build
   ```
 - **NVIDIA host without `nvidia-container-toolkit`:**
   `./docker/run.sh` automatically falls back to `docker/docker-compose.cuda-noruntime.yml` when `nvidia-container-toolkit` is not detected. You can also force it explicitly with `CROWDGPT_CUDA_NORUNTIME=1 ./docker/run.sh cuda up -d`.
