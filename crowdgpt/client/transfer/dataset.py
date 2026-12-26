@@ -159,4 +159,4 @@ class StreamingShardDataset:
             s = self._cohort_windows(p, bs) * self.tps
         else: rng = np.random.RandomState(seed); s = rng.randint(0, self.n, size=bs) * self.tps
         inp = np.stack([self.data[x:x + self.tps - 1] for x in s]); tgt = np.stack([self.data[x + 1:x + self.tps] for x in s])
-        return torch.tensor(inp.astype(np.int64, copy=False), dtype=torch.long), torch.tensor(tgt.astype(np.int64, copy=False), dtype=torch.long)
+        return torch.from_numpy(inp.astype(np.int64, copy=False)), torch.from_numpy(tgt.astype(np.int64, copy=False))

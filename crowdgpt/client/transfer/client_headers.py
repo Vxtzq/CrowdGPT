@@ -51,6 +51,8 @@ def _hardware_headers(force_mode=None):
         "X-Client-Optim-Can-Fp32": "1" if can_fp32 else "0",
         "X-Client-Optim-Can-8bit": "1" if can_8bit else "0",
         "X-Client-Engram":    "1" if config.ENGRAM_ACTIVE else "0",
+        "X-Client-Checkpoint-Diff": (
+            "xor-zlib-v1" if config.USE_HF_WEIGHTS and os.getenv("CROWDGPT_CHECKPOINT_DIFF", "1") != "0" else ""),
         # Tells the coordinator this client can ship a sparse base block. A deployment that
         # requires sparse refuses clients that do not advertise it, at /fl/task time, rather
         # than after a 1.3 GB upload it would throw away.

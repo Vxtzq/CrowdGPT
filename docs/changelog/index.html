@@ -29,13 +29,29 @@
 <div class="rel-panel" id="client">
 <section class="rel rel-next" aria-labelledby="next">
 <h2 id="next"><span class="rel-num">Next version</span><span class="rel-badge upcoming">Not released yet</span><a class="anchor" href="#next" aria-label="Link to version Next version">#</a></h2>
+<h3 class="rel-kind">Fixed</h3>
+<ul><li>The dashboard now records and displays the coordinator’s pool discard reason, distinguishing round-end closures, coordinator memory shortages, and solo check failures from cross-check mismatches (<a href="https://github.com/Vxtzq/CrowdGPT/pull/517">517</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-57">
+<h2 id="v4-57"><span class="rel-num">4.57</span><time datetime="2026-12-26">26 December 2026</time><span class="rel-badge">Latest</span><a class="anchor" href="#v4-57" aria-label="Link to version 4.57">#</a></h2>
+<h3 class="rel-kind">New</h3>
+<ul><li>Solo sparse training tasks now carry the error-feedback residual across rounds with step-gap decay, while paired cross-checks pause it cleanly so peers stay aligned. Set <code>CROWDGPT_SOLO_ERROR_FEEDBACK=0</code> to disable it (<a href="https://github.com/Vxtzq/CrowdGPT/pull/487">487</a>).</li><li>The app’s leaderboard now shows the power-user shield beside the name of every power user, just like the website (<a href="https://github.com/Vxtzq/CrowdGPT/pull/508">508</a>).</li><li>Persist inner AdamW optimiser state on disk across consecutive solo tasks so warm-started solo runs skip redundant learning-rate warmup while paired cross-check tasks remain cold-started (<a href="https://github.com/Vxtzq/CrowdGPT/pull/519">519</a>).</li></ul>
+<h3 class="rel-kind">Changed</h3>
+<ul><li>Training Crowd-v1.7 on Apple Silicon with <code>crowdgpt-rs</code> is now roughly twice as fast, with fused Metal kernels for matrix multiplications, attention, Gated DeltaNet, and the on-GPU AdamW step. Each accumulation window finishes much sooner and uses less unified memory (<a href="https://github.com/Vxtzq/CrowdGPT/pull/509">509</a>).</li><li>Reused a single persistent worker thread for desktop UI event updates instead of spawning a new thread for each call, while still retiring timed-out workers (<a href="https://github.com/Vxtzq/CrowdGPT/pull/515">515</a>).</li><li>Reduced token batch preparation time from 38 to 23 microseconds for two sequences of 2,048 tokens in a local CPU benchmark. Direct delta uploads now stream from disk, cutting peak Python memory from 80 MiB to 0.2 MiB and upload time from 199 to 143 milliseconds for an 80 MiB file over localhost. The dashboard redraws the Network panel only while its tab is open (<a href="https://github.com/Vxtzq/CrowdGPT/pull/520">520</a>).</li><li>Release 4.57.</li></ul>
+<h3 class="rel-kind">Fixed</h3>
+<ul><li>Prevented Hugging Face cache pruning from failing if a cached file is removed or locked concurrently (<a href="https://github.com/Vxtzq/CrowdGPT/pull/510">510</a>).</li><li>Validated SPK2 sparse delta headers before allocating decode buffers and sized them to the exact entry count (<a href="https://github.com/Vxtzq/CrowdGPT/pull/511">511</a>).</li><li>Made --doctor probe the configured model-data endpoint, avoid inline GPU bitsandbytes probes in the parent process, and restore global device state afterwards (<a href="https://github.com/Vxtzq/CrowdGPT/pull/512">512</a>).</li><li>Staged Docker entrypoint client updates into temporary files before replacing existing files, committing client.py last so failed copies do not leave a broken installation (<a href="https://github.com/Vxtzq/CrowdGPT/pull/513">513</a>).</li><li>Made chunked upload retry and rate-limit waits interruptible when stopping the client, and logged the clamped wait duration on HTTP 429 responses (<a href="https://github.com/Vxtzq/CrowdGPT/pull/514">514</a>).</li><li>Apple Silicon MPS now caps its automatic placement budget against live available memory and refreshes it before each round, so busy Macs checkpoint a few extra blocks instead of thrashing macOS swap (<a href="https://github.com/Vxtzq/CrowdGPT/pull/518">518</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-56">
+<h2 id="v4-56"><span class="rel-num">4.56</span><time datetime="2026-12-26">26 December 2026</time><a class="anchor" href="#v4-56" aria-label="Link to version 4.56">#</a></h2>
 <h3 class="rel-kind">New</h3>
 <ul><li>Native crashes are now recorded in crash.log alongside client.log, and unhandled Python exceptions from main and background threads are logged with secrets redacted. Desktop window closes and exits are also logged so silent crashes can be distinguished from normal exits (<a href="https://github.com/Vxtzq/CrowdGPT/pull/482">482</a>).</li></ul>
+<h3 class="rel-kind">Changed</h3>
+<ul><li>When a Crowd-v1.7 server offers checkpoint patches, the client can reuse cached weights and verify the reconstructed files before training (<a href="https://github.com/Vxtzq/CrowdGPT/pull/504">504</a>).</li><li>Docker: move CUDA and CPU images to PyTorch 2.14.1.</li><li>Release 4.56.</li></ul>
 <h3 class="rel-kind">Fixed</h3>
 <ul><li>Manual updates now re-check for active training or dependency repairs after waiting for an upload, failed repair thread startups release the repair lock, and stopping training cancels any pending automatic restart (<a href="https://github.com/Vxtzq/CrowdGPT/pull/484">484</a>).</li></ul>
 </section>
 <section class="rel" aria-labelledby="v4-55">
-<h2 id="v4-55"><span class="rel-num">4.55</span><time datetime="2026-12-25">25 December 2026</time><span class="rel-badge">Latest</span><a class="anchor" href="#v4-55" aria-label="Link to version 4.55">#</a></h2>
+<h2 id="v4-55"><span class="rel-num">4.55</span><time datetime="2026-12-25">25 December 2026</time><a class="anchor" href="#v4-55" aria-label="Link to version 4.55">#</a></h2>
 <h3 class="rel-kind">Changed</h3>
 <ul><li>Fresh installations with NVIDIA GPUs of compute capability 8.0 or newer and driver 580 or newer now use the cu130 PyTorch wheel index on Windows and Linux. Existing installations and older or mixed-GPU setups stay on cu124 (<a href="https://github.com/Vxtzq/CrowdGPT/pull/481">481</a>).</li><li>Crowd-v1.7’s Apple Silicon memory planner now accounts for the activations saved by the Metal Gated DeltaNet and lean SwiGLU kernels. Macs with 24-64 GB of unified memory checkpoint fewer layers automatically, allowing 48 GB and 64 GB machines to train faster without sacrificing memory headroom (<a href="https://github.com/Vxtzq/CrowdGPT/pull/499">499</a>).</li></ul>
 <h3 class="rel-kind">Fixed</h3>
@@ -593,8 +609,39 @@
 </div>
 <div class="rel-panel" id="server">
 <p class="rel-intro">Versions of the CrowdGPT server, the coordinator every client talks to. The numbers lead to the change on GitHub.</p>
+<section class="rel" aria-labelledby="server-v3-29">
+<h2 id="server-v3-29"><span class="rel-num">3.29</span><time datetime="2026-12-26">26 December 2026</time><span class="rel-badge">Latest</span><a class="anchor" href="#server-v3-29" aria-label="Link to version 3.29">#</a></h2>
+<h3 class="rel-kind">Changed</h3>
+<ul><li>Refusal counting, country lookup, proposal creation and object, delta and chunk uploads now move their blocking disk, lock, GeoIP and SQLite work off the event loop, so one slow request does not stall the others (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/169">169</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="server-v3-28">
+<h2 id="server-v3-28"><span class="rel-num">3.28</span><time datetime="2026-12-26">26 December 2026</time><a class="anchor" href="#server-v3-28" aria-label="Link to version 3.28">#</a></h2>
+<h3 class="rel-kind">Changed</h3>
+<ul><li>The test suite runs much faster and with far less memory, and CI now compiles every Python file in the repository (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/170">170</a>).</li></ul>
+<h3 class="rel-kind">Fixed</h3>
+<ul><li>Adaptive replication can no longer crash a reader while its reference file grows, reads its settings and state under their locks, and resets its reference when the weights are swapped outside a normal round, such as after a rollback or a restore (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/168">168</a>).</li><li>Subnet bans have their own lock, old declaration cache entries are cleaned up, and the Krum stream, receipts and object store check their indexes, inputs and paths (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/171">171</a>).</li></ul>
+<h3 class="rel-kind">Security</h3>
+<ul><li>State files are written atomically through their own temporary files, and the public log salt and the object secret are created readable by the server alone (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/171">171</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="server-v3-27">
+<h2 id="server-v3-27"><span class="rel-num">3.27</span><time datetime="2026-12-26">26 December 2026</time><a class="anchor" href="#server-v3-27" aria-label="Link to version 3.27">#</a></h2>
+<h3 class="rel-kind">Fixed</h3>
+<ul><li>Adaptive replication’s solo norm envelope now scales expected step norms by linear learning-rate warmup and pool target learning rate, stopping slow GPUs running short tasks under <code>targetWarmupSteps</code> from being falsely rejected (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/172">172</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="server-v3-26">
+<h2 id="server-v3-26"><span class="rel-num">3.26</span><time datetime="2026-12-26">26 December 2026</time><a class="anchor" href="#server-v3-26" aria-label="Link to version 3.26">#</a></h2>
+<h3 class="rel-kind">New</h3>
+<ul><li>Operators can offer lossless v1.7 checkpoint patches to returning clients. An optional mode publishes only patches between full uploads and requires clients with patch support. Both modes are off by default (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/163">163</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="server-v3-25">
+<h2 id="server-v3-25"><span class="rel-num">3.25</span><time datetime="2026-12-25">25 December 2026</time><a class="anchor" href="#server-v3-25" aria-label="Link to version 3.25">#</a></h2>
+<h3 class="rel-kind">New</h3>
+<ul><li>An admin can tune adaptive replication while the server runs, for example lowering the spot-check floor a step at a time or putting it straight back to 100%, and the setting is kept across restarts (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/166">166</a>).</li></ul>
+<h3 class="rel-kind">Changed</h3>
+<ul><li>Adaptive replication pairs every task by default again, so accounts with a good record are only checked less often once an admin lowers the floor (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/166">166</a>).</li></ul>
+</section>
 <section class="rel" aria-labelledby="server-v3-24">
-<h2 id="server-v3-24"><span class="rel-num">3.24</span><time datetime="2026-12-25">25 December 2026</time><span class="rel-badge">Latest</span><a class="anchor" href="#server-v3-24" aria-label="Link to version 3.24">#</a></h2>
+<h2 id="server-v3-24"><span class="rel-num">3.24</span><time datetime="2026-12-25">25 December 2026</time><a class="anchor" href="#server-v3-24" aria-label="Link to version 3.24">#</a></h2>
 <h3 class="rel-kind">New</h3>
 <ul><li>Accounts with a long record of passed cross-checks are paired less often, down to a spot check on 10% of their tasks by default, and their solo tasks get cheap CPU checks. Existing accounts start with credit for the verified work they already did, and anonymous clients are always paired (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/160">160</a>).</li></ul>
 <h3 class="rel-kind">Changed</h3>
@@ -738,7 +785,7 @@
 </div>
 <!-- /changelog:versions -->
 <nav class="next" aria-label="Next and previous page"><a href="../docs/public-data/index.html" rel="prev"><span>Previous</span>Public data</a><a href="../docs/glossary/index.html" rel="next"><span>Next</span>Glossary</a></nav><p class="edit">Something wrong? <a href="https://github.com/Vxtzq/CrowdGPT/issues" target="_blank" rel="noopener">Report it on GitHub</a>.</p></article><nav class="toc" aria-label="Versions"><h2>Versions</h2><ul><!-- changelog:toc -->
-<li><a href="#next">Next version</a></li><li><a href="#v4-55">4.55, 25 Dec</a></li><li><a href="#v4-54">4.54, 25 Dec</a></li><li><a href="#v4-53">4.53, 25 Dec</a></li><li><a href="#v4-52">4.52, 25 Dec</a></li><li><a href="#v4-51">4.51, 24 Dec</a></li><li><a href="#v4-50">4.50, 23 Dec</a></li><li><a href="#v4-49">4.49, 22 Dec</a></li><li><a href="#v4-48">4.48, 22 Dec</a></li><li class="rel-toc-head">Older</li><li><a href="#v4-47">4.0 – 4.47 <span class="rel-toc-count">(47)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head rel-toc-label">Server</li><li class="rel-toc-server"><a href="#server-v3-24">3.24, 25 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-23">3.23, 24 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-22">3.22, 24 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-21">3.21, 24 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-20">3.20, 23 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-19">3.19, 23 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-18">3.18, 23 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-17">3.17, 23 Dec</a></li><li class="rel-toc-server rel-toc-head">Older</li><li class="rel-toc-server"><a href="#server-v3-16">3.0 – 3.16 <span class="rel-toc-count">(17)</span></a></li>
+<li><a href="#next">Next version</a></li><li><a href="#v4-57">4.57, 26 Dec</a></li><li><a href="#v4-56">4.56, 26 Dec</a></li><li><a href="#v4-55">4.55, 25 Dec</a></li><li><a href="#v4-54">4.54, 25 Dec</a></li><li><a href="#v4-53">4.53, 25 Dec</a></li><li><a href="#v4-52">4.52, 25 Dec</a></li><li><a href="#v4-51">4.51, 24 Dec</a></li><li><a href="#v4-50">4.50, 23 Dec</a></li><li class="rel-toc-head">Older</li><li><a href="#v4-49">4.0 – 4.49 <span class="rel-toc-count">(49)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head rel-toc-label">Server</li><li class="rel-toc-server"><a href="#server-v3-29">3.29, 26 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-28">3.28, 26 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-27">3.27, 26 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-26">3.26, 26 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-25">3.25, 25 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-24">3.24, 25 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-23">3.23, 24 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-22">3.22, 24 Dec</a></li><li class="rel-toc-server rel-toc-head">Older</li><li class="rel-toc-server"><a href="#server-v3-21">3.0 – 3.21 <span class="rel-toc-count">(22)</span></a></li>
 <!-- /changelog:toc --></ul></nav></div></main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../index.html" aria-label="CrowdGPT, home"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>Free software under the GPL&#8209;3.0 licence. This site doesn’t use cookies.</p>
 <fieldset class="theme"><legend>Colours</legend><label><input type="radio" name="theme" value="" checked><span>System</span></label><label><input type="radio" name="theme" value="light"><span>Light</span></label><label><input type="radio" name="theme" value="dark"><span>Dark</span></label></fieldset></div>
@@ -747,6 +794,6 @@
 <nav aria-label="Project"><h2>Project</h2><a href="../roadmap/index.html">Roadmap</a><a href="../changelog/index.html">Changelog</a><a href="../contact/index.html">Contact</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">Client code</a><a href="https://github.com/Vxtzq/CrowdGPT-Server" target="_blank" rel="noopener">Server code</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6" target="_blank" rel="noopener">Model on Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT" target="_blank" rel="noopener">Training text on Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx" target="_blank" rel="noopener">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/" target="_blank" rel="noopener">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="Search"><form method="dialog"><input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-label="Search the docs" aria-controls="hits"><button class="close" value="close">Close</button></form><div id="hits" role="listbox" aria-label="Results"></div><p class="hint" aria-live="polite"></p></dialog>
 
-<script src="../static/site.js?v=46e1e023a995"></script>
+<script src="../static/site.js?v=607486fd7519"></script>
 </body>
 </html>

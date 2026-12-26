@@ -207,6 +207,31 @@ class RoundTripTest(unittest.TestCase):
         idx, val = S2.decode_spk2(block, 4)
         self.assertEqual(idx.tolist(), [1, 3])          # the two largest magnitudes
 
+    def test_decode_handles_m_last_larger_than_m_full(self):
+        """Output buffers must be sized to (n_chunks - 1) * m_full + m_last, not n_chunks * m_full."""
+        import struct
+        chunk, n_chunks, total, m_full, m_last = 16, 2, 32, 2, 6
+        parts = [S2.SPK2_MAGIC + struct.pack("<IIIII", chunk, n_chunks, total, m_full, m_last)]
+        for offs_list, vals in (([0, 3], [1.0, -1.0]), ([1, 2, 4, 5, 8, 9], [1.0, -1.0, 0.5, -0.5, 2.0, -2.0])):
+            codes, cents = S2.quantise_2bit(np.array(vals, dtype=np.float32))
+            parts.append(np.asarray(offs_list, dtype="<u2").tobytes())
+            parts.append(S2.pack_2bit(codes))
+            parts.append(np.asarray(cents, dtype="<f2").tobytes())
+        idx, val = S2.decode_spk2(b"".join(parts), total)
+        self.assertEqual(idx.tolist(), [0, 3, 17, 18, 20, 21, 24, 25])
+        self.assertEqual(val.numel(), 8)
+
+    def test_decode_single_chunk_with_zero_m_full(self):
+        """A valid single-chunk block with m_full=0 only uses m_last."""
+        import struct
+        delta = np.array([0.5, -2.0, 0.0, 1.0], np.float32)
+        block, _ = _write(delta, 0.5)
+        patched = bytearray(block)
+        patched[16:20] = struct.pack("<I", 0)           # m_full = 0; only last chunk exists
+        idx, val = S2.decode_spk2(bytes(patched), 4)
+        self.assertEqual(idx.tolist(), [1, 3])
+        self.assertEqual(val.numel(), 2)
+
     def test_density_matches_the_requested_fraction(self):
         n = 4 * S2.SPK2_CHUNK
         delta = self.rng.normal(0, 1, n).astype(np.float32)
@@ -276,6 +301,14 @@ class MalformedBlockTest(unittest.TestCase):
         bad[16:20] = (S2.SPK2_CHUNK + 1).to_bytes(4, "little")   # m_full, header offset 16
         with self.assertRaises(ValueError):
             S2.decode_spk2(bytes(bad), 5_000)
+
+    def test_huge_declared_entries_on_short_payload_rejected_before_allocation(self):
+        import struct
+        chunk = S2.SPK2_CHUNK
+        total = chunk * 200_000                                  # ~819M params -> would allocate ~9.8 GB
+        hdr = S2.SPK2_MAGIC + struct.pack("<IIIII", chunk, 200_000, total, chunk, chunk)
+        with self.assertRaises(ValueError):
+            S2.decode_spk2(hdr, total)
 
     def test_an_offset_outside_its_chunk(self):
         bad = bytearray(self.block)

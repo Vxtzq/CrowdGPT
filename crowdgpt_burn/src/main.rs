@@ -80,4 +80,7 @@ fn cli_accepts_v17_on_both_training_commands() {
     Cli::command().debug_assert();
     assert!(Cli::try_parse_from(["crowdgpt-burn", "run", "--v17", "--anon"]).is_ok());
     assert!(Cli::try_parse_from(["crowdgpt-burn", "task", "--v17", "saved.json"]).is_ok());
+    assert!(Cli::try_parse_from(["crowdgpt-burn", "run", "--v16", "--anon"]).is_ok());
+    assert!(Cli::try_parse_from(["crowdgpt-burn", "task", "--v16", "saved.json"]).is_ok());
+    assert!(Cli::try_parse_from(["crowdgpt-burn", "run", "--v17", "--v16"]).is_err());
 }

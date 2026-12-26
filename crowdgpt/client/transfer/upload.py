@@ -1,5 +1,5 @@
 """The single background uploader and the upload of one delta file."""
-import gc, io, os, threading, time
+import gc, os, threading, time
 import requests
 
 from crowdgpt.client.core import config, errors
@@ -103,20 +103,18 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
     timing = _upload_timing
     try:
         if delta_size <= config.MAX_DIRECT_UPLOAD_BYTES:
-            r = None
+            direct_headers = {"Content-Type": "application/octet-stream", **h}
+            if meta.get("deltaCodec", "off") != "ngd1":
+                direct_headers["Content-Encoding"] = "gzip"
             for attempt in range(3):
                 try:
-                    with open(delta_path, 'rb') as f: body = f.read()
-                    _hdr = {"Content-Type": "application/octet-stream", **h}
-                    if meta.get("deltaCodec", "off") != "ngd1":
-                        _hdr["Content-Encoding"] = "gzip"
-                    r = requests.post(f"{srv}/fl/submit", headers=_hdr, data=io.BytesIO(body), timeout=600); body = None
+                    with open(delta_path, 'rb') as body:
+                        r = requests.post(f"{srv}/fl/submit", headers=direct_headers, data=body, timeout=600)
                     if r.status_code in (413, 429, 500, 502, 503, 504, 524):
                         r = chunked_upload.chunked_submit_delta(srv, h, delta_path, meta, emit, se)
                     break
                 except errors.UploadUnconfirmed: raise   # it may be in: sending it again would count it twice
                 except Exception as e:
-                    body = None
                     if attempt == 2:
                         emit('log', f"Direct submit failed: {e}; trying chunked upload")
                         r = chunked_upload.chunked_submit_delta(srv, h, delta_path, meta, emit, se)

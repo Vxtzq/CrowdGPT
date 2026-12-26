@@ -32,9 +32,12 @@ const STALE_DELTA: Duration = Duration::from_secs(60 * 60);
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// Enable experimental Crowd v1.7 FP32 training (also CROWDGPT_BURN_V17=1)
-    #[arg(long)]
+    /// Crowd v1.7 FP32 training (default; kept for compatibility, also CROWDGPT_BURN_V17=1)
+    #[arg(long, conflicts_with = "v16")]
     v17: bool,
+    /// Train the legacy Crowd v1.6 task (also CROWDGPT_BURN_V16=1)
+    #[arg(long)]
+    v16: bool,
     /// Coordinator URL
     #[arg(long, default_value = DEFAULT_SERVER)]
     server: String,
@@ -249,6 +252,7 @@ impl Client {
             ("x-client-compiled", "0".into()),
             // Only CUDA reports one; the server infers the rest from the GPU's name.
             ("x-client-compute-cap", String::new()),
+            ("x-client-checkpoint-diff", "xor-zlib-v1".into()),
         ];
         // Measured on this device's finished tasks: absent until the first.
         let measured = self
@@ -691,7 +695,7 @@ async fn start(args: &Args) -> Exit {
     let control = Control::default();
     quit_on_signals(&control);
     open_dashboard(args, &dir, backend, &control);
-    let config = ModelConfig::for_training(args.v17);
+    let config = ModelConfig::for_training(args.v17, args.v16);
     if config.is_v17() {
         coordinator.enable_v17();
         log::warn!(
@@ -808,6 +812,7 @@ mod tests {
         let legacy = c.hardware();
         assert!(!legacy.contains_key("x-client-model-versions"));
         assert!(!legacy.contains_key("x-client-spk3"));
+        assert_eq!(legacy["x-client-checkpoint-diff"], "xor-zlib-v1");
         c.config = ModelConfig::V17;
         let h = c.hardware();
         assert_eq!(h["x-client-backend"], "BURN-CPU");

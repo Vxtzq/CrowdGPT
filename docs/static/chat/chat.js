@@ -8,6 +8,9 @@ const URLS = {
   engram: HF_BASE + 'engram_bf16.safetensors',
   tokenizer: HF_BASE + 'tokenizer.json',
 }
+const HF_API_URL = window.CROWDGPT_CHAT_CHECKPOINT_API || 'https://huggingface.co/api/models/CrowdGPT/Crowd-v1.7?blobs=true'
+const CHECKPOINT_STORAGE_KEY = 'crowdgpt_chat_checkpoint_v1'
+const WEIGHT_CACHE_NAME = 'crowdgpt-weights-v1'
 const MODEL_BYTES = 1322098466
 const ENGRAM_BYTES = 699999232
 const TOKENIZER_BYTES = 4764935
@@ -22,9 +25,12 @@ const STRINGS = {
     webgpu_failed: 'WebGPU failed, switching to WebAssembly…', loading: 'Loading the model…',
     tokenizer: 'Loading tokenizer…', preparing: 'Preparing the model…',
     cached: 'Loading cached weights…', downloading: 'Downloading {label}… {pct}%',
+    newer_available: 'A newer checkpoint is available, want to download it?',
+    download_new: 'Download', use_cached: 'Use cached',
     model_label: 'model weights', engram_label: 'Engram weights',
     webgpu_load: 'Loading model into WebGPU…', wasm_load: 'Loading model into WebAssembly…',
     wasm_memory: 'Preparing WebAssembly memory…', generating: 'Generating… {n} tokens',
+    context: 'Reading conversation… {n}/{total}', context_prompt: 'Reading prompt… {n}/{total}',
     stopped: 'Stopped.', retrying: 'Retrying {label}…',
     load_error: 'Could not load the model: {message}',
     wasm_alloc: 'Could not allocate 2 GB for the WebAssembly fallback. Try a desktop browser with more memory, or use the app.',
@@ -41,9 +47,12 @@ const STRINGS = {
     webgpu_failed: 'WebGPU a échoué, passage à WebAssembly…', loading: 'Chargement du modèle…',
     tokenizer: 'Chargement du tokenizer…', preparing: 'Préparation du modèle…',
     cached: 'Chargement des poids en cache…', downloading: 'Téléchargement de {label}… {pct}%',
+    newer_available: 'Un checkpoint plus récent est disponible, voulez-vous le télécharger ?',
+    download_new: 'Télécharger', use_cached: 'Utiliser le cache',
     model_label: 'poids du modèle', engram_label: 'poids Engram',
     webgpu_load: 'Chargement du modèle dans WebGPU…', wasm_load: 'Chargement du modèle dans WebAssembly…',
     wasm_memory: 'Préparation de la mémoire WebAssembly…', generating: 'Génération… {n} tokens',
+    context: 'Lecture de la conversation… {n}/{total}', context_prompt: 'Lecture du prompt… {n}/{total}',
     stopped: 'Arrêté.', retrying: 'Nouvel essai de {label}…',
     load_error: 'Impossible de charger le modèle : {message}',
     wasm_alloc: 'Impossible d’allouer 2 Go pour le secours WebAssembly. Essayez un navigateur de bureau avec plus de mémoire, ou utilisez l’application.',
@@ -60,9 +69,12 @@ const STRINGS = {
     webgpu_failed: 'WebGPU falló, cambiando a WebAssembly…', loading: 'Cargando el modelo…',
     tokenizer: 'Cargando el tokenizador…', preparing: 'Preparando el modelo…',
     cached: 'Cargando pesos guardados…', downloading: 'Descargando {label}… {pct}%',
+    newer_available: 'Hay un checkpoint más reciente disponible, ¿quieres descargarlo?',
+    download_new: 'Descargar', use_cached: 'Usar caché',
     model_label: 'pesos del modelo', engram_label: 'pesos Engram',
     webgpu_load: 'Cargando el modelo en WebGPU…', wasm_load: 'Cargando el modelo en WebAssembly…',
     wasm_memory: 'Preparando la memoria WebAssembly…', generating: 'Generando… {n} tokens',
+    context: 'Leyendo la conversación… {n}/{total}', context_prompt: 'Leyendo el prompt… {n}/{total}',
     stopped: 'Detenido.', retrying: 'Reintentando {label}…',
     load_error: 'No se pudo cargar el modelo: {message}',
     wasm_alloc: 'No se pudieron asignar 2 GB para el respaldo WebAssembly. Prueba un navegador de escritorio con más memoria o usa la aplicación.',
@@ -79,9 +91,12 @@ const STRINGS = {
     webgpu_failed: 'WebGPU ist fehlgeschlagen, wechsle zu WebAssembly…', loading: 'Modell wird geladen…',
     tokenizer: 'Tokenizer wird geladen…', preparing: 'Modell wird vorbereitet…',
     cached: 'Gespeicherte Gewichte werden geladen…', downloading: '{label} werden geladen… {pct}%',
+    newer_available: 'Ein neuerer Checkpoint ist verfügbar, möchtest du ihn herunterladen?',
+    download_new: 'Herunterladen', use_cached: 'Cache verwenden',
     model_label: 'Modellgewichte', engram_label: 'Engram-Gewichte',
     webgpu_load: 'Modell wird in WebGPU geladen…', wasm_load: 'Modell wird in WebAssembly geladen…',
     wasm_memory: 'WebAssembly-Speicher wird vorbereitet…', generating: 'Erzeuge… {n} Tokens',
+    context: 'Gespräch wird gelesen… {n}/{total}', context_prompt: 'Prompt wird gelesen… {n}/{total}',
     stopped: 'Gestoppt.', retrying: '{label} wird erneut versucht…',
     load_error: 'Das Modell konnte nicht geladen werden: {message}',
     wasm_alloc: 'Für den WebAssembly-Ersatz konnten keine 2 GB Speicher reserviert werden. Versuche einen Desktop-Browser mit mehr Speicher oder nutze die App.',
@@ -98,9 +113,12 @@ const STRINGS = {
     webgpu_failed: 'O WebGPU falhou, a mudar para WebAssembly…', loading: 'A carregar o modelo…',
     tokenizer: 'A carregar o tokenizer…', preparing: 'A preparar o modelo…',
     cached: 'A carregar pesos guardados…', downloading: 'A transferir {label}… {pct}%',
+    newer_available: 'Há um checkpoint mais recente disponível, queres transferi-lo?',
+    download_new: 'Transferir', use_cached: 'Usar cache',
     model_label: 'pesos do modelo', engram_label: 'pesos Engram',
     webgpu_load: 'A carregar o modelo no WebGPU…', wasm_load: 'A carregar o modelo no WebAssembly…',
     wasm_memory: 'A preparar a memória WebAssembly…', generating: 'A gerar… {n} tokens',
+    context: 'A ler a conversa… {n}/{total}', context_prompt: 'A ler o prompt… {n}/{total}',
     stopped: 'Parado.', retrying: 'A tentar {label} novamente…',
     load_error: 'Não foi possível carregar o modelo: {message}',
     wasm_alloc: 'Não foi possível alocar 2 GB para a alternativa WebAssembly. Tenta um navegador de computador com mais memória ou usa a aplicação.',
@@ -117,9 +135,12 @@ const STRINGS = {
     webgpu_failed: 'WebGPU 失败，切换到 WebAssembly…', loading: '正在加载模型…',
     tokenizer: '正在加载分词器…', preparing: '正在准备模型…',
     cached: '正在读取缓存的权重…', downloading: '正在下载{label}… {pct}%',
+    newer_available: '有更新的 checkpoint 可用，要下载吗？',
+    download_new: '下载', use_cached: '使用缓存',
     model_label: '模型权重', engram_label: 'Engram 权重',
     webgpu_load: '正在将模型加载到 WebGPU…', wasm_load: '正在将模型加载到 WebAssembly…',
     wasm_memory: '正在准备 WebAssembly 内存…', generating: '正在生成… {n} 个 token',
+    context: '正在读取对话… {n}/{total}', context_prompt: '正在读取提示词… {n}/{total}',
     stopped: '已停止。', retrying: '正在重试{label}…',
     load_error: '无法加载模型：{message}',
     wasm_alloc: '无法为 WebAssembly 后备分配 2 GB 内存。请尝试内存更大的桌面浏览器，或使用应用。',
@@ -136,9 +157,12 @@ const STRINGS = {
     webgpu_failed: 'WebGPU に失敗したため WebAssembly に切り替えています…', loading: 'モデルを読み込み中…',
     tokenizer: 'トークナイザーを読み込み中…', preparing: 'モデルを準備中…',
     cached: 'キャッシュ済みの重みを読み込み中…', downloading: '{label}をダウンロード中… {pct}%',
+    newer_available: '新しいチェックポイントが利用可能です。ダウンロードしますか？',
+    download_new: 'ダウンロード', use_cached: 'キャッシュを使う',
     model_label: 'モデルの重み', engram_label: 'Engram の重み',
     webgpu_load: 'モデルを WebGPU に読み込み中…', wasm_load: 'モデルを WebAssembly に読み込み中…',
     wasm_memory: 'WebAssembly のメモリを準備中…', generating: '生成中… {n} トークン',
+    context: '会話を読み込み中… {n}/{total}', context_prompt: 'プロンプトを読み込み中… {n}/{total}',
     stopped: '停止しました。', retrying: '{label}を再試行中…',
     load_error: 'モデルを読み込めませんでした：{message}',
     wasm_alloc: 'WebAssembly フォールバック用の 2 GB を確保できませんでした。メモリの多いデスクトップブラウザを使うか、アプリを使ってください。',
@@ -164,6 +188,7 @@ const sendEl = $('#chat-send')
 const stopEl = $('#chat-stop')
 const maxTokensEl = $('#chat-max-tokens')
 const temperatureEl = $('#chat-temperature')
+const thinkingEl = $('#chat-thinking')
 const clearEl = $('#chat-clear')
 const statusEl = $('#chat-status')
 const statusTextEl = $('#chat-status-text')
@@ -256,6 +281,8 @@ function scrollLog(force = false) {
 
 function clearChat() {
   if (state.busy) return
+  state.wasmTurn = null
+  if (state.model?.reset) state.model.reset()
   state.messages = []
   for (const el of logEl.querySelectorAll('.chat-msg')) el.remove()
   showEmpty()
@@ -305,6 +332,85 @@ function parseSafetensorsHeader(bytes) {
     dtype: String(entry.dtype || '').toUpperCase(),
     byteLength: Number(entry.data_offsets[1]) - Number(entry.data_offsets[0]),
   }
+}
+
+async function weightCache() {
+  try {
+    if (typeof caches !== 'undefined' && location.protocol !== 'file:') return await caches.open(WEIGHT_CACHE_NAME)
+  } catch {}
+  return null
+}
+
+async function hasCachedWeights() {
+  const cache = await weightCache()
+  if (!cache) return false
+  try {
+    const [model, engram] = await Promise.all([cache.match(URLS.model), cache.match(URLS.engram)])
+    return !!(model && engram)
+  } catch { return false }
+}
+
+async function clearCachedWeights() {
+  const cache = await weightCache()
+  if (!cache) return
+  try { await Promise.all([cache.delete(URLS.model), cache.delete(URLS.engram)]) } catch {}
+}
+
+function readSavedCheckpoint() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CHECKPOINT_STORAGE_KEY) || 'null')
+    return saved && typeof saved.model === 'string' && typeof saved.engram === 'string' ? saved : null
+  } catch { return null }
+}
+
+function saveCheckpointInfo(info) {
+  try { localStorage.setItem(CHECKPOINT_STORAGE_KEY, JSON.stringify(info)) } catch {}
+}
+
+async function fetchCheckpointInfo(signal) {
+  try {
+    const res = await fetch(HF_API_URL, { cache: 'no-store', signal })
+    if (!res.ok) return null
+    const data = await res.json()
+    const siblings = Array.isArray(data.siblings) ? data.siblings : []
+    const pick = name => siblings.find(s => s && s.rfilename === name)
+    const model = pick('model_bf16.safetensors'), engram = pick('engram_bf16.safetensors')
+    if (!model || !engram) return null
+    const hash = s => (s.lfs && s.lfs.sha256) || s.blobId || ''
+    const info = { model: hash(model), engram: hash(engram) }
+    return info.model && info.engram ? info : null
+  } catch { return null }
+}
+
+async function askNewerCheckpoint(signal) {
+  setStatus(tr('newer_available'), null)
+  const actions = document.createElement('div')
+  actions.className = 'chat-newer-actions'
+  const download = document.createElement('button')
+  download.type = 'button'; download.className = 'press'; download.id = 'chat-newer-download'
+  download.textContent = tr('download_new')
+  const cached = document.createElement('button')
+  cached.type = 'button'; cached.className = 'plain-button'; cached.id = 'chat-newer-cached'
+  cached.textContent = tr('use_cached')
+  actions.append(download, cached)
+  if (statusEl) statusEl.append(actions)
+  return new Promise(resolve => {
+    let finished = false
+    const onAbort = () => finish('abort')
+    const finish = (choice) => {
+      if (finished) return
+      finished = true
+      actions.remove()
+      signal?.removeEventListener('abort', onAbort)
+      resolve(choice)
+    }
+    download.addEventListener('click', () => finish('download'))
+    cached.addEventListener('click', () => finish('cached'))
+    if (signal) {
+      if (signal.aborted) onAbort()
+      else signal.addEventListener('abort', onAbort, { once: true })
+    }
+  })
 }
 
 async function openWeightStream(url, signal) {
@@ -419,13 +525,27 @@ async function createWasmModel(signal, onProgress) {
         common = 0
       }
       let ptr = 0
+      const todo = ids.length - common
+      const showProgress = todo > 20
+      const contextKey = state.prefillKind === 'conversation' ? 'context' : 'context_prompt'
+      let lastUi = 0
       for (let i = common; i < ids.length; i++) {
+        if (state.stopRequested) throw new DOMException('Aborted', 'AbortError')
         ptr = w.step_token(ids[i]) >>> 0
         if (!ptr) throw new Error('The WebAssembly model ran out of context.')
+        if (showProgress) {
+          const now = performance.now()
+          if (now - lastUi > 80 || i === ids.length - 1) {
+            lastUi = now
+            setStatus(tr(contextKey, { n: i - common + 1, total: todo }), null)
+          }
+        }
+        await new Promise(r => setTimeout(r, 0))
       }
       previous = Array.from(ids)
       return new Float32Array(w.memory.buffer, ptr, 65536).slice()
     },
+    processedIds() { return previous.slice() },
     reset() { w.reset_engine(); previous = [] },
   }
 }
@@ -476,6 +596,23 @@ async function ensureModel() {
       const backend = state.detected || (state.detected = await detectBackend())
       setChip(backend)
       setNote(backend === 'webgpu' ? tr('note_webgpu') : tr('note_wasm'))
+      const hadCachedWeights = await hasCachedWeights()
+      const latestCheckpoint = await fetchCheckpointInfo(signal)
+      let useCachedWeights = hadCachedWeights
+      if (hadCachedWeights && latestCheckpoint) {
+        const saved = readSavedCheckpoint()
+        const newer = !saved || saved.model !== latestCheckpoint.model || saved.engram !== latestCheckpoint.engram
+        if (newer) {
+          const choice = await askNewerCheckpoint(signal)
+          if (choice === 'abort') throw new DOMException('Aborted', 'AbortError')
+          if (choice === 'download') {
+            await clearCachedWeights()
+            useCachedWeights = false
+          } else if (choice === 'cached') {
+            saveCheckpointInfo(latestCheckpoint)
+          }
+        }
+      }
       setStatus(tr('tokenizer'), 0)
       if (!window.CrowdGPTWebGPUTokenizer) throw new Error('Tokenizer module missing.')
       const tokenizer = await window.CrowdGPTWebGPUTokenizer.load(URLS.tokenizer)
@@ -515,6 +652,7 @@ async function ensureModel() {
       }
       state.backend = model.kind
       state.model = model
+      if (latestCheckpoint && !useCachedWeights) saveCheckpointInfo(latestCheckpoint)
       setChip(model.kind)
       setStatus('', null)
       return model
@@ -528,7 +666,7 @@ async function ensureModel() {
   return state.loading
 }
 
-function formatChat(messages) {
+function formatChat(messages, thinking = true) {
   let out = '<|begin_of_text|>'
   for (const m of messages) {
     const role = m.role === 'assistant' ? 'assistant' : 'user'
@@ -542,6 +680,7 @@ function formatChat(messages) {
     out += `<|im_start|>${role}\n${content}<|im_end|>\n`
   }
   out += '<|im_start|>assistant\n'
+  if (!thinking) out += '<|think|>\n<|/think|>\n'
   return out
 }
 
@@ -570,14 +709,14 @@ function chosenTemperature() {
   return Math.round(Math.max(0, Math.min(2, t)) * 100) / 100
 }
 
-function promptIds(history, maxNew) {
+function promptIds(history, maxNew, thinking = true) {
   const tok = state.tokenizer
   let start = 0
-  let ids = tok.encodeIds(formatChat(history))
+  let ids = tok.encodeIds(formatChat(history, thinking))
   const limit = Math.max(64, MAX_CONTEXT - maxNew)
   while (ids.length > limit && start + 2 <= history.length - 1) {
     start += 2
-    ids = tok.encodeIds(formatChat(history.slice(start)))
+    ids = tok.encodeIds(formatChat(history.slice(start), thinking))
   }
   if (ids.length > limit) ids = ids.slice(ids.length - Math.max(32, limit))
   return ids
@@ -624,7 +763,23 @@ async function generateReply(assistant, body, history) {
   const model = state.model
   const maxNew = chosenMaxTokens()
   const temperature = chosenTemperature()
-  const ids = promptIds(history, maxNew)
+  const thinking = thinkingEl ? !thinkingEl.checked : true
+  state.prefillKind = history.length > 1 ? 'conversation' : 'prompt'
+  let ids = null
+  const turn = state.wasmTurn
+  if (model.kind === 'wasm' && turn && history.length === turn.history.length + 2 &&
+      history[turn.history.length] === turn.assistant &&
+      history[turn.history.length + 1].role === 'user' &&
+      turn.history.every((m, i) => history[i] === m)) {
+    const user = history[history.length - 1]
+    const content = String(user.content || '').trim().replace(/<\|/g, '< |')
+    const suffix = `<|im_end|>\n<|im_start|>user\n${content}<|im_end|>\n<|im_start|>assistant\n` +
+      (thinking ? '' : '<|think|>\n<|/think|>\n')
+    const candidate = turn.processed.concat(turn.pending, tok.encodeIds(suffix))
+    if (candidate.length <= Math.max(64, MAX_CONTEXT - maxNew)) ids = candidate
+  }
+  if (!ids) ids = promptIds(history, maxNew, thinking)
+  let started = false
   const THINK_START = 65480, THINK_END = 65481
   let inThink = false
   const thinkIds = [], answerIds = []
@@ -664,6 +819,7 @@ async function generateReply(assistant, body, history) {
     if (state.stopRequested) break
     setStatus(tr('generating', { n: step }), null)
     const logits = await model.nextLogits(ids)
+    started = true
     const next = sampleToken(logits, temperature)
     if (STOP_IDS.has(next)) break
     ids.push(next)
@@ -679,6 +835,17 @@ async function generateReply(assistant, body, history) {
     else body.textContent = assistant.content
   } else if (answerIds.length || thinkIds.length) {
     render()
+  }
+  if (model.kind === 'wasm' && started) {
+    const processed = model.processedIds ? model.processedIds() : ids
+    state.wasmTurn = {
+      history: history.slice(),
+      assistant,
+      processed: processed.slice(),
+      pending: ids.slice(processed.length),
+    }
+  } else {
+    state.wasmTurn = null
   }
   body.classList.remove('pending')
   scrollLog()
@@ -705,6 +872,7 @@ async function submitPrompt(text) {
     await generateReply(assistant, body, history)
     setStatus('', null)
   } catch (e) {
+    state.wasmTurn = null
     body.classList.remove('pending')
     if (e?.name === 'AbortError') {
       if (!assistant.content) { assistant.content = tr('stopped_reply'); body.textContent = assistant.content }
@@ -753,6 +921,11 @@ try {
     const savedT = Number.parseFloat(String(localStorage.getItem('crowd_chat_temperature') || '').replace(',', '.'))
     if (Number.isFinite(savedT)) temperatureEl.value = String(Math.min(2, Math.max(0, savedT)))
   }
+  if (thinkingEl) {
+    const savedDisable = localStorage.getItem('crowd_chat_disable_thinking')
+    const oldThinking = localStorage.getItem('crowd_chat_thinking')
+    thinkingEl.checked = savedDisable === '1' || (savedDisable === null && oldThinking === '0')
+  }
 } catch {}
 maxTokensEl?.addEventListener('change', () => {
   maxTokensEl.value = String(chosenMaxTokens())
@@ -761,6 +934,9 @@ maxTokensEl?.addEventListener('change', () => {
 temperatureEl?.addEventListener('change', () => {
   temperatureEl.value = String(chosenTemperature())
   try { localStorage.setItem('crowd_chat_temperature', temperatureEl.value) } catch {}
+})
+thinkingEl?.addEventListener('change', () => {
+  try { localStorage.setItem('crowd_chat_disable_thinking', thinkingEl.checked ? '1' : '0') } catch {}
 })
 for (const btn of document.querySelectorAll('[data-prompt]')) {
   btn.addEventListener('click', () => {

@@ -13,7 +13,7 @@
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../../static/site.css?v=018796da5e1c">
-<link rel="stylesheet" href="../../static/chat/chat.css?v=7784fa9d0fdc">
+<link rel="stylesheet" href="../../static/chat/chat.css?v=16f9d6788296">
 </head>
 <body class="chat">
 <a class="skip" href="#main">Aller au texte</a>
@@ -43,6 +43,7 @@
 <div class="chat-settings">
 <label class="chat-tokens" for="chat-max-tokens"><span>Tokens max</span><input id="chat-max-tokens" type="number" min="16" max="512" step="16" value="96" inputmode="numeric"></label>
 <label class="chat-temp" for="chat-temperature"><span>Température</span><input id="chat-temperature" type="number" min="0" max="2" step="0.1" value="0.8" inputmode="decimal"></label>
+<label class="chat-thinking" for="chat-thinking"><input id="chat-thinking" type="checkbox"><span>Désactiver la réflexion</span></label>
 </div>
 <div class="chat-send-buttons"><button class="press line" id="chat-stop" type="button" hidden>Arrêter</button><button class="press" id="chat-send" type="submit">Envoyer</button></div>
 </div>
@@ -57,14 +58,14 @@
 <nav aria-label="Comprendre"><h2>Comprendre</h2><a href="../../fr/docs/what-is-crowdgpt/index.html">Ce qu’est CrowdGPT</a><a href="../../fr/docs/tasks/index.html">Comment marche une tâche</a><a href="../../fr/docs/limits/index.html">Limites connues</a><a href="../../fr/status/index.html">Statut</a><a href="../../fr/docs/questions/index.html">Questions fréquentes</a></nav>
 <nav aria-label="Projet"><h2>Projet</h2><a href="../../fr/roadmap/index.html">Feuille de route</a><a href="../../fr/changelog/index.html">Journal des modifications</a><a href="../../fr/contact/index.html">Contact</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">Code du programme</a><a href="https://github.com/Vxtzq/CrowdGPT-Server" target="_blank" rel="noopener">Code du serveur</a><a href="https://huggingface.co/CrowdGPT/Crowd-v1.7" target="_blank" rel="noopener">Modèle sur Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT" target="_blank" rel="noopener">Texte d’entraînement sur Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx" target="_blank" rel="noopener">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/" target="_blank" rel="noopener">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="Rechercher"><form method="dialog"><input id="q" type="search" placeholder="Rechercher dans la documentation" autocomplete="off" spellcheck="false" aria-label="Rechercher dans la documentation" aria-controls="hits"><button class="close" value="close">Fermer</button></form><div id="hits" role="listbox" aria-label="Résultats"></div><p class="hint" aria-live="polite"></p></dialog>
-<script src="../../static/lang/fr.js?v=727e43f0c895"></script>
-<script src="../../static/site.js?v=46e1e023a995"></script>
+<script src="../../static/lang/fr.js?v=17d850cd4adc"></script>
+<script src="../../static/site.js?v=607486fd7519"></script>
 <script src="../../static/chat/webgpu_backend.js?v=dab0c2057cef"></script>
 <script src="../../static/chat/webgpu_kernels.js?v=b83e6bd599c1"></script>
 <script src="../../static/chat/webgpu_model.js?v=5f963c919188"></script>
 <script src="../../static/chat/webgpu_v17.js?v=168e1142b671"></script>
 <script src="../../static/chat/webgpu_forward.js?v=c2f275406a93"></script>
 <script src="../../static/chat/webgpu_tokenizer.js?v=d335f85d3d9b"></script>
-<script src="../../static/chat/chat.js?v=bf9e0145d283"></script>
+<script src="../../static/chat/chat.js?v=b951a96f493b"></script>
 </body>
 </html>

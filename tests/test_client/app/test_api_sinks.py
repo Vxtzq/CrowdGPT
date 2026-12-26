@@ -73,6 +73,59 @@ class PywebviewSinkPump(unittest.TestCase):
         window.evaluate_js.assert_called_once_with(
             f'window.handleEvent({json.dumps("status")}, {json.dumps({"a": 1})});')
 
+    def test_reuses_single_worker_thread_across_normal_and_failing_events(self):
+        seen_threads = []
+        window, ready = mock.Mock(), threading.Event()
+
+        def eval_js(script):
+            seen_threads.append(threading.get_ident())
+            if script == "boom":
+                raise RuntimeError("transient")
+
+        window.evaluate_js.side_effect = eval_js
+        sink = client.event_sink.PywebviewSink(window, ready)
+        try:
+            self.assertTrue(sink._eval("a()", timeout=1.0))
+            self.assertFalse(sink._eval("boom", timeout=1.0))
+            self.assertTrue(sink._eval("b()", timeout=1.0))
+            self.assertEqual(len(seen_threads), 3)
+            self.assertEqual(len(set(seen_threads)), 1, "expected one persistent ui-eval worker thread")
+        finally:
+            if sink._worker is not None:
+                sink._worker.retire()
+                sink._worker.thread.join(timeout=1.0)
+
+    def test_timeout_retires_stuck_worker_spawns_replacement_and_caps_at_four(self):
+        release = threading.Event()
+        window, ready = mock.Mock(), threading.Event()
+
+        def eval_js(script):
+            if script.startswith("hang"):
+                release.wait(5.0)
+
+        window.evaluate_js.side_effect = eval_js
+        sink = client.event_sink.PywebviewSink(window, ready)
+        try:
+            self.assertFalse(sink._eval("hang1", timeout=0.05))
+            self.assertEqual(len(sink._stuck), 1)
+            stuck_first = sink._stuck[0]
+            # Replacement worker handles normal events while the retired one is still wedged.
+            self.assertTrue(sink._eval("ok()", timeout=1.0))
+            self.assertNotEqual(sink._worker.thread.ident, stuck_first.ident)
+            # Three more hangs hit the cap of 4; a 5th event is dropped without calling evaluate_js.
+            for i in (2, 3, 4):
+                self.assertFalse(sink._eval(f"hang{i}", timeout=0.05))
+            self.assertFalse(sink._eval("dropped()", timeout=0.05))
+        finally:
+            release.set()
+            for th in list(sink._stuck):
+                th.join(timeout=2.0)
+            if sink._worker is not None:
+                sink._worker.retire()
+                sink._worker.thread.join(timeout=2.0)
+        self.assertNotIn(mock.call("dropped()"), window.evaluate_js.call_args_list)
+        self.assertFalse(any(th.is_alive() for th in sink._stuck), "retired workers should exit once unblocked")
+
 
 if __name__ == "__main__":
     unittest.main()

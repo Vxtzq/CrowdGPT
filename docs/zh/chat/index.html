@@ -13,7 +13,7 @@
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../../static/site.css?v=018796da5e1c">
-<link rel="stylesheet" href="../../static/chat/chat.css?v=7784fa9d0fdc">
+<link rel="stylesheet" href="../../static/chat/chat.css?v=16f9d6788296">
 </head>
 <body class="chat">
 <a class="skip" href="#main">跳到正文</a>
@@ -43,6 +43,7 @@
 <div class="chat-settings">
 <label class="chat-tokens" for="chat-max-tokens"><span>最多 token</span><input id="chat-max-tokens" type="number" min="16" max="512" step="16" value="96" inputmode="numeric"></label>
 <label class="chat-temp" for="chat-temperature"><span>温度</span><input id="chat-temperature" type="number" min="0" max="2" step="0.1" value="0.8" inputmode="decimal"></label>
+<label class="chat-thinking" for="chat-thinking"><input id="chat-thinking" type="checkbox"><span>禁用思考</span></label>
 </div>
 <div class="chat-send-buttons"><button class="press line" id="chat-stop" type="button" hidden>停止</button><button class="press" id="chat-send" type="submit">发送</button></div>
 </div>
@@ -57,14 +58,14 @@
 <nav aria-label="了解"><h2>了解</h2><a href="../../zh/docs/what-is-crowdgpt/index.html">CrowdGPT 是什么</a><a href="../../zh/docs/tasks/index.html">任务是怎样进行的</a><a href="../../zh/docs/limits/index.html">已知的不足</a><a href="../../zh/status/index.html">状态</a><a href="../../zh/docs/questions/index.html">常见问题</a></nav>
 <nav aria-label="项目"><h2>项目</h2><a href="../../zh/roadmap/index.html">路线图</a><a href="../../zh/changelog/index.html">更新记录</a><a href="../../zh/contact/index.html">联系</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">程序代码</a><a href="https://github.com/Vxtzq/CrowdGPT-Server" target="_blank" rel="noopener">服务器代码</a><a href="https://huggingface.co/CrowdGPT/Crowd-v1.7" target="_blank" rel="noopener">Hugging Face 上的模型</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT" target="_blank" rel="noopener">Hugging Face 上的训练文本</a><a href="https://discord.gg/2Shwqj3Xpx" target="_blank" rel="noopener">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/" target="_blank" rel="noopener">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="搜索"><form method="dialog"><input id="q" type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档" aria-controls="hits"><button class="close" value="close">关闭</button></form><div id="hits" role="listbox" aria-label="搜索结果"></div><p class="hint" aria-live="polite"></p></dialog>
-<script src="../../static/lang/zh.js?v=32e68e709331"></script>
-<script src="../../static/site.js?v=46e1e023a995"></script>
+<script src="../../static/lang/zh.js?v=3158b7319fe9"></script>
+<script src="../../static/site.js?v=607486fd7519"></script>
 <script src="../../static/chat/webgpu_backend.js?v=dab0c2057cef"></script>
 <script src="../../static/chat/webgpu_kernels.js?v=b83e6bd599c1"></script>
 <script src="../../static/chat/webgpu_model.js?v=5f963c919188"></script>
 <script src="../../static/chat/webgpu_v17.js?v=168e1142b671"></script>
 <script src="../../static/chat/webgpu_forward.js?v=c2f275406a93"></script>
 <script src="../../static/chat/webgpu_tokenizer.js?v=d335f85d3d9b"></script>
-<script src="../../static/chat/chat.js?v=bf9e0145d283"></script>
+<script src="../../static/chat/chat.js?v=b951a96f493b"></script>
 </body>
 </html>

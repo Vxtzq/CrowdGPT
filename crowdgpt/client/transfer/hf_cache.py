@@ -20,6 +20,10 @@ def _dir_size_bytes(path: Path) -> int:
     except Exception: pass
     return total
 
+def _safe_stat(path: Path):
+    try: return path.stat()
+    except OSError: return None
+
 def _safe_rmtree(path: Path):
     try:
         if path.is_dir(): shutil.rmtree(path, ignore_errors=True)
@@ -44,15 +48,31 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
                 groups = {}
                 for f in blobs.glob("*.safetensors"): groups.setdefault(f.name.split("__", 1)[0], []).append(f)
                 for role, fs in groups.items():
-                    fs.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
-                    for f in fs[MAX_CACHED_REVISIONS:]:
-                        try: sz = f.stat().st_size; f.unlink(); _log(f"[cache] pruned old {role} weights ({sz/1024**2:.0f} MB)")
+                    dated = []
+                    for p in fs:
+                        st = _safe_stat(p)
+                        if st is not None: dated.append((st.st_mtime, st.st_size, p))
+                    dated.sort(key=lambda item: item[0], reverse=True)
+                    # Several intermediate commits can share one full anchor.
+                    # Retain it only while its target is current, subject to the same size cap.
+                    try:
+                        target, anchor = (blobs / (role + ".anchor")).read_text(encoding="ascii").splitlines()
+                    except (OSError, ValueError):
+                        target = anchor = None
+                    for _, sz, f in dated[MAX_CACHED_REVISIONS:]:
+                        if dated and dated[0][2].name == target and f.name == anchor: continue
+                        try: f.unlink(); _log(f"[cache] pruned old {role} weights ({sz/1024**2:.0f} MB)")
                         except Exception: pass
-                files = sorted(blobs.glob("*.safetensors"), key=lambda p: p.stat().st_mtime if p.exists() else 0)
-                total = sum(f.stat().st_size for f in files if f.exists()); cap = int(MAX_HF_CACHE_GB * 1024**3)
+                files = []
+                for f in blobs.glob("*.safetensors"):
+                    st = _safe_stat(f)
+                    if st is not None: files.append((st.st_mtime, st.st_size, f))
+                files.sort(key=lambda item: item[0])
+                total = sum(sz for _, sz, _ in files); cap = int(MAX_HF_CACHE_GB * 1024**3)
                 while total > cap and len(files) > 1:
-                    victim = files.pop(0)
-                    try: sz = victim.stat().st_size; victim.unlink(); total -= sz; _log(f"[cache] pruned {victim.name} for size cap ({sz/1024**2:.0f} MB)")
+                    _, sz, victim = files.pop(0)
+                    try: victim.unlink(); total -= sz; _log(f"[cache] pruned {victim.name} for size cap ({sz/1024**2:.0f} MB)")
+                    except FileNotFoundError: total -= sz
                     except Exception: pass
             try:
                 if hf_root.is_dir() and not any(hf_root.iterdir()): hf_root.rmdir()

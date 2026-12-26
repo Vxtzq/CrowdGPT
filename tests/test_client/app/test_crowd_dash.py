@@ -246,6 +246,51 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual(cd.discard_reason({"clients": 2, "submitted": 2}), "the results in the pool didn't match")
         self.assertEqual(cd.discard_reason({}), "the cross-check didn't pass")
 
+    def test_discard_reason_and_short_reason_prefer_server_reason_field(self):
+        # Live server pool_discarded events omit `clients` and send `reason` + `closed_by`.
+        self.assertEqual(cd.discard_reason({"reason": "missing_peer", "submitted": 1}),
+                         "your partner didn't deliver")
+        self.assertEqual(cd.discard_reason({"reason": "missing_peer", "closed_by": "round_end", "submitted": 1}),
+                         "the round ended before your partner finished")
+        self.assertEqual(cd.discard_reason({"reason": "cross_check", "submitted": 2}),
+                         "the results in the pool didn't match")
+        self.assertEqual(cd.discard_reason({"reason": "memory", "submitted": 2}),
+                         "the coordinator ran short of memory while checking the pool")
+        self.assertEqual(cd.discard_reason({"reason": "adaptive_solo:norm_envelope", "submitted": 1}),
+                         "the solo sanity check didn't pass")
+
+        base = [task(0, "t1", "p1", 1), st(1, "training"), st(68 * 60, "uploading"), st(68 * 60 + 5, "waiting"),
+                {"ts": 68 * 60 + 9, "kind": "task_end", "taskId": "t1", "result": "submitted"}]
+        cases = [
+            ({"reason": "missing_peer", "submitted": 1}, "Partner didn't finish"),
+            ({"reason": "missing_peer", "closed_by": "round_end", "submitted": 1}, "Round ended first"),
+            ({"reason": "cross_check", "submitted": 2}, "Results didn't match"),
+            ({"reason": "memory", "submitted": 2}, "Server busy"),
+            ({"reason": "adaptive_solo:norm_envelope", "submitted": 1}, "Solo check failed"),
+        ]
+        for extra, want in cases:
+            items = base + [{"ts": 70 * 60, "kind": "outcome", "pool": "p1", "passed": False, **extra}]
+            self.assertEqual(cd.short_reason(items[0], items), want, extra)
+
+    def test_poll_outcomes_persists_server_discard_reason_and_closed_by(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dash = cd.Dash(tmp, push=lambda *a: None, server_fn=lambda: "http://coord.invalid", user_fn=lambda: "twoffles")
+            now = time.time()
+            dash.journal.add("task", ts=now - 600, taskId="t1", pool="p_disc", chunk=2669, round=29, poolSize=2)
+            dash.journal.add("task_end", ts=now - 300, taskId="t1", result="submitted")
+            with mock.patch.object(dash, "_get", side_effect=[
+                {"events": []},  # submissions
+                {"events": []},  # pool_passed
+                {"events": [{"ts": now - 10, "pool": "p_disc", "submitted": 1,
+                             "reason": "missing_peer", "closed_by": "rescue_deadline", "rescued": True}]},
+            ]):
+                dash._poll_outcomes()
+            outcomes = [e for e in dash.journal.snapshot() if e.get("kind") == "outcome"]
+            self.assertEqual(len(outcomes), 1)
+            self.assertEqual(outcomes[0]["reason"], "missing_peer")
+            self.assertEqual(outcomes[0]["closed_by"], "rescue_deadline")
+            self.assertIs(outcomes[0]["rescued"], True)
+
 
 class PairedWithTests(unittest.TestCase):
     def test_names_the_gpu_with_the_right_article(self):
@@ -279,8 +324,15 @@ class BoardTests(unittest.TestCase):
 
     def test_you_outside_the_top_come_separately(self):
         b = cd.build_board(self.ROWS, "u17", "tokens", "submissions", top=5)
-        self.assertEqual(b["me"], {"r": 18, "name": "u17", "tokens": 983, "n": 13, "me": True})
+        self.assertEqual(b["me"], {"r": 18, "name": "u17", "tokens": 983, "n": 13, "me": True, "power": False})
         self.assertEqual(b["of"], 30)
+
+    def test_power_users_are_flagged_both_in_the_top_and_apart(self):
+        rows = [{"username": "a", "tokens": 100, "submissions": 1},
+                {"username": "p", "tokens": 50, "submissions": 1, "power": True}]
+        b = cd.build_board(rows, "p", "tokens", "submissions", top=1)
+        self.assertFalse(b["rows"][0]["power"])
+        self.assertEqual(b["me"], {"r": 2, "name": "p", "tokens": 50, "n": 1, "me": True, "power": True})
 
     def test_no_rows(self):
         self.assertIsNone(cd.build_board(None, "me", "tokens", "submissions"))
@@ -879,11 +931,11 @@ class PollTests(unittest.TestCase):
         dash.poll()
         snap = dash.snapshot()
         self.assertEqual([r["name"] for r in snap["board"]["today"]["rows"]], ["a", "me"])
-        self.assertEqual(snap["board"]["all"]["rows"][0], {"r": 1, "name": "me", "tokens": 5000, "n": 93, "me": True})
+        self.assertEqual(snap["board"]["all"]["rows"][0], {"r": 1, "name": "me", "tokens": 5000, "n": 93, "me": True, "power": False})
         # the website's Weekly tab: the last 7 days from the same endpoint
         week = dict(snap["board"]["week"]["rows"][0])
         rate = week.pop("rate")
-        self.assertEqual(week, {"r": 1, "name": "me", "tokens": 3000, "n": 30, "me": True})
+        self.assertEqual(week, {"r": 1, "name": "me", "tokens": 3000, "n": 30, "me": True, "power": False})
         self.assertAlmostEqual(rate, 3000 / cd.period_seconds("week", dash.week_at), places=6)
         self.assertEqual(snap["board"]["week"]["total"]["tokens"], 5000)
         self.assertEqual([r["round"] for r in snap["rounds"]], [10, 11])

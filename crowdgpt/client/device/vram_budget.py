@@ -1,5 +1,5 @@
 """How much device memory the client may use: detection, shared-memory ceiling, hard cap, user override, and the budget of each further card in a multi-GPU run"""
-import logging, os, subprocess
+import logging, math, os, subprocess
 from contextlib import contextmanager
 import torch
 
@@ -35,6 +35,23 @@ def install_hard_vram_cap(device, safety_gb=config.SAFETY_MARGIN_GB):
     except Exception: return None
 
 UMA_VRAM_SHARE_DEFAULT = 0.75
+MPS_AVAIL_SHARE_DEFAULT = 0.90
+
+
+def _mps_available_gb():
+    """Live unified RAM available to a new MPS round (free+inactive plus this process's own MPS pool)."""
+    try:
+        import psutil
+        avail = float(psutil.virtual_memory().available)
+    except Exception:
+        return None
+    own_mps = 0.0
+    try:
+        if hasattr(torch, "mps") and hasattr(torch.mps, "driver_allocated_memory"):
+            own_mps = float(torch.mps.driver_allocated_memory())
+    except Exception:
+        pass
+    return max(0.0, (avail + own_mps) / 1024**3)
 
 def _uma_ram_ceiling_gb(idx, total_bytes):
     """System-RAM ceiling for a unified-memory GPU, or None for discrete cards.
@@ -111,6 +128,22 @@ def auto_detect_vram_budget():
             # Metal's recommended working set is the most the GPU can hold without paging (~78% of RAM).
             try: ceiling_gb = min(ceiling_gb, torch.mps.recommended_max_memory() / 1024**3)
             except Exception as e: log.warning("MPS recommended_max_memory unavailable: %s", e)
+            # Also bound by live available unified RAM so open desktop apps or other workloads
+            # trigger more activation checkpointing instead of silently thrashing macOS swap.
+            # CROWDGPT_MPS_AVAIL_SHARE=0 disables the live-available cap.
+            avail_share = MPS_AVAIL_SHARE_DEFAULT
+            try:
+                raw_as = os.environ.get("CROWDGPT_MPS_AVAIL_SHARE", "").strip()
+                if raw_as:
+                    parsed_as = float(raw_as)
+                    if math.isfinite(parsed_as):
+                        avail_share = max(0.0, min(1.0, parsed_as))
+            except ValueError:
+                pass
+            if avail_share > 0.0:
+                avail_gb = _mps_available_gb()
+                if avail_gb is not None:
+                    ceiling_gb = min(ceiling_gb, min(total_gb, avail_gb) * avail_share)
             usable = max(0.5, ceiling_gb - config.SAFETY_MARGIN_GB)
             device_state.memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True}); return
         except Exception: pass

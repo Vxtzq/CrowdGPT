@@ -6,11 +6,11 @@
 
 ## Decision
 
-Six of the seven places that wrote the Hugging Face address now read `config.MODELDATA_ENDPOINT`,
+All seven places that wrote the Hugging Face address now read `config.MODELDATA_ENDPOINT`,
 from `CROWDGPT_MODELDATA_ENDPOINT`, default `https://huggingface.co`. They are the token shards
-(two), the model and engram addresses used when the coordinator names none (two), and the post-round
-weight prefetch (two). Hugging Face's own `HF_ENDPOINT` is deliberately not read, and `--doctor`
-still probes `huggingface.co` directly.
+(two), the model and engram addresses used when the coordinator names none (two), the post-round
+weight prefetch (two), and the `--doctor` network probe (one). Hugging Face's own `HF_ENDPOINT`
+is deliberately not read.
 
 ## Context
 
@@ -36,8 +36,8 @@ environment tables should list it (only `docs/TUNING-MODEL-TRAINING.md` mentions
 
 ## Consequences
 
-`--doctor` can report that Hugging Face is reachable while downloads go elsewhere, when the setting is
-used.
+`--doctor` probes the same model-data origin that downloads use, including when
+`CROWDGPT_MODELDATA_ENDPOINT` points at a mirror or local test server.
 
 ## Code
 
@@ -45,3 +45,4 @@ used.
 - [crowdgpt/client/transfer/dataset.py:39-44](../../../crowdgpt/client/transfer/dataset.py#L39-L44) (token shards).
 - [crowdgpt/client/transfer/weights.py:70-71](../../../crowdgpt/client/transfer/weights.py#L70-L71) (default weights).
 - [crowdgpt/client/transfer/weights.py:132-139](../../../crowdgpt/client/transfer/weights.py#L132-L139) (post-round prefetch).
+- [crowdgpt/client/app/doctor_report.py](../../../crowdgpt/client/app/doctor_report.py) (`--doctor` probe).

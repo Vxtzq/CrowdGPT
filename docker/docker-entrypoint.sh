@@ -73,7 +73,7 @@ fi
 
 # What the client's signed updater replaces: client.py and client.html, and the crowdgpt package
 # whose client code client.py brings to its own version at start. Everything else comes from the image.
-UPDATABLE=(client.py client.html crowdgpt)
+UPDATABLE=(client.html crowdgpt client.py)
 
 # Prints nothing when the file is missing or has no version.
 client_version() {
@@ -92,11 +92,31 @@ prepare_client_dir() {
     if [ -z "$data_v" ] || { [ "$image_v" != "$data_v" ] &&
          [ "$(printf '%s\n%s\n' "$image_v" "$data_v" | sort -V | tail -n 1)" = "$image_v" ]; }; then
         log "installing client ${image_v:-?} from the image into $dir"
+        # Stage every copy into *.new first so a failed copy leaves the existing install intact.
         for name in "${UPDATABLE[@]}"; do
-            rm -rf "$dir/$name" "$dir/$name.new"
+            rm -rf "$dir/$name.new" "$dir/$name.old"
             if [ -e "$APP_DIR/$name" ]; then
                 cp -r "$APP_DIR/$name" "$dir/$name.new"
-                mv -f "$dir/$name.new" "$dir/$name"
+            fi
+        done
+        # Swap each staged entry into place, updating client.py last so its CLIENT_VERSION commits the upgrade.
+        for name in "${UPDATABLE[@]}"; do
+            if [ -e "$dir/$name.new" ]; then
+                if [ -L "$dir/$name" ]; then
+                    rm -f "$dir/$name"
+                    mv -f "$dir/$name.new" "$dir/$name"
+                elif [ -e "$dir/$name" ] && { [ -d "$dir/$name" ] || [ -d "$dir/$name.new" ]; }; then
+                    mv -f "$dir/$name" "$dir/$name.old"
+                    if ! mv -f "$dir/$name.new" "$dir/$name"; then
+                        mv -f "$dir/$name.old" "$dir/$name" || true
+                        return 1
+                    fi
+                    rm -rf "$dir/$name.old"
+                else
+                    mv -f "$dir/$name.new" "$dir/$name"
+                fi
+            else
+                rm -rf "$dir/$name"
             fi
         done
     else

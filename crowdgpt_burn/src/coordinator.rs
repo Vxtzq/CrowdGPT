@@ -20,8 +20,10 @@ use crate::view::{self, Overlay, Status};
 use crate::weights::{self, Start};
 
 pub const DEFAULT_SERVER: &str = "https://server.crowdgpt.net";
-/// The client.py release whose protocol this client speaks; the server gates requests on it.
+/// The legacy v1.6 protocol version; the server gates requests on it.
 pub const CLIENT_VERSION: &str = "4.24";
+/// The current client release whose protocol v1.7 Burn speaks.
+pub const V17_CLIENT_VERSION: &str = "4.56";
 /// The last minutes of a round, kept for uploads: no task starts or trains on in them.
 const UPLOAD_RESERVE_MIN: f64 = 3.0;
 /// How long POSTs keep waiting out 429 and 503 replies.
@@ -406,11 +408,13 @@ impl Coordinator {
         })
     }
 
-    /// v1.7 tasks and all subsequent upload requests use the 4.41 protocol.
+    /// v1.7 tasks and all subsequent upload requests use the current client protocol.
     /// Keep the legacy client version unchanged in v1.6 mode.
     pub(crate) fn enable_v17(&mut self) {
-        self.headers
-            .insert("x-client-version", HeaderValue::from_static("4.41"));
+        self.headers.insert(
+            "x-client-version",
+            HeaderValue::from_static(V17_CLIENT_VERSION),
+        );
     }
 
     fn url(&self, path: &str) -> String {
@@ -1685,6 +1689,22 @@ mod tests {
                 Err("server_error"),
                 Err("server_error")
             ]
+        );
+    }
+
+    #[test]
+    fn v17_protocol_uses_current_client_release() {
+        let server = scripted(vec![json(
+            200,
+            json!({"current_round": 4, "is_aggregating": false, "max_round_hours": 2, "round_elapsed_hours": 1}),
+        )]);
+        let mut coordinator = coordinator(&server, Some("tok"));
+        coordinator.enable_v17();
+        block_on(coordinator.wait_for_round(&Flag::default())).unwrap();
+        assert_eq!(V17_CLIENT_VERSION, "4.56");
+        assert_eq!(
+            server.requests()[0].header("x-client-version"),
+            Some(V17_CLIENT_VERSION)
         );
     }
 

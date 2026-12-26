@@ -830,6 +830,7 @@ fn run_bench_v17(args: Args) -> Result<()> {
                 .collect();
             eng.configure_lr(lr as f32, lr as f32, 0, 1.0);
             let (secs, norm, finite) = eng.window_end_scaled(1, 1)?;
+            eng.sync_w_host()?;
             println!(
                 "optimizer step {secs:.2}s clip norm rust {norm:.6} ref {:.6} finite {finite}",
                 rj["clip_norm"].as_f64().unwrap_or(f64::NAN)
@@ -1146,7 +1147,7 @@ pub fn run_dn_test(dir: &Path, b: usize, t: usize) -> Result<()> {
     let (al, be) = (take(nhh)?, take(nhh)?);
     let onw = take(hd)?;
     let dout = take(n)?;
-    let mut s = dn::DnScratch::new(&dev, &cfg, b, t)?;
+    let mut s = dn::DnScratch::new(&dev, &cfg, b, t, false)?;
     let out = dev.alloc(n)?;
     let tmp = dev.alloc(n)?;
     let (dq, dk, dv, dg) = (dev.alloc(n)?, dev.alloc(n)?, dev.alloc(n)?, dev.alloc(n)?);
