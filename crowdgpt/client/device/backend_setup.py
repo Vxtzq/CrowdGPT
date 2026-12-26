@@ -17,6 +17,20 @@ def _gpu_preflight(vram_gb, se, emit):
     its first step, and the pool's other member would lose its round too. Cards whose total memory can't hold that
     floor keep 1.0 GB, and the MX250 path keeps 1.0 GB.
     CROWDGPT_MIN_FREE_VRAM_GB sets the floor (0 disables). Returns False only if stopped."""
+    if device_state.train_backend == "MPS":
+        accel._clear_accel_cache(device_state.train_device)
+        if "auto_gb" in device_state.memory_config:
+            before = device_state.memory_config.get("ram_gb")
+            try:
+                vram_budget.auto_detect_vram_budget()
+                device_state.memory_config["auto_gb"] = device_state.memory_config["ram_gb"]
+                vram_budget.apply_vram_override(vram_gb)
+                after = device_state.memory_config.get("ram_gb")
+                if before is not None and after is not None and abs(float(after) - float(before)) >= 0.25:
+                    emit('log', f"Placement budget updated: {float(before):.2f} → {float(after):.2f} GB")
+            except Exception:
+                pass
+        return True
     if device_state.train_backend not in ("CUDA", "ROCM"): return True
     try:
         if not torch.cuda.is_available(): return True
