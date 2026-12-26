@@ -536,7 +536,8 @@ def build_board(rows, me, tok_key, n_key, top=100, seconds=None):
     def row(i):
         r = rows[i]
         out = {"r": i + 1, "name": r.get("username"), "tokens": r.get(tok_key) or 0,
-               "n": r.get(n_key) or 0, "me": bool(me) and same_user(r.get("username"), me)}
+               "n": r.get(n_key) or 0, "me": bool(me) and same_user(r.get("username"), me),
+               "power": bool(r.get("power"))}
         if seconds:
             out["rate"] = out["tokens"] / seconds
         return out
