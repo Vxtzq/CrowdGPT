@@ -4,6 +4,11 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.26 - 2026-12-26
+
+### New
+- Operators can offer lossless v1.7 checkpoint patches to returning clients. An optional mode publishes only patches between full uploads and requires clients with patch support. Both modes are off by default.
+
 ## 3.25 - 2026-12-25
 
 ### New

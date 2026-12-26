@@ -4,6 +4,19 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.56 - 2026-12-26
+
+### New
+- Native crashes are now recorded in crash.log alongside client.log, and unhandled Python exceptions from main and background threads are logged with secrets redacted. Desktop window closes and exits are also logged so silent crashes can be distinguished from normal exits (#482).
+
+### Changed
+- When a Crowd-v1.7 server offers checkpoint patches, the client can reuse cached weights and verify the reconstructed files before training (#504).
+- Docker: move CUDA and CPU images to PyTorch 2.14.1.
+- Release 4.56.
+
+### Fixed
+- Manual updates now re-check for active training or dependency repairs after waiting for an upload, failed repair thread startups release the repair lock, and stopping training cancels any pending automatic restart (#484).
+
 ## 4.55 - 2026-12-25
 
 ### Changed
