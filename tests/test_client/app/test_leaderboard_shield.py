@@ -40,10 +40,12 @@ class LeaderboardShieldStyle(unittest.TestCase):
     def test_css_matches_the_site_shield(self):
         self.assertIn(
             ".shield{width:17px;height:17px;margin-inline-start:8px;vertical-align:-2.5px;"
-            "fill:none;stroke:#008600;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}",
+            "fill:none;stroke:var(--dz-shield-stroke);stroke-width:2.2;"
+            "stroke-linecap:round;stroke-linejoin:round}",
             HTML,
         )
-        self.assertIn("body.dark .shield{stroke:#2e9e4a}", HTML)
+        self.assertIn(":root{--dz-shield-stroke:#008600}", HTML)
+        self.assertIn("body.dark{--dz-shield-stroke:#2e9e4a}", HTML)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
