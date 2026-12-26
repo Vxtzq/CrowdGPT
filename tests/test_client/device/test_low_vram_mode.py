@@ -60,7 +60,7 @@ class LowVramFallback(unittest.TestCase):
         with _env(**env), \
              mock.patch.object(client.device_state, "train_backend", backend, create=True), \
              mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(index=0), create=True), \
-             mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", object() if active else None), \
+             mock.patch.object(client.device_state, "low_vram_device", object() if active else None), \
              mock.patch.object(client.torch.cuda, "get_device_properties", return_value=props, create=True):
             return client.low_vram._low_vram_fallback_ok()
 
@@ -195,7 +195,7 @@ class ActivityMonitorInLowVramMode(unittest.TestCase):
         monitor.interval_s = 0.01
         monitor.samples_needed = 10_000
         with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=0), \
-             mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", object()):
+             mock.patch.object(client.device_state, "low_vram_device", object()):
             monitor.start()
             try:
                 self.assertFalse(stop.wait(0.3))

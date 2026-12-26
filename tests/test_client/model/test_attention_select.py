@@ -151,7 +151,7 @@ class DefaultOrderTest(_Clean):
 
     def test_mx250_device_uses_its_kernel(self):
         dev = torch.device("cuda", 0)
-        with mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", dev):
+        with mock.patch.object(client.device_state, "low_vram_device", dev):
             self.assertEqual(client.kernel_select._attn_default_order(dev), ["mx250"])
             self.assertEqual(client.kernel_select._select_attention(dev, 64), "mx250")   # no probe on its device
 

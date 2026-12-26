@@ -3,8 +3,7 @@ from pathlib import Path
 import torch
 
 from crowdgpt.client.core import errors, config, profiler
-from crowdgpt.client.device import accel
-from crowdgpt.client.model import kernels
+from crowdgpt.client.device import accel, device_state
 from crowdgpt.client.training import cross_entropy, mtp_hook
 
 
@@ -116,7 +115,7 @@ def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit, *, wind
         except RuntimeError as e:
             if not accel._is_oom(e): raise
             emit('log', f"💥 OOM detected: {str(e).splitlines()[0]}"); accel._clear_accel_cache(model.accel_device)
-            if kernels._MX250_ATTN_DEVICE is not None:
+            if device_state.low_vram_device is not None:
                 import traceback
                 for frame in traceback.extract_tb(e.__traceback__)[-8:]:
                     emit('log', f"MX250 OOM location: {Path(frame.filename).name}:{frame.lineno} {frame.name}: {frame.line or ''}")

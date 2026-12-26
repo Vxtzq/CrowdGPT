@@ -10,8 +10,7 @@ except (ImportError, AttributeError):  # pragma: no cover - depends on the torch
     _sdpa_kernel = None
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import accel
-from crowdgpt.client.model.mlx_metal_source import _MLX_COMMON, _MLX_ATTN, _MLX_GEMM, _MLX_VJP
+from crowdgpt.client.device import accel, device_state
 
 log = logging.getLogger("client")
 
@@ -22,7 +21,6 @@ def _sdpa_supports_gqa():
     except Exception: return False
 
 _SDPA_GQA = _sdpa_supports_gqa()
-_MX250_ATTN_DEVICE = None
 
 # ---------------------------------------------------------------------------
 # Attention kernels, picked once per device instead of on every forward.
@@ -1021,6 +1019,12 @@ def _mx_gemm_tiles(n):
     return _MX_G_NARROW if n % _MX_G[1] and not n % _MX_G_NARROW[1] else _MX_G
 
 
+def _mlx_sources():
+    """Load the vendored MLX Metal shader sources lazily on first MPS shader compile."""
+    from crowdgpt.client.model import mlx_metal_source
+    return mlx_metal_source
+
+
 def _mx_forward(q, k, v):
     """q [B,H,T,D], k/v [B,KVH,T,D] (unit last stride) -> o [B,T,H,D] memory, lse [B,H,T] (natural log)."""
     q, k, v = _fm_ready(q), _fm_ready(k), _fm_ready(v); B, H, T, D = q.shape; KVH = k.shape[1]
@@ -1032,13 +1036,14 @@ def _mx_forward(q, k, v):
     key = ("attn", B, H, KVH, T, D, BK, WN, q.stride()[:3], k.stride()[:3], v.stride()[:3])
     lib = _MX_LIBS.get(key)
     if lib is None:
+        mlx_src = _mlx_sources()
         s3 = lambda t: "{%d, %d, %d}" % tuple(t)
         pre = ("constant constexpr mlx::steel::AttnParams MLXA_PARAMS = {%d, %d, %d, %d, %d, %d, %.17gf, %d, %d, %d, %d, 0, 0, 0, %s, %s, %s, %s};"
                % (B, H, D, T, T, H // KVH, 1 / math.sqrt(D), T // 32, T // BK, T // 32, T // BK,
                   s3(q.stride()[:3]), s3(k.stride()[:3]), s3(v.stride()[:3]), s3((T * H * D, D, H * D))))
         inst = f"attention<float, 32, {BK}, {D}, {D}, 4, {WN}, float, float>"
         lib = _MX_LIBS[key] = torch.mps.compile_shader(
-            _MLX_COMMON + _MLX_ATTN.replace("MLXA_PRELUDE", pre)
+            mlx_src._MLX_COMMON + mlx_src._MLX_ATTN.replace("MLXA_PRELUDE", pre)
             + f'\ntemplate [[host_name("mx_attn")]] [[kernel]] decltype({inst}) {inst};\n')
     o = q.new_empty(B, T, H, D); lse = q.new_empty(B, H, T)
     lib.mx_attn(q, k, v, o, lse, threads=(T, H * 4 * WN, B), group_size=(32, 4 * WN, 1))
@@ -1046,16 +1051,18 @@ def _mx_forward(q, k, v):
 
 
 def _mx_gemm(a, b, out, M, N, K, ta, tb, lda, ldb, bshape, astr, bstr, *,
-             d_bstr=None, add_out=False, c_bstr=None):
+             d_bstr=None, add_out=False, c_bstr=None, tiles=None):
     """out[i] (+)= op(a[i]) @ op(b[i]) over the batch ``bshape`` (row-major; astr/bstr are per-dimension
     element strides). a, b and out may be views: the kernel starts at their first element."""
-    bm, bn, bk, wm, wn = tiles = _mx_gemm_tiles(N)
+    tiles = _mx_gemm_tiles(N) if tiles is None else tuple(tiles)
+    bm, bn, bk, wm, wn = tiles
     tn, tm, nb = -(-N // bn), -(-M // bm), math.prod(bshape)
     db = (M * N) if d_bstr is None else d_bstr
     cb = (db,) if c_bstr is None else tuple(c_bstr)
     key = ("gemm", tiles, M, N, K, ta, tb, lda, ldb, db, tuple(bshape), tuple(astr), tuple(bstr), cb, add_out)
     lib = _MX_LIBS.get(key)
     if lib is None:
+        mlx_src = _mlx_sources()
         ints = lambda xs: ", ".join(str(int(x)) for x in xs)
         all_bstr = list(astr) + list(bstr) + (list(cb) if (add_out and len(bshape) > 1) else [])
         pre = ("constant constexpr mlx::steel::GEMMParams MLXG_PARAMS = {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, 0, %d, %d};\n"
@@ -1063,7 +1070,7 @@ def _mx_gemm(a, b, out, M, N, K, ta, tb, lda, ldb, bshape, astr, bstr, *,
                + "constant constexpr mlx::steel::GEMMAddMMParams MLXG_ADDMM_PARAMS = {%d, 1, %d, 1.0f, 1.0f};\n" % (N, db)
                + f"constant int MLXG_BSHAPE[] = {{{ints(bshape)}}};\n"
                + f"constant int64_t MLXG_BSTRIDES[] = {{{ints(all_bstr)}}};")
-        src = (_MLX_GEMM.replace("MLXG_PRELUDE", pre).replace("MLXG_HAS_BATCH", _mx_tf(len(bshape) > 1))
+        src = (mlx_src._MLX_GEMM.replace("MLXG_PRELUDE", pre).replace("MLXG_HAS_BATCH", _mx_tf(len(bshape) > 1))
                .replace("MLXG_USE_OUT_SOURCE", _mx_tf(add_out)).replace("MLXG_DO_AXPBY", "false")
                .replace("MLXG_ALIGN_M", _mx_tf(M % bm == 0)).replace("MLXG_ALIGN_N", _mx_tf(N % bn == 0))
                .replace("MLXG_ALIGN_K", _mx_tf(K % bk == 0))
@@ -1073,13 +1080,15 @@ def _mx_gemm(a, b, out, M, N, K, ta, tb, lda, ldb, bshape, astr, bstr, *,
                ))
         inst = f"gemm<float, {bm}, {bn}, {bk}, {wm}, {wn}, {_mx_tf(ta)}, {_mx_tf(tb)}, float>"
         lib = _MX_LIBS[key] = torch.mps.compile_shader(
-            _MLX_COMMON + src + f'\ntemplate [[host_name("mx_gemm")]] [[kernel]] decltype({inst}) {inst};\n')
+            mlx_src._MLX_COMMON + src + f'\ntemplate [[host_name("mx_gemm")]] [[kernel]] decltype({inst}) {inst};\n')
     lib.mx_gemm(a, b, out, threads=(tn * 32, tm * wn, nb * wm), group_size=(32, wn, wm))
 
 
 def _mx_vjp_lib():
     lib = _MX_LIBS.get("vjp")
-    if lib is None: lib = _MX_LIBS["vjp"] = torch.mps.compile_shader(_MLX_COMMON + _MLX_VJP)
+    if lib is None:
+        mlx_src = _mlx_sources()
+        lib = _MX_LIBS["vjp"] = torch.mps.compile_shader(mlx_src._MLX_COMMON + mlx_src._MLX_VJP)
     return lib
 
 
@@ -1318,7 +1327,7 @@ def _attn_legacy(q, k, v):
     nh = q.size(1); gqa = _SDPA_GQA and k.size(1) != nh
     if not gqa: k, v = _expand_kv_heads(k, nh), _expand_kv_heads(v, nh)
     gk = {"enable_gqa": True} if gqa else {}
-    if _MX250_ATTN_DEVICE == q.device and q.dtype == torch.float32:
+    if device_state.low_vram_device is not None and device_state.low_vram_device == q.device and q.dtype == torch.float32:
         from crowdgpt.client.training.lowmem.mx250.tiled import tiled_attention
         return tiled_attention(q, k, v)
     if accel._is_directml(q):

@@ -30,7 +30,7 @@ import logging
 import os
 import torch
 
-from crowdgpt.client.model.mlx_metal_source import _MLX_COMMON, _MLX_GEMM
+from crowdgpt.client.model import kernels
 
 log = logging.getLogger("client")
 
@@ -1190,7 +1190,6 @@ kernel void gdn_in_bwd(
 """
 
 _GDN_LIBS = {}
-_STEEL_LIBS = {}
 
 
 def _get_gdn_lib(cs, hd, n_chunks, num_heads):
@@ -1210,39 +1209,10 @@ def _get_gdn_lib(cs, hd, n_chunks, num_heads):
 
 def _steel_bmm(a, b, out, M, N, K, ta, tb, lda, ldb, tiles, bhn, astr, bstr, add_out=False):
     """Batched MLX Steel fp32 GEMM over ``bhn`` contiguous slices, optionally accumulating into ``out``."""
-    bm, bn, bk, wm, wn = tiles
-    tn, tm = -(-N // bn), -(-M // bm)
-    db = M * N
-    key = (M, N, K, ta, tb, lda, ldb, db, bhn, astr, bstr, tiles, add_out)
-    lib = _STEEL_LIBS.get(key)
-    if lib is None:
-        tf = lambda x: "true" if x else "false"
-        pre = (
-            "constant constexpr mlx::steel::GEMMParams MLXG_PARAMS = {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, 0, %d, 1};\n"
-            % (M, N, K, lda, ldb, N, tn, tm, astr, bstr, db, K // bk)
-            + "constant constexpr mlx::steel::GEMMAddMMParams MLXG_ADDMM_PARAMS = {%d, 1, %d, 1.0f, 1.0f};\n" % (N, db)
-            + f"constant int MLXG_BSHAPE[] = {{{int(bhn)}}};\n"
-            + f"constant int64_t MLXG_BSTRIDES[] = {{{int(astr)}, {int(bstr)}}};"
-        )
-        src = (
-            _MLX_GEMM
-            .replace("MLXG_PRELUDE", pre)
-            .replace("MLXG_HAS_BATCH", "false")
-            .replace("MLXG_USE_OUT_SOURCE", tf(add_out))
-            .replace("MLXG_DO_AXPBY", "false")
-            .replace("MLXG_ALIGN_M", tf(M % bm == 0))
-            .replace("MLXG_ALIGN_N", tf(N % bn == 0))
-            .replace("MLXG_ALIGN_K", tf(K % bk == 0))
-            .replace(
-                "const device T* C = nullptr; const constant GEMMAddMMParams* addmm_params = nullptr;",
-                f"const device T* C = {'D' if add_out else 'nullptr'}; const constant GEMMAddMMParams* addmm_params = &MLXG_ADDMM_PARAMS;",
-            )
-        )
-        inst = f"gemm<float, {bm}, {bn}, {bk}, {wm}, {wn}, {tf(ta)}, {tf(tb)}, float>"
-        lib = _STEEL_LIBS[key] = torch.mps.compile_shader(
-            _MLX_COMMON + src + f'\ntemplate [[host_name("mx_gemm")]] [[kernel]] decltype({inst}) {inst};\n'
-        )
-    lib.mx_gemm(a, b, out, threads=(tn * 32, tm * wn, bhn * wm), group_size=(32, wn, wm))
+    kernels._mx_gemm(
+        a, b, out, M, N, K, ta, tb, lda, ldb,
+        (bhn,), (astr,), (bstr,), add_out=add_out, tiles=tiles,
+    )
 
 
 def _gdn_fwd_impl(qkvg, ab, o_norm_w, cs, nh, hd):
