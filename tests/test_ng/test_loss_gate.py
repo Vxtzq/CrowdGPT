@@ -241,21 +241,22 @@ class GateRouteTests(unittest.TestCase):
 
         import scripts.hivemind_eval_service as hes
 
-        config = hes.ServiceConfig(
-            state_path=Path(tempfile.mkdtemp()) / "state.json",
-            evaluator_keys={"eval-1": b"k" * 32},
-            server_secret=b"s" * 32,
-        )
-        scorer = lambda request: {"loss": 2.75, "windows": 8}  # noqa: E731
-        client = TestClient(hes.create_app(config, gate_scorer=scorer))
-        ok = client.post(f"{config.route_prefix}/gate", json=_candidate(candidate={"modelUrl": "https://x/m"}))
-        self.assertEqual(ok.status_code, 200)
-        self.assertEqual(ok.json()["loss"], 2.75)
-        refused = client.post(f"{config.route_prefix}/gate", json={"step": 1})
-        self.assertEqual(refused.status_code, 400)
-        missing = TestClient(hes.create_app(config, gate_scorer=None)).post(
-            f"{config.route_prefix}/gate", json=_candidate(candidate={"modelUrl": "https://x/m"}))
-        self.assertEqual(missing.status_code, 503)
+        with tempfile.TemporaryDirectory() as tmp:
+            config = hes.ServiceConfig(
+                state_path=Path(tmp) / "state.json",
+                evaluator_keys={"eval-1": b"k" * 32},
+                server_secret=b"s" * 32,
+            )
+            scorer = lambda request: {"loss": 2.75, "windows": 8}  # noqa: E731
+            client = TestClient(hes.create_app(config, gate_scorer=scorer))
+            ok = client.post(f"{config.route_prefix}/gate", json=_candidate(candidate={"modelUrl": "https://x/m"}))
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(ok.json()["loss"], 2.75)
+            refused = client.post(f"{config.route_prefix}/gate", json={"step": 1})
+            self.assertEqual(refused.status_code, 400)
+            missing = TestClient(hes.create_app(config, gate_scorer=None)).post(
+                f"{config.route_prefix}/gate", json=_candidate(candidate={"modelUrl": "https://x/m"}))
+            self.assertEqual(missing.status_code, 503)
 
 
 if __name__ == "__main__":
