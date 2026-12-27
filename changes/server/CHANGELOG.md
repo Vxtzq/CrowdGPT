@@ -4,6 +4,11 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.35 - 2026-12-27
+
+### Changed
+- Adaptive replication now defaults to a 25% minimum pairing probability for eligible accounts. New and anonymous participants still pair. Saved admin settings and explicit environment values take precedence. Set `min_rate=1.0` in the adaptive replication admin API to restore full pairing immediately (#177).
+
 ## 3.34 - 2026-12-27
 
 ### Fixed
