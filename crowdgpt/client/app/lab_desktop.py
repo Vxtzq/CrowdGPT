@@ -1,5 +1,6 @@
 """Isolated adapter for the SENECA Lab desktop v1 protocol."""
 from contextlib import contextmanager
+from functools import partial
 import importlib.util
 from itertools import count
 import sys
@@ -160,6 +161,49 @@ def prepare_reference(app):
     app.FOLDER = study_folder(app.FOLDER)
 
 
+FP32_PROFILES = {"fp32": "torch-fp32", "mps": "torch-mps", "cpu": "torch-cpu"}
+
+
+def device_folders(client, target):
+    """Keep resumable packets separate by device as well as by peer consent."""
+    original = client.study_folder
+
+    def folder(root, start, *, peer=False):
+        base = original(root, start, peer=peer)
+        if start:
+            return base.with_name(f"{base.name}-{target}") if target else base
+        # Last Async result also covers existing BF16 and standalone receipts.
+        candidates = [base]
+        for is_peer in (False, True):
+            prefix = original(root, True, peer=is_peer)
+            candidates.append(prefix)
+            candidates.extend(prefix.with_name(f"{prefix.name}-{t}") for t in FP32_PROFILES)
+        return max((p for p in candidates if (p / "session.token").is_file()),
+                   key=lambda p: (p / "session.token").stat().st_mtime_ns, default=base)
+
+    client.study_folder = folder
+
+
+def select_fp32(desktop, target):
+    """Use the verified kit's device probe and its normal desktop lifecycle."""
+    import setup_env
+    choose = setup_env.choose_async
+
+    def selected(work, requested, *, install=None):
+        if requested != target:
+            raise ValueError("Unexpected Async device")
+        try:
+            exe = choose(work, target, install=False)
+        except RuntimeError:
+            return None
+        if exe and setup_env.async_profile(exe) == FP32_PROFILES[target]:
+            return exe
+        return None
+
+    setup_env.choose_async = selected
+    desktop.execute = partial(desktop.execute, target=target)
+
+
 def main(entry, args):
     # Only the parent supplies the entry point from the hash-checked ZIP.
     spec = importlib.util.spec_from_file_location("seneca_entry", entry)
@@ -175,6 +219,18 @@ def main(entry, args):
         if not all(map(callable, hooks)) or not app.DATA_URL or not app.FOLDER:
             raise SystemExit(2)
         return
+
+    if len(args) == 4:
+        target = args[3]
+        if args[0] not in ("pilot_direct", "pilot_peer") or target not in FP32_PROFILES:
+            raise SystemExit(2)
+        args = args[:3]
+        import full_client
+        device_folders(full_client, target)
+        select_fp32(desktop, target)
+    elif args[0] == "pilot_receipt":
+        import full_client
+        device_folders(full_client, None)
 
     def emit(event, **fields):
         # The model downloader prints carriage-return percentages without LF.
@@ -196,7 +252,7 @@ if __name__ == "__main__":
     if sys.flags.isolated and len(sys.argv) == 3 and sys.argv[2] == "--check":
         main(sys.argv[1], None)
         raise SystemExit(0)
-    if not sys.flags.isolated or len(sys.argv) != 6 or sys.argv[2] != "--desktop":
+    if not sys.flags.isolated or len(sys.argv) not in (6, 7) or sys.argv[2] != "--desktop":
         raise SystemExit(2)
     sys.argv.pop(0)
     main(sys.argv[0], sys.argv[2:])

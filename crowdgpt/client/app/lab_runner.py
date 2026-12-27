@@ -15,10 +15,17 @@ import urllib.request
 import zipfile
 
 # The installer and the final fallback always use this client release's pin.
-URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.14/SENECA-Lab.zip"
-DIGEST = "cfbecf5b4d839f6f682662b7e3c144f71d155b66d237a4b534c23ff8aeabf709"
+URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.17/SENECA-Lab.zip"
+DIGEST = "05464960c93d453d73121988de9713c8bfc1f821c414b51fd3176d8ec3b6e1b6"
 MAXIMUM = 8 * 1024**2
-ASYNC = ("pilot", "pilot_direct", "pilot_optimize", "pilot_peer")
+# Keep device consent scoped to one job. FP32 always uses a single profile.
+PREFERENCES = ("pilot", "pilot_direct", "pilot_optimize")
+FP32_MODES = {
+    f"{mode}_{target}": (mode, target)
+    for mode in ("pilot_direct", "pilot_peer")
+    for target in ("fp32", "mps", "cpu")
+}
+ASYNC = (*PREFERENCES, "pilot_peer", *FP32_MODES)
 MODES = ("speed", *ASYNC, "receipt", "reference")
 EVENTS = ("setup", "download", "transfer", "stage", "progress", "result", "skipped", "submitted", "full_checks", "upload",
           "offer","installing","torch_only","recommended","checks","checks_unavailable","no_runtime",
@@ -31,7 +38,7 @@ def preferred_startup():
     try:
         with (Path.home()/".cache"/"crowdgpt-lab"/"startup.txt").open(encoding="ascii") as f:
             mode = f.read(32)
-        if mode in ASYNC and mode != "pilot_peer":
+        if mode in PREFERENCES:
             return mode
     except (OSError, UnicodeError):
         pass
@@ -257,7 +264,7 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False, at
             check()
             entry = package(Path(tmp),cache,check,notify)
             check()
-            if mode in ASYNC and mode != "pilot_peer":
+            if mode in PREFERENCES:
                 # Only the startup profile persists. No enrollment or restart permissions.
                 try:
                     choice = Path(tmp)/"startup.txt"
@@ -267,10 +274,16 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False, at
                     pass
             setup = "ask" if replies is not None and mode!="receipt" else "existing"
             bridge = Path(__file__).with_name("lab_desktop.py").resolve()
+            job, target = FP32_MODES.get(mode, (mode, None))
             cmd = [sys.executable, "-I", "-B", "-u", "-X", "utf8", str(bridge), str(entry),
-                   "--desktop", "pilot_receipt" if mode == "receipt" else mode,
+                   "--desktop", "pilot_receipt" if job == "receipt" else job,
                    setup, "repeat-v1" if repeat else "consent-v1"]
-            with subprocess.Popen(cmd,cwd=entry.parent,env=environment(vram_gb,attention),stdin=subprocess.PIPE,
+            if target:
+                cmd.append(target)
+            env = environment(0 if target == "cpu" else vram_gb, None if target else attention)
+            if target in ("cpu", "mps"):
+                env.update(CUDA_VISIBLE_DEVICES="", HIP_VISIBLE_DEVICES="", ROCR_VISIBLE_DEVICES="")
+            with subprocess.Popen(cmd,cwd=entry.parent,env=env,stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                                   start_new_session=os.name!="nt",
                                   creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:

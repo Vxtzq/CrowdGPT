@@ -62,7 +62,9 @@ class WebLab(unittest.TestCase):
     def test_async_startup_choice_requires_consent_and_reaches_host(self):
         c = self.browser(self.token)
         c.headers["Authorization"] = "Bearer " + self.token
-        for mode in ("pilot_direct", "pilot_optimize", "pilot_peer"):
+        for mode in ("pilot_direct", "pilot_optimize", "pilot_peer",
+                     "pilot_direct_fp32", "pilot_direct_cpu", "pilot_direct_mps",
+                     "pilot_peer_fp32", "pilot_peer_cpu", "pilot_peer_mps"):
             self.run_lab.reset_mock()
             args = [mode, "now", 30, False]
             c.post("/api/lab_queue", json=args+[False])

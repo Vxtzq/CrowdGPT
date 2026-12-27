@@ -591,7 +591,8 @@ body.dark{--dz-shield-stroke:#2e9e4a}
 .lab-fields{gap:10px 16px;margin:2px 0 10px}
 .lab-fields label{gap:6px}
 #lab-startup-wrap{max-width:100%;padding-bottom:12px}
-#lab-startup-wrap[hidden]{display:none}
+#lab-startup-wrap[hidden],#lab-device-row[hidden]{display:none}
+#lab-device-row select{max-width:100%}
 #lab-startup-wrap label{flex:1;min-width:0}
 #lab-schedule,.lab-check{margin:12px 0 0}
 .lab-check{display:flex;gap:8px;align-items:baseline;cursor:pointer}
@@ -795,7 +796,17 @@ body.dark{--dz-shield-stroke:#2e9e4a}
             <label><input id="lab-async" type="radio" name="lab-mode" value="pilot"><span>Async training<small>3 shared updates</small></span></label>
           </div>
           <p id="lab-details"></p>
-          <small id="lab-download"><span id="lab-host" hidden>Runs on the CrowdGPT host. </span>Requires BF16. First download up to 2.1 GB.</small>
+          <div class="lab-fields" id="lab-device-row" hidden>
+            <label>Async device
+              <select id="lab-device" aria-describedby="lab-download">
+                <option value="bf16">GPU (BF16)</option>
+                <option value="fp32">GPU (FP32, CUDA or ROCm)</option>
+                <option value="mps">Apple Silicon (FP32, MPS)</option>
+                <option value="cpu">CPU only (FP32)</option>
+              </select>
+            </label>
+          </div>
+          <small id="lab-download"><span id="lab-host" hidden>Runs on the CrowdGPT host. </span><span id="lab-requirements">Requires BF16.</span> First download up to 2.1 GB.</small>
           <label class="lab-check" id="lab-reference-label"><input id="lab-reference" type="checkbox">Add the full benchmark (24 + 600 microsteps)</label>
           <details id="lab-options">
             <summary>Settings <span id="lab-options-label"></span></summary>
@@ -815,7 +826,7 @@ body.dark{--dz-shield-stroke:#2e9e4a}
               <label>Start<select id="lab-when"><option value="now">Now</option><option value="after">After current task</option><option value="idle">When idle</option></select></label>
               <label>Monthly limit<select id="lab-budget"><option value="30">30 min</option><option value="60">1 hour</option><option value="120" selected>2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option></select></label>
             </div>
-            <small>Setup and transfers count towards the limit. Uses your first visible GPU and your VRAM limit. Stop Burn first. You'll be asked before installing FLA or Triton.</small>
+            <small>Setup and transfers count towards the limit. Stop Burn first. <span id="lab-setup-note"></span></small>
           </details>
           <p id="lab-schedule" hidden></p>
           <label class="lab-check" id="lab-resume-label" hidden><input id="lab-resume" type="checkbox" disabled>Resume community training after a successful test</label>
@@ -1783,6 +1794,7 @@ const labState={idle:'',idle_wait:'Waiting for an idle window',queued:'Waiting f
  unavailable:'Study unavailable, full or interrupted',limit:'Monthly limit reached',cancelled:'Cancelled',stopping:'Stopping…',
  refused:'Check training status. Finish Burn or cancel existing stop requests first.'};
 const labProfiles={'torch-matched':'Torch BF16','torch-production':'Torch FP32','torch-tuned':'Torch tuned',
+ 'torch-cpu':'CPU FP32','torch-mps':'Apple Silicon FP32','torch-fp32':'GPU FP32',
  'torch-lean':'Torch low memory','fla-matched':'FLA BF16','fla-tuned':'FLA tuned','fla-lean':'FLA low memory'};
 let labBusy=false,labActive=false,labChoice=null,labRefresh=false,labTrials={};
 let labSavedMode='pilot',labSession=null,labFinishing=false;
@@ -1820,13 +1832,34 @@ function labSessionText(fraction=0){
   info.hidden=false;
   const left=s.eta?Math.ceil(s.eta*(1-fraction/(s.total-s.steps))/60):0;
   info.textContent='Session '+s.session+' / Block '+(s.steps+1)+' of '+s.total+(s.role?' · '+s.role:'')+
-    (left>0&&$('lab-transfer').hidden?', ~'+left+' min of GPU time left in this session':'');
+    (left>0&&$('lab-transfer').hidden?', ~'+left+' min of compute time left in this session':'');
 }
 function labTest(){
   return labMode()==='speed'&&$('lab-reference').checked?'reference':labMode();
 }
+const labDevices={
+  fp32:{name:'GPU',needs:'Requires CUDA or ROCm PyTorch and bitsandbytes.'},
+  mps:{name:'Apple Silicon',needs:'Requires PyTorch with MPS and 20 GiB of free system memory.'},
+  cpu:{name:'CPU',needs:'Requires CPU-capable PyTorch and 20 GiB of free system memory.'}
+};
+function labTarget(){
+  const value=$('lab-device').value;
+  return labMode()==='pilot'&&Object.hasOwn(labDevices,value)?value:'';
+}
 function labOptions(){
   const test=labTest(),local=test==='speed',when=$('lab-when'),budget=$('lab-budget');
+  const target=labTarget(),device=labDevices[target];
+  $('lab-device-row').hidden=test!=='pilot';
+  $('lab-requirements').textContent=device?
+    'Experimental FP32. '+device.needs+' Allow up to 3 hours per block.':'Requires BF16.';
+  $('lab-setup-note').textContent=device?
+    (target==='cpu'?'CPU only. Your GPU limit does not apply.':'Uses your existing PyTorch setup and VRAM limit.') :
+    "Uses your first visible GPU and your VRAM limit. You'll be asked before installing FLA or Triton.";
+  for(const name of ['pilot','pilot_optimize']){
+    const option=$('lab-startup').querySelector('[value='+name+']');
+    option.disabled=option.hidden=!!device;
+  }
+  if(device&&$('lab-startup').value!=='pilot_peer')$('lab-startup').value='pilot_direct';
   $('lab-reference-label').hidden=test==='pilot';
   $('lab-startup-wrap').hidden=test!=='pilot';
   $('lab-repeat-label').hidden=test!=='pilot';
@@ -1842,7 +1875,8 @@ function labOptions(){
     startup==='pilot_peer'?'Skip benchmarks. Train a new block or independently check one from a different GPU profile.':
     startup==='pilot_optimize'?'Compare settings with up to 3 extra tests of 32 microsteps each (30 min each at most).':
     'Reuse your saved settings or run one 16-microstep check.';
-  $('lab-startup-note').textContent=intro;
+  $('lab-startup-note').textContent=device?'FP32 skips benchmarks. '+(startup==='pilot_peer'?
+    'Train or independently check a peer block.':'Train three blocks for the Lab to verify.'):intro;
   $('lab-speed-note').textContent=test==='reference'?'Full benchmark':'Local benchmark';
   $('lab-details').textContent=local?
     'Find the fastest settings that fit your GPU memory. Results stay on this machine.':
@@ -1853,7 +1887,15 @@ function labOptions(){
     $('lab-sharing').textContent='Share CUDA or ROCm, VRAM tier, BF16 profile and 3 × 40 microstep blocks with SENECA.';
     $('lab-details').textContent='Your GPU may check a previous block from the same starting weights. Each verified update counts once.';
   }
-  $('lab-data').textContent='Participants can download verified updates and checkpoints through SENECA or its private Hugging Face mirror. The local cache keeps up to 4 GiB. Diagnostics stay local. Per session, allow 14 GiB free disk space, up to 340 MB up and 11.3 GB down plus setup and retries. A precision retry needs about 12 GiB free system RAM.';
+  if(device){
+    const peer=startup==='pilot_peer';
+    $('lab-sharing').textContent='Use my '+device.name+' for FP32 and send SENECA my profile and updates (3 × 40 microsteps).'+
+      (peer?' Share backend, memory tier, rounded tok/s and block progress for peer matching.':'');
+    $('lab-details').textContent=peer?'Train or check a block from the same starting weights. Each verified update counts once.':
+      'Train a test model while SENECA verifies each uploaded block.';
+  }
+  $('lab-data').textContent='Participants can download verified updates and checkpoints through SENECA or its private Hugging Face mirror. The local cache keeps up to 4 GiB. Diagnostics stay local. Per session, allow 14 GiB free disk space, up to 340 MB up and 11.3 GB down plus setup and retries.';
+  if(target!=='cpu'&&target!=='mps')$('lab-data').textContent+=' A precision retry needs about 12 GiB free system RAM.';
   if(test==='pilot'&&$('lab-repeat').checked){
     $('lab-sharing').textContent+=' Repeat these uploads each session until stopped or limited (20 sessions per public IP in 24 hours).';
   }
@@ -1964,18 +2006,26 @@ function labEvent(d){
   if(d.mode){
     $('lab-repeat').checked=d.repeat===true;
     $('lab-reference').checked=d.mode==='reference';
-    $('lab-startup').value=['pilot_direct','pilot_optimize','pilot_peer'].includes(d.mode)?d.mode:'pilot';
+    const fp32=/^(pilot_direct|pilot_peer)_(fp32|mps|cpu)$/.exec(d.mode);
+    $('lab-device').value=fp32?fp32[2]:'bf16';
+    $('lab-startup').value=fp32?fp32[1]:['pilot_direct','pilot_optimize','pilot_peer'].includes(d.mode)?d.mode:'pilot';
     if(d.mode==='reference')$('lab-speed').checked=true;
   }
   if(d.event!=='verification')$('lab-status').textContent=d.event==='done'&&labMode()==='pilot'?(labRefresh?'':'Uploads complete'):labState[d.event]||'';
+  const device=labDevices[labTarget()];
+  if(device){
+    if(d.event==='setup')$('lab-status').textContent='Checking '+device.name+' FP32 support…';
+    if(d.event==='no_runtime')$('lab-status').textContent='No compatible '+device.name+' runtime. '+device.needs;
+    if(d.event==='profile_failed')$('lab-status').textContent='FP32 block failed. Check available memory and the Lab log.';
+  }
   if(d.event==='block_failed'){
     const reason={
-      oom:'The GPU ran out of memory. Close other GPU apps or check the VRAM limit.',
-      low_budget:'SENECA could not set a VRAM budget. Check the memory settings.',
+      oom:'The device ran out of memory. Close other apps or check the memory limit.',
+      low_budget:'SENECA could not set a memory budget. Check the memory settings.',
       grad_error:'The gradient check failed. The block was discarded.',
       kernel_fallback:'The requested DeltaNet kernel could not run.',
-      runtime_exit:'The GPU worker exited early. Check the latest SENECA run.log.',
-      identity_unavailable:'SENECA could not confirm the selected GPU.'
+      runtime_exit:'The worker exited early. Check the latest SENECA run.log.',
+      identity_unavailable:'SENECA could not confirm the selected device.'
     }[d.phase];
     if(reason)$('lab-status').textContent='Async stopped before upload. '+reason;
   }
@@ -2002,7 +2052,7 @@ function labEvent(d){
     $('lab-verified').textContent=summary+blocks.join(', ');
   }
   if(d.finishing||d.event==='finishing')labFinishing=true;
-  if(d.event==='progress'&&d.steps===0)$('lab-status').textContent='Preparing GPU. First compilation can take several minutes.';
+  if(d.event==='progress'&&d.steps===0)$('lab-status').textContent=device?'Preparing '+device.name+'…':'Preparing GPU. First compilation can take several minutes.';
   if(!labBusy)labRefresh=false;
   $('lab-offer').hidden=d.event!=='offer';
   const memoryLabel=({baseline:'Original memory plan',candidate:'Alternative memory plan',
@@ -2023,7 +2073,7 @@ function labEvent(d){
   if(!labBusy){
     $('lab-consent').checked=false;$('lab-resume').checked=false;
     $('lab-repeat').checked=false;
-    $('lab-startup').value=labSavedMode;
+    $('lab-device').value='bf16';$('lab-startup').value=labSavedMode;
     $('lab-session').hidden=true;labSession=null;labFinishing=false;
     if(d.event==='paused'||d.event==='enrollment_limit'||d.event==='block_failed')$('lab-live').hidden=true;
     if(d.event!=='done')$('lab-eta').textContent='—';
@@ -2103,8 +2153,12 @@ function labEvent(d){
   }
 }
 $('lab-panel').addEventListener('change',e=>{
-  if(e.target.name==='lab-mode'||['lab-reference','lab-startup','lab-repeat'].includes(e.target.id)){
-    if(e.target.name==='lab-mode'){$('lab-reference').checked=false;$('lab-startup').value=labSavedMode;$('lab-repeat').checked=false}
+  if(e.target.name==='lab-mode'||['lab-reference','lab-startup','lab-repeat','lab-device'].includes(e.target.id)){
+    if(e.target.name==='lab-mode'){$('lab-device').value='bf16';$('lab-reference').checked=false;$('lab-startup').value=labSavedMode;$('lab-repeat').checked=false}
+    if(e.target.id==='lab-device'){
+      $('lab-repeat').checked=false;
+      if(!labTarget()&&$('lab-startup').value!=='pilot_peer')$('lab-startup').value=labSavedMode;
+    }
     $('lab-consent').checked=false;$('lab-status').textContent='';
     clearLabReadings();
   }
@@ -2117,7 +2171,9 @@ $('lab-run').onclick=()=>{
   clearLabReadings();
   const args=[mode,$('lab-when').value,Number($('lab-budget').value),$('lab-resume').checked,consent];
   if(labTest()==='pilot'){
-    if(mode!=='pilot_peer'){
+    if(labTarget()){
+      args[0]=mode+'_'+labTarget();
+    }else if(mode!=='pilot_peer'){
       labSavedMode=labPreference(mode);
       try{localStorage.setItem('seneca-async-start',labSavedMode)}catch(e){}
     }
@@ -2391,7 +2447,7 @@ function onEvent(ev,data){
     if(!labBusy&&wasActive!==labActive)$('lab-when').value=labActive?'after':'now';
     if(ev==='logged_out'){
       clearLabReadings();$('lab-consent').checked=false;$('lab-speed').checked=true;$('lab-reference').checked=false;
-      $('lab-startup').value=labSavedMode;$('lab-repeat').checked=false;
+      $('lab-device').value='bf16';$('lab-startup').value=labSavedMode;$('lab-repeat').checked=false;
       $('lab-resume').checked=false;
     }
     labOptions();

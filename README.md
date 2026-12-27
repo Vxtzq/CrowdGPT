@@ -141,11 +141,6 @@ crowdgpt --headless --anon            # trains without an account
 crowdgpt --web --no-browser           # dashboard on http://127.0.0.1:8765
 ```
 
-For **SENECA Lab** in a browser, run `crowdgpt --web --no-browser --web-auth token`
-and open the private link printed at startup. After login, choose **SENECA Lab**
-to run Speed or Async on the client machine. [Web UI settings](DOCKER.md#seneca-lab)
-explain when the tab appears.
-
 | Option | Environment variable | Effect |
 |---|---|---|
 | `--user NAME --password ...` | `CROWDGPT_PASSWORD`, `CROWDGPT_TOKEN` | Credentials for a headless run; prefer the password prompt of `--login` |
@@ -158,6 +153,25 @@ explain when the tab appears.
 | `--doctor` | | Read-only check of the install, hardware and network; `--json` for a report |
 
 `crowdgpt --help` lists every option. The rest are described on [Command line](https://crowdgpt.net/docs/command-line/), [Environment variables](https://crowdgpt.net/docs/environment-variables/) and [Several GPUs](https://crowdgpt.net/docs/several-gpus/).
+
+### SENECA Lab
+
+For **SENECA Lab** in a browser, run `crowdgpt --web --no-browser --web-auth token`
+and open the private link printed at startup. After login, choose **SENECA Lab**
+to run Speed or Async on the client machine. [Web UI settings](DOCKER.md#seneca-lab)
+explain when the tab appears.
+
+For **Async training**, select **Async device** in the desktop or authenticated Web UI.
+GPU BF16 remains the default. Experimental FP32 works with an existing PyTorch
+environment on older CUDA or ROCm GPUs (requires bitsandbytes), Apple Silicon
+(MPS) or CPU. CPU and MPS need 20 GiB of free system memory. Allow 14 GiB of
+free disk space and up to three hours per block on slower devices. Check the
+monthly limit before starting. CPU use always requires an explicit selection.
+
+FP32 skips GPU benchmarks. Choose **Settings → Before training → Peer cross-checks**
+to train or verify blocks for another participant. This also shares your backend,
+memory tier, rounded throughput and block progress with the Lab. To resume an
+interrupted upload, choose the same device and peer setting again.
 
 ### Full SENECA benchmark
 
