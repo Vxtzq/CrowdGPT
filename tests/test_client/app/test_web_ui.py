@@ -684,6 +684,19 @@ def _page_line(prefix):
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class ClientHtmlLabTests(unittest.TestCase):
+    def test_lab_attention_is_observed_and_fallback_is_visible(self):
+        source = _TEMPLATE[_TEMPLATE.index("function labKernel("):_TEMPLATE.index("function clearLabReadings(")]
+        script = """
+const assert = require('node:assert/strict');
+assert.equal(labKernel({}), '');
+assert.equal(labKernel({attention:'checking'}), 'Checking cuDNN…');
+assert.equal(labKernel({attention:'cudnn'}), 'cuDNN');
+assert.equal(labKernel({attention:'efficient',attentionFallback:true}), 'Memory-efficient SDPA (cuDNN fallback)');
+assert.equal(labKernel({attention:'private'}), '');
+assert.equal(labKernel({attention:'constructor'}), '');
+"""
+        subprocess.run(["node", "-"], input=source+script, text=True, encoding="utf-8", check=True)
+
     def test_reference_is_optional_and_sharing_consent_never_carries_over(self):
         source = _TEMPLATE[_TEMPLATE.index("function labMode()"):_TEMPLATE.index("for(const answer of ['yes','no'])")]
         setup = """

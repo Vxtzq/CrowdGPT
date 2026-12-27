@@ -256,6 +256,12 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(stream.read(5), b'abcd')
         self.assertEqual((events[-1]['phase'], events[-1]['size']), ('sample', 4))
 
+    def test_parallel_kit_keeps_its_own_progress_counter(self):
+        original = mock.Mock()
+        client = SimpleNamespace(history=original, PARALLEL_HISTORY=True)
+        lab_desktop.observe_history(client, mock.Mock())
+        self.assertIs(client.history, original)
+
     def test_cached_snapshot_and_partial_update_do_not_inflate_speed(self):
         events = []
         def request(path, *args, **kwargs):
@@ -449,6 +455,32 @@ def main(app, args):
         self.assertIsNone(lab_runner.message(b'plain log'))
         self.assertEqual(lab_runner.message(b'LAB {"event":"progress","token":"hidden","speed":800,"loss":NaN}'),
                          {'event':'progress','speed':800})
+
+    def test_lab_forwards_only_opted_in_attention(self):
+        training_opts=lab.training_opts
+        def env_for_job():
+            return lab_runner.environment(attention=training_opts.effective_attn())
+        with mock.patch.object(training_opts,'load',return_value={'attn':'cudnn'}):
+            with mock.patch.dict(os.environ, {'CROWDGPT_ATTN':'', 'CROWDGPT_TOKEN':'private'}):
+                env=env_for_job()
+                self.assertEqual(env["SENECA_LAB_ATTN"],"cudnn")
+                self.assertNotIn("CROWDGPT_TOKEN",env)
+                self.assertNotIn("CROWDGPT_ATTN",env)
+            for value in ('auto', 'fastest', 'bad'):
+                with mock.patch.dict(os.environ, {'CROWDGPT_ATTN':value,'SENECA_LAB_ATTN':'cudnn'}):
+                    self.assertNotIn('SENECA_LAB_ATTN',env_for_job())
+        with mock.patch.dict(os.environ, {'CROWDGPT_ATTN':'CuDNN'}):
+            self.assertEqual(env_for_job()['SENECA_LAB_ATTN'],'cudnn')
+
+    def test_lab_displays_only_recognised_kernel_events(self):
+        def msg(**kw):
+            return lab_runner.message(b'LAB '+json.dumps(kw).encode())
+        self.assertEqual(msg(event='progress',attention='cudnn',private='private'),
+                         dict(event='progress',attention='cudnn'))
+        self.assertEqual(msg(event='result',attention='efficient',fallback=True),
+                         dict(event='result',attention='efficient',attentionFallback=True))
+        for value in ('<script>', 'private', {}, []):
+            self.assertEqual(msg(event='result',attention=value,fallback=True),dict(event='result'))
 
     def test_cancel_closes_real_child_pipe_and_stops_before_success(self):
         cancel = threading.Event()

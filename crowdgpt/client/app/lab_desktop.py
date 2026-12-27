@@ -61,6 +61,9 @@ def observe_history(client, emit):
     The pinned kit still owns cache checks, resume offsets, cancellation and
     integrity checks. Only the history call uses this counter, never submissions.
     """
+    if getattr(client, "PARALLEL_HISTORY", False):
+        # The ordered writer reports completed ranges and cache hits itself.
+        return
     history = client.history
 
     def load(folder, ticket, assignment, check):
