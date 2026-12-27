@@ -805,6 +805,7 @@ body.dark{--dz-shield-stroke:#2e9e4a}
                   <option value="pilot">Quick check</option>
                   <option value="pilot_direct">Skip benchmark</option>
                   <option value="pilot_optimize">Optimise memory</option>
+                  <option value="pilot_peer">Peer cross-checks</option>
                 </select>
               </label></div>
               <small id="lab-startup-note"></small>
@@ -1773,6 +1774,7 @@ const labState={idle:'',idle_wait:'Waiting for an idle window',queued:'Waiting f
  no_runtime:'No compatible GPU setup. Check your driver, BF16 support and disk space.',
  encode_failed:'Could not encode the Async update. Nothing was uploaded for this block. Check run.log.',
  profile_failed:'GPU profile failed. Try Optimize or check your VRAM limit.',
+ peer_unavailable:'Peer checks are unavailable. Choose Quick check or Skip benchmark to use regular Async.',
  block_failed:'The Async block failed before upload. Check the latest SENECA run.log for details.',
  session:'Preparing Async',finishing:'Stopping after this block',paused:'Stopped at a block boundary. Reopen Async to continue.',
  enrollment_limit:'',
@@ -1817,7 +1819,7 @@ function labSessionText(fraction=0){
   const info=$('lab-session'),s=labSession;
   info.hidden=false;
   const left=s.eta?Math.ceil(s.eta*(1-fraction/(s.total-s.steps))/60):0;
-  info.textContent='Session '+s.session+' / Block '+(s.steps+1)+' of '+s.total+
+  info.textContent='Session '+s.session+' / Block '+(s.steps+1)+' of '+s.total+(s.role?' · '+s.role:'')+
     (left>0&&$('lab-transfer').hidden?', ~'+left+' min of GPU time left in this session':'');
 }
 function labTest(){
@@ -1837,6 +1839,7 @@ function labOptions(){
   }
   const startup=$('lab-startup').value;
   const intro=startup==='pilot_direct'?'Skip all benchmarks. Use a saved profile or a default for this GPU.':
+    startup==='pilot_peer'?'Skip benchmarks. Train a new block or independently check one from a different GPU profile.':
     startup==='pilot_optimize'?'Compare settings with up to 3 extra tests of 32 microsteps each (30 min each at most).':
     'Reuse your saved settings or run one 16-microstep check.';
   $('lab-startup-note').textContent=intro;
@@ -1846,11 +1849,15 @@ function labOptions(){
     'Train a test model without waiting for a partner. A second GPU checks each update separately.';
   $('lab-consent-label').hidden=$('lab-data').hidden=local;
   $('lab-sharing').textContent='Send SENECA my BF16 profile and updates (3 × 40 microsteps).';
+  if(test==='pilot'&&startup==='pilot_peer'){
+    $('lab-sharing').textContent='Share CUDA or ROCm, VRAM tier, BF16 profile and 3 × 40 microstep blocks with SENECA.';
+    $('lab-details').textContent='Your GPU may check a previous block from the same starting weights. Each verified update counts once.';
+  }
   $('lab-data').textContent='Participants can download verified updates and checkpoints through SENECA or its private Hugging Face mirror. The local cache keeps up to 4 GiB. Diagnostics stay local. Per session, allow 14 GiB free disk space, up to 340 MB up and 11.3 GB down plus setup and retries. A precision retry needs about 12 GiB free system RAM.';
   if(test==='pilot'&&$('lab-repeat').checked){
     $('lab-sharing').textContent+=' Repeat these uploads each session until stopped or limited (20 sessions per public IP in 24 hours).';
   }
-  const plan=test==='pilot'?({'pilot_direct':'Skip benchmark','pilot_optimize':'Optimise memory'}[startup]||'Quick check')+' · ':'';
+  const plan=test==='pilot'?({'pilot_direct':'Skip benchmark','pilot_optimize':'Optimise memory','pilot_peer':'Peer checks'}[startup]||'Quick check')+' · ':'';
   $('lab-options-label').textContent=plan+when.selectedOptions[0].text+' · '+budget.selectedOptions[0].text+'/month';
   $('lab-refresh').hidden=test!=='pilot'||labBusy||labActive;
   if(test==='reference'){
@@ -1957,7 +1964,7 @@ function labEvent(d){
   if(d.mode){
     $('lab-repeat').checked=d.repeat===true;
     $('lab-reference').checked=d.mode==='reference';
-    $('lab-startup').value=['pilot_direct','pilot_optimize'].includes(d.mode)?d.mode:'pilot';
+    $('lab-startup').value=['pilot_direct','pilot_optimize','pilot_peer'].includes(d.mode)?d.mode:'pilot';
     if(d.mode==='reference')$('lab-speed').checked=true;
   }
   if(d.event!=='verification')$('lab-status').textContent=d.event==='done'&&labMode()==='pilot'?(labRefresh?'':'Uploads complete'):labState[d.event]||'';
@@ -1977,17 +1984,22 @@ function labEvent(d){
     labTransfer(null);
     labSessionText();
   }
+  if(d.event==='peer_role'&&labSession){
+    labSession.role=d.phase==='reviewer'?'Checking a peer block':'New training block';
+    labSessionText();
+  }
   if(d.event==='session'){
-    labSession={session:d.session,steps:d.steps,total:d.total,eta:d.eta};
+    labSession={session:d.session,steps:d.steps,total:d.total,eta:d.eta,role:labSession?.session===d.session?labSession.role:''};
     $('lab-measure').hidden=false;
     labSessionText();
   }
   if(d.event==='progress'&&d.total===40)labSessionText(d.steps/d.total);
   if(d.event==='verification'){
-    const names={A:'passed',P:'pending',R:'mismatched',F:'incomplete'};
+    const names={A:'passed',P:'pending',R:'mismatched',F:'incomplete',V:'peer matched',D:'sent to Lab for review'};
     const blocks=[...(d.phase||'')].map((s,i,a)=>(d.total-a.length+i+1)+' '+(names[s]||'unknown'));
     $('lab-measure').hidden=$('lab-verified').hidden=false;
-    $('lab-verified').textContent=d.accepted+' of '+d.total+' verified. '+blocks.join(', ');
+    const summary=d.matched||d.disputed?d.accepted+(d.accepted===1?' update':' updates')+' applied. ':d.accepted+' of '+d.total+' verified. ';
+    $('lab-verified').textContent=summary+blocks.join(', ');
   }
   if(d.finishing||d.event==='finishing')labFinishing=true;
   if(d.event==='progress'&&d.steps===0)$('lab-status').textContent='Preparing GPU. First compilation can take several minutes.';
@@ -2033,7 +2045,7 @@ function labEvent(d){
       note.textContent=Math.round(top.speed).toLocaleString()+' tok/s, '+top.reserved.toFixed(2)+' GiB peak, loss '+top.loss.toFixed(3)+(labKernel(top)?' · '+labKernel(top):'');
     }
     if(d.event==='submitted'){
-      title.textContent=d.steps+' of '+d.total+' updates submitted';
+      title.textContent=d.steps+' of '+d.total+' blocks submitted';
       note.textContent='Verification runs separately. Check back after upload.';
     }
     if(d.event==='checks_unavailable'){
@@ -2041,8 +2053,10 @@ function labEvent(d){
       note.textContent='No receipt available. Check again later.';
     }
     if(d.event==='full_checks'){
-      title.textContent=d.accepted+' of '+d.total+' verified and applied'+(d.pending?', '+d.pending+' awaiting checks':'');
+      title.textContent=d.accepted+(d.accepted===1?' update':' updates')+' applied'+(d.pending?', '+d.pending+' awaiting checks':'');
       const items=[];
+      if(d.matched)items.push(d.matched+' peer checks passed');
+      if(d.disputed)items.push(d.disputed+' sent to the Lab for review');
       if(d.rejected)items.push(d.rejected+' mismatched');
       if(d.failed)items.push(d.failed+' incomplete');
       if(d.delayed)items.push(d.delayed+' delayed');
@@ -2103,8 +2117,10 @@ $('lab-run').onclick=()=>{
   clearLabReadings();
   const args=[mode,$('lab-when').value,Number($('lab-budget').value),$('lab-resume').checked,consent];
   if(labTest()==='pilot'){
-    labSavedMode=labPreference(mode);
-    try{localStorage.setItem('seneca-async-start',labSavedMode)}catch(e){}
+    if(mode!=='pilot_peer'){
+      labSavedMode=labPreference(mode);
+      try{localStorage.setItem('seneca-async-start',labSavedMode)}catch(e){}
+    }
     if($('lab-repeat').checked)args.push(true);
   }
   callApi('lab_queue',...args);

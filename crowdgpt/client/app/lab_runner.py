@@ -15,15 +15,15 @@ import urllib.request
 import zipfile
 
 # The installer and the final fallback always use this client release's pin.
-URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.13/SENECA-Lab.zip"
-DIGEST = "60528562a83d1f1fe33fb016b0601a7e965f8a85c000df787c5c9d7fa8ef9eb1"
+URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.14/SENECA-Lab.zip"
+DIGEST = "cfbecf5b4d839f6f682662b7e3c144f71d155b66d237a4b534c23ff8aeabf709"
 MAXIMUM = 8 * 1024**2
-ASYNC = ("pilot", "pilot_direct", "pilot_optimize")
+ASYNC = ("pilot", "pilot_direct", "pilot_optimize", "pilot_peer")
 MODES = ("speed", *ASYNC, "receipt", "reference")
 EVENTS = ("setup", "download", "transfer", "stage", "progress", "result", "skipped", "submitted", "full_checks", "upload",
           "offer","installing","torch_only","recommended","checks","checks_unavailable","no_runtime",
           "encode_failed",
-          "session", "verification", "finishing", "paused", "enrollment_limit",
+          "session", "verification", "peer_role", "peer_unavailable", "finishing", "paused", "enrollment_limit",
           "incomplete", "saved", "done", "cancelled", "unavailable", "profile_failed", "block_failed", "failed")
 
 
@@ -31,7 +31,7 @@ def preferred_startup():
     try:
         with (Path.home()/".cache"/"crowdgpt-lab"/"startup.txt").open(encoding="ascii") as f:
             mode = f.read(32)
-        if mode in ASYNC:
+        if mode in ASYNC and mode != "pilot_peer":
             return mode
     except (OSError, UnicodeError):
         pass
@@ -166,7 +166,7 @@ def message(line):
                 1 <= data["index"] <= data["count"] <= 32):
             return None
         return {k: data[k] for k in ("event", "phase", *fields)}
-    for key in ("speed","reserved","loss","steps","total","lag","weight","failed","pending","space","cosine","ratio","accepted","rejected","delayed","session","eta"):
+    for key in ("speed","reserved","loss","steps","total","lag","weight","failed","pending","space","cosine","ratio","accepted","rejected","delayed","session","eta","matched","disputed"):
         value = data.get(key)
         low, high = (-1,1) if key=="cosine" else (0,1e9)
         if type(value) in (float,int) and math.isfinite(value) and low <= value <= high:
@@ -257,7 +257,7 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False, at
             check()
             entry = package(Path(tmp),cache,check,notify)
             check()
-            if mode in ASYNC:
+            if mode in ASYNC and mode != "pilot_peer":
                 # Only the startup profile persists. No enrollment or restart permissions.
                 try:
                     choice = Path(tmp)/"startup.txt"
@@ -315,7 +315,7 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False, at
                     terminate(proc)
                     reader.join(timeout=3)
                 check()
-                if last and last[0] in ("unavailable","incomplete","cancelled","no_runtime","profile_failed","block_failed","enrollment_limit"):
+                if last and last[0] in ("unavailable","peer_unavailable","incomplete","cancelled","no_runtime","profile_failed","block_failed","enrollment_limit"):
                     return last[0]
                 if proc.returncode==0 and last and last[0] in ("done","saved","paused"):
                     return last[0]
