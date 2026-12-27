@@ -4,6 +4,12 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.36 - 2026-12-27
+
+### Fixed
+- Online staleness damping now accounts for true outer-step movement (`poolLagOuter` with `CROWDGPT_STALE_DAMP_HALF_OUTER=1.0`) in addition to raw update count, preventing 3-to-5-outer-step stale deltas from compounding into weight-norm overshoot under high solo throughput.
+- Raised default `CROWDGPT_ONLINE_STEP_TOKENS` from `50M` to `100M` (also cleanly resetting any carried outer momentum buffer on upgrade), raised `CROWDGPT_MAX_STALE_STEPS` to `128`, and capped per-pool `target_steps` at `2x` `TARGET_LOCAL_STEPS` (`1000` micro-steps / `125` optimizer steps) so fast GPUs submit fresher, bounded updates instead of oversized 2500-step single-step norm kicks.
+
 ## 3.35 - 2026-12-27
 
 ### Changed
