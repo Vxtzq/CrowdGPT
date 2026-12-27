@@ -4,6 +4,15 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.37 - 2026-12-27
+
+### Changed
+- Online staleness damping now uses true outer-step movement (`outer_lag`) exclusively whenever available, with `CROWDGPT_STALE_DAMP_HALF_OUTER` raised from `1.0` to `1.5`, falling back to raw update-count damping (`CROWDGPT_STALE_DAMP_HALF_STEPS`) only when `outer_lag` is unavailable (such as immediately after a restart) or disabled. This removes the double-damping penalty that kept fresh bounded pools at ~0.48x weight.
+- Lowered default `CROWDGPT_ONLINE_STEP_TOKENS` from `100M` to `75M` (cleanly resetting carried outer momentum on upgrade) to recover effective learning pace while keeping `2x` (`1000`-step) pool bounds and bounded outer-step lag.
+
+### Fixed
+- Adaptive-solo-eligible clients now check compatible open rescue seats before starting a solo pool, preventing stranded paired pools from timing out and discarding their partner's delivered delta while preserving the rescuer's pending solo grant for their next task.
+
 ## 3.36 - 2026-12-27
 
 ### Fixed
