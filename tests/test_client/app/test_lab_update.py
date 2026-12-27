@@ -1,4 +1,5 @@
 """SENECA trust, offline fallback, interruption and bridge checks with throwaway keys."""
+import base64
 import hashlib
 import io
 import json
@@ -44,6 +45,14 @@ def descriptor(data, version="9.12", seed=signing.SEED, **extra):
     return json.dumps({"signed": fields, "signature": signature}).encode()
 
 
+class LabKeyScope(unittest.TestCase):
+    def test_lab_key_is_separate_from_client_release_keys(self):
+        public = base64.b64decode(update.LAB_PUBKEY, validate=True)
+        self.assertEqual(len(public), 32)
+        self.assertNotIn(update.LAB_PUBKEY, client.UPDATE_PUBKEYS)
+        self.assertNotIn(update.LAB_PUBKEY, client.UPDATE_PUBKEY_EXPIRES)
+
+
 class SignedLab(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -79,6 +88,31 @@ class SignedLab(unittest.TestCase):
         self.assertEqual(self.events[-1], dict(event="lab_version", version=version, fallback=fallback))
         self.assertTrue(entry.is_file())
         return entry.read_bytes()
+
+    def test_lab_signer_can_upgrade_the_lab_only(self):
+        delegated = signing.public_key(signing.OTHER_SEED)
+        self.serve(seed=signing.OTHER_SEED)
+        with mock.patch.object(update, "LAB_PUBKEY", delegated):
+            self.assertIn(b"'test'", self.choose("9.12"))
+            release = signing.manifest_bytes(client, "9.12", {})
+            signature = signing.sign(signing.OTHER_SEED, release)
+            self.assertFalse(client._verify_manifest(release, signature))
+            self.assertEqual(client.UPDATE_PUBKEYS, (signing.PUBLIC_KEY,))
+        # A client release removing the delegation invalidates existing cached kits too.
+        self.remote.clear()
+        self.assertIn(b"'pin'", self.choose(update.PIN, True))
+
+    def test_temporary_signer_is_excluded_even_before_expiry(self):
+        temporary = signing.public_key(signing.OTHER_SEED)
+        with mock.patch.object(client, "UPDATE_PUBKEYS", (signing.PUBLIC_KEY, temporary)), \
+                mock.patch.object(client, "UPDATE_PUBKEY_EXPIRES", {temporary: None}):
+            self.assertNotIn(temporary, update.trusted_keys())
+            self.serve(seed=signing.OTHER_SEED)
+            self.choose(update.PIN, True)
+            with mock.patch.object(update, "LAB_PUBKEY", temporary):
+                self.assertEqual(update.trusted_keys(), (signing.PUBLIC_KEY,))
+        with mock.patch.object(client, "UPDATE_PUBKEYS", ()):
+            self.assertEqual(update.trusted_keys(), ())
 
     def test_signed_upgrade_then_offline_and_reuse(self):
         self.serve()

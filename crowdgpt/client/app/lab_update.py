@@ -18,12 +18,19 @@ RELEASE = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-b
 MAX_DESCRIPTOR = 4096
 MAX_PACKAGE = 8 * 1024**2
 PIN = "4.14"
+# Ed25519 for SENECA desktop v1 only. A signed client release controls delegation.
+LAB_PUBKEY = "4W+Xtc2j2Ww00bjH+BSuK0Qf4ulW5SXzPxn9BdynI0A="
 log = logging.getLogger(__name__)
 
 
 def trusted_keys():
-    # A temporary CrowdGPT key cannot authorise an independently cached Lab.
-    return tuple(k for k in launcher.UPDATE_PUBKEYS if k not in launcher.UPDATE_PUBKEY_EXPIRES)
+    # Keep the channel disabled in builds without a permanent release key.
+    # Temporary keys cannot authorise an independently cached Lab.
+    temporary = launcher.UPDATE_PUBKEY_EXPIRES
+    permanent = tuple(k for k in launcher.UPDATE_PUBKEYS if k not in temporary)
+    if not permanent or LAB_PUBKEY in temporary:
+        return permanent
+    return (*permanent, LAB_PUBKEY)
 
 
 def message(fields):
