@@ -472,6 +472,7 @@ labOptions();
 assert(!$('lab-run').disabled);
 for(const [phase,total,label] of [['baseline',32,'Original memory plan'],['candidate',32,'Alternative memory plan'],
                                   ['host_adam',40,'Async (retry with FP32 Adam in system RAM)'],
+                                  ['host_saved',40,'Async (saved FP32 Adam in system RAM)'],
                                   ['tuned',40,'Async (tuned)'],['fallback',40,'Async (retry on original plan)']]){
     labEvent({event:'stage', total, busy:true, case:'fla-tuned', phase});
     assert($('lab-stage').textContent.startsWith(label));
@@ -523,6 +524,12 @@ labEvent({event:'block_failed',phase:'oom',busy:false});
 assert.match($('lab-status').textContent,/ran out of memory/);
 labEvent({event:'block_failed',phase:'grad_error',busy:false});
 assert.match($('lab-status').textContent,/gradient check/);
+labEvent({event:'block_failed',phase:'kernel_fallback',case:'triton_driver',busy:false});
+assert.match($('lab-status').textContent,/Triton.*temp folder.*FP32.*No model/);
+labEvent({event:'block_failed',phase:'kernel_fallback',busy:false});
+assert.match($('lab-status').textContent,/DeltaNet/);
+labEvent({event:'block_failed',phase:'retry_memory',busy:false});
+assert.match($('lab-status').textContent,/system RAM/);
 labEvent({event:'block_failed',phase:'unknown',busy:false});
 assert.match($('lab-status').textContent,/run[.]log/);
 labEvent({event:'enrollment_limit',phase:'async',busy:false,retryAt:Math.floor(Date.now()/1000)+61});

@@ -1,6 +1,7 @@
 """Run the reviewed SENECA package as a separate desktop child. No coordinator configuration."""
 import hashlib
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -328,6 +329,13 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False, at
                     terminate(proc)
                     reader.join(timeout=3)
                 check()
+                if proc.returncode and (not last or last[0] not in (
+                        "cancelled","enrollment_limit","unavailable","peer_unavailable")):
+                    # The child may print local paths or tokens. Keep only the
+                    # exit code and the allowlisted event in the client log.
+                    logging.getLogger(__name__).warning(
+                        "SENECA Lab exited with code %s (last event %s)",
+                        proc.returncode, last[0] if last else "none")
                 if last and last[0] in ("unavailable","peer_unavailable","incomplete","cancelled","no_runtime","profile_failed","block_failed","enrollment_limit"):
                     return last[0]
                 if proc.returncode==0 and last and last[0] in ("done","saved","paused"):
