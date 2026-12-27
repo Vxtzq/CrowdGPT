@@ -17,7 +17,7 @@ FEED = "https://raw.githubusercontent.com/seneca-lm/seneca-lm/lab-updates/deskto
 RELEASE = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.{}/SENECA-Lab.zip"
 MAX_DESCRIPTOR = 4096
 MAX_PACKAGE = 8 * 1024**2
-PIN = "4.14"
+PIN = "4.17"
 # Ed25519 for SENECA desktop v1 only. A signed client release controls delegation.
 LAB_PUBKEY = "4W+Xtc2j2Ww00bjH+BSuK0Qf4ulW5SXzPxn9BdynI0A="
 log = logging.getLogger(__name__)
@@ -146,7 +146,10 @@ def _select(db, folder, check, unpack, probe, pin_digest):
     for number, descriptor, data in rows:
         try:
             fields = verify(descriptor, installed=True)
-            if version_number(fields["version"]) != number or number <= version_number(PIN):
+            # A signed download may become the next client's built-in fallback.
+            # Keep the verified offline copy only when its digest matches the pin.
+            if (version_number(fields["version"]) != number
+                    or (fields["version"] == PIN and fields["sha256"] != pin_digest)):
                 raise ValueError("Mismatched installed version")
             return prepare(fields, data), fields["version"], fallback or number != highest
         except InterruptedError:

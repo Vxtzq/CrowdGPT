@@ -89,6 +89,16 @@ class SignedLab(unittest.TestCase):
         self.assertTrue(entry.is_file())
         return entry.read_bytes()
 
+    def test_cached_update_becomes_the_new_pin(self):
+        self.serve()
+        self.choose("9.12")
+        self.remote.clear()
+        with mock.patch.object(update, "PIN", "9.12"):
+            # A different cached ZIP with the same version cannot replace the pin.
+            self.assertIn(b"'pin'", self.choose("9.12", True))
+            with mock.patch.object(runner, "DIGEST", hashlib.sha256(self.data).hexdigest()):
+                self.assertIn(b"'test'", self.choose("9.12", True))
+
     def test_lab_signer_can_upgrade_the_lab_only(self):
         delegated = signing.public_key(signing.OTHER_SEED)
         self.serve(seed=signing.OTHER_SEED)

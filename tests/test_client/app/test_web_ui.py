@@ -736,6 +736,31 @@ assert.match($('lab-data').textContent, /340 MB/);
 assert.doesNotMatch($('lab-sharing').textContent, /170 MB/);
 assert.equal($('lab-startup').value,'pilot');
 assert(!$('lab-startup-wrap').hidden);
+for(const device of ['cpu','mps','fp32']){
+    change('lab-consent',true);
+    $('lab-device').value=device;
+    change('lab-device',false);
+    assert(!$('lab-device-row').hidden && !$('lab-consent').checked && run.disabled);
+    assert.match($('lab-requirements').textContent,/FP32/);
+    if(device!=='fp32')assert.match($('lab-requirements').textContent,/20 GiB/);
+    assert.equal($('lab-startup').value,'pilot_direct');
+    change('lab-consent',true);
+    run.onclick();
+    assert.deepEqual(calls.pop(),['lab_queue','pilot_direct_'+device,'now',120,false,true]);
+    $('lab-startup').value='pilot_peer';
+    change('lab-startup',false);
+    assert(run.disabled && !$('lab-consent').checked);
+    assert.match($('lab-sharing').textContent,/rounded tok.s and block progress/);
+    change('lab-repeat',true);
+    change('lab-consent',true);
+    run.onclick();
+    assert.deepEqual(calls.pop(),['lab_queue','pilot_peer_'+device,'now',120,false,true,true]);
+    change('lab-async',false);
+    assert($('lab-device-row').hidden && !$('lab-repeat').checked);
+    change('lab-async',true);
+    assert.equal($('lab-device').value,'bf16');
+    assert.equal($('lab-startup').value,'pilot');
+}
 for(const mode of ['pilot_direct','pilot_optimize','pilot']){
     change('lab-consent',true);
     $('lab-startup').value=mode;
