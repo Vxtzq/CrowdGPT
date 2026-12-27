@@ -183,7 +183,7 @@ def main(entry, args):
 
     if args[0] != "pilot_receipt":
         observe_files(app, emit)
-    if args[0] in ("pilot", "pilot_direct", "pilot_optimize"):
+    if args[0] in ("pilot", "pilot_direct", "pilot_optimize", "pilot_peer"):
         import full_client
         observe_history(full_client, emit)
         observe_blocks(app, desktop)
