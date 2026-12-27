@@ -4,6 +4,24 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.60 - 2026-12-27
+
+### New
+- Added opt-in runtime-compiled CUDA/PTX kernels for Crowd-v1.7 on NVIDIA GPUs (compute capability 6.0+), gated behind CROWDGPT_CUDA_KERNELS=1 and a Settings → Training toggle, with calibrated checkpoint planning and 600-step SPK3 cross-check verification (#545).
+- SENECA Lab 4.13 honors the cuDNN setting, shows the attention kernel during tests and hides extra Python windows on Windows. Async downloads use parallel transfers, a verified local cache and a private Hugging Face mirror (#548).
+
+### Changed
+- Release 4.60.
+
+### Fixed
+- Chunked attention now scales scores by the input head dimension and chunked cross-entropy uses the active vocabulary size instead of v1.6 constants, preventing silent divergence or shape errors on models with different dimensions (#534).
+- Fixed MOSAIC head recalibration learning rate, device placement, and local head preservation across slices, honoured the configured chunk size for multi-token prediction loss, and stopped paradigm cross-entropy from dropping the final token in each sequence (#535).
+- Isolated overview dashboard endpoint failures so a slow or failing coordinator request no longer blocks the remaining metrics or skips backoff, and indexed local journal lookups to keep dashboard snapshots fast over long histories (#536).
+- Streamed large weight tensors in 16 MB slices during sparse delta encoding, cutting the temporary host-RAM spike while keeping uploaded deltas bit-identical (#537).
+- On Linux with Wayland, the window now fills the space the desktop gives it. On tiling desktops such as Hyprland the dashboard used to stay at 1040x800 in a corner of a bigger, empty window (#543).
+- Pre-Ampere NVIDIA GPUs (compute capability below 8.0, including Pascal and Turing) now default to FP32 instead of software-emulated BF16, avoiding math-SDPA out-of-memory errors and slower emulated DeltaNet kernels (#544).
+- The installer no longer offers Flash on systems without a published Rust trainer, so Windows installs stop failing with a 404, and Full stays available on PCs that have an NVIDIA card next to an integrated Radeon (#547).
+
 ## 4.59 - 2026-12-26
 
 ### New

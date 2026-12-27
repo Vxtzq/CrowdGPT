@@ -4,6 +4,12 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.34 - 2026-12-27
+
+### Fixed
+- Short pools capped by slow peers or round-end budgets now cap `targetWarmupSteps` to 25% of their optimizer steps (minimum 2 steps so cold-start AdamW still damps step 0 at `0.5x` LR), preventing 2-to-10-optimizer-step pools from spending their entire task inside warmup.
+- Matchmaking now breaks ties among equally compatible non-starved forming pools by throughput proximity (`tok/s` bucket), reducing unnecessary step-budget collapses when fast and slow GPUs are waiting together while keeping starved slow peers prioritized.
+
 ## 3.33 - 2026-12-26
 
 ### Fixed
