@@ -4,6 +4,14 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.62 - 2026-12-27
+
+### New
+- You can now run SENECA Lab Async training and peer checks in FP32 on compatible older GPUs, Apple Silicon or a CPU. Choose the device in the desktop app or the authenticated Web UI. GPU BF16 remains the default (#554).
+
+### Changed
+- Release 4.62.
+
 ## 4.61 - 2026-12-27
 
 ### New
