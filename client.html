@@ -2023,11 +2023,16 @@ function labEvent(d){
       oom:'The device ran out of memory. Close other apps or check the memory limit.',
       low_budget:'SENECA could not set a memory budget. Check the memory settings.',
       grad_error:'The gradient check failed. The block was discarded.',
-      kernel_fallback:'The requested DeltaNet kernel could not run.',
+      kernel_fallback:'The DeltaNet kernel failed. Check FLA and Triton or try Async with FP32.',
+      retry_memory:'FP32 Adam needs about 12 GiB of free system RAM. Close other apps and retry.',
+      dependency:'A required package failed to load. Check the latest SENECA run.log.',
+      time_limit:'The training block timed out. Check the latest SENECA run.log.',
       runtime_exit:'The worker exited early. Check the latest SENECA run.log.',
       identity_unavailable:'SENECA could not confirm the selected device.'
     }[d.phase];
-    if(reason)$('lab-status').textContent='Async stopped before upload. '+reason;
+    if(d.phase==='kernel_fallback'&&d.case==='triton_driver'){
+      $('lab-status').textContent='Triton could not start. Check free space and write access in your temp folder or try Async with FP32. No model was downloaded.';
+    }else if(reason)$('lab-status').textContent='SENECA stopped before upload. '+reason;
   }
   if(d.event==='download'||d.event==='transfer')labTransfer(d);
   else if(!$('lab-transfer').hidden&&(!labBusy||!['verification','finishing','checks_unavailable'].includes(d.event))){
@@ -2057,7 +2062,8 @@ function labEvent(d){
   $('lab-offer').hidden=d.event!=='offer';
   const memoryLabel=({baseline:'Original memory plan',candidate:'Alternative memory plan',
     tuned:'Async (tuned)',fallback:'Async (retry on original plan)',
-    host_adam:'Async (retry with FP32 Adam in system RAM)'})[d.phase];
+    host_adam:'Async (retry with FP32 Adam in system RAM)',
+    host_saved:'Async (saved FP32 Adam in system RAM)'})[d.phase];
   if(d.event==='offer'){
     labChoice=d.choice;
     $('lab-missing').textContent=d.phase==='torch'?'Torch BF16 works. SENECA needs fla-core 0.6.2 and compatible Triton for FLA.':'SENECA needs a compatible GPU environment.';

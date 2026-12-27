@@ -312,6 +312,9 @@ class RunnerTests(unittest.TestCase):
                 "import desktop\n"
                 "app.invoke('failed',relay=None)\n"
                 "desktop.event('profile_failed')\n"
+                "app.invoke('kernel_fallback',relay=None)\n"
+                "desktop.event('profile_failed')\n"
+                "desktop.event('block_failed',phase='kernel_fallback',case='triton_driver',stderr='private')\n"
                 "app.invoke('oom',relay=True)\n"
                 "app.invoke('runtime_exit',relay=True)\n"
                 "desktop.event('profile_failed')\n", encoding='ascii')
@@ -321,6 +324,8 @@ class RunnerTests(unittest.TestCase):
                 outcome = lab_runner.run('pilot_optimize', 1, threading.Event(), events.append)
             self.assertEqual(outcome, 'block_failed')
             self.assertEqual(events, [dict(event='profile_failed'),
+                                      dict(event='block_failed', phase='kernel_fallback'),
+                                      dict(event='block_failed', phase='kernel_fallback',case='triton_driver'),
                                       dict(event='block_failed', phase='runtime_exit')])
 
     def test_async_startup_reaches_the_pinned_launcher(self):

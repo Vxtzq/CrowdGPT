@@ -112,12 +112,15 @@ def observe_blocks(app, desktop):
         nonlocal reason
         reason = None
         result = invoke(*args, **kwargs)
-        if kwargs.get("relay") is not None and isinstance(result, dict):
+        if isinstance(result, dict):
             # The kit may retry with another plan. Only surface the last
             # attempt if the kit ultimately declares the block unsuccessful.
             status = result.get("status")
-            reason = status if status in ("oom", "low_budget", "grad_error", "kernel_fallback",
-                                          "runtime_exit", "identity_unavailable") else "unknown"
+            if status in ("oom", "low_budget", "grad_error", "kernel_fallback", "runtime_exit",
+                          "identity_unavailable", "dependency", "time_limit", "retry_memory"):
+                reason = status
+            elif kwargs.get("relay") is not None and status != "ok":
+                reason = "unknown"
         return result
 
     def report(name, **fields):
