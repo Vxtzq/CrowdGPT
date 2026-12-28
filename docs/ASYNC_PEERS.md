@@ -8,6 +8,20 @@ On the command line, set `CROWDGPT_ASYNC_PEER=1` in the environment before launc
 the client. Set it to `0` to force the option off. Remove the variable to use the
 saved setting again. Changes in Settings take effect on the next task request.
 
+**Settings → Training → Automatic FLA setup** is independent of peer checks.
+Enable it and restart a full, installer-managed Windows or Linux installation
+to check for missing FLA and Triton packages. A verified release can install
+compatible pinned wheels. Custom package indexes, disabled updates and unmanaged
+environments are left alone. With no saved choice the existing update policy
+applies. `CROWDGPT_AUTO_FLA` overrides the checkbox. Turning off downloads in
+Settings leaves working libraries available.
+
+The client advertises FLA only when compatible with the selected BF16 devices.
+A coordinator can still require Torch for a given task. The activity log shows
+the advertised and assigned kernels. The client tracks Torch and FLA speeds
+separately after eligible training runs. An FLA-only sample cannot size a
+Torch fallback. No extra benchmark or change to verification is required.
+
 The coordinator must also enable the experiment and include your account.
 Regular tasks still work. You need Hugging Face weights, the engram and the
 standard sparse and Q4 codecs. Keep the default codec settings.

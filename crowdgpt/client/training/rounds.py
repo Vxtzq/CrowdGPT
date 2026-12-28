@@ -458,10 +458,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         # whose next pool needs fewer steps. Not after a Stop/activity pause (another app may have
         # been competing for the device) nor for runs under THROUGHPUT_MIN_TRAIN_S.
         _tps = None if se.is_set() else throughput._record_throughput(
-            throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)
+            throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s,
+            kernel=getattr(model, "deltanet_kernel", None) if is_v17 else None)
         if _tps:
             _mode = "bf16" if ua else "fp32"
-            _by_prec = throughput._reported_tokens_per_sec_by_precision()
+            _by_prec = throughput._reported_tokens_per_sec_by_precision(kernel=crowd_v17._detect_deltanet_kernel())
             _legacy = (_by_prec.get("fp32") if _mode == "fp32"
                        else (min(_by_prec.values()) if _by_prec else None))
             _rep = f"{(_legacy or _tps):,.0f} tok/s"

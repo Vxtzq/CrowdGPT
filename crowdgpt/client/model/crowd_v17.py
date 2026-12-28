@@ -38,7 +38,7 @@ except Exception:
 
 def _fla_diagnostic():
     """Local explanation for a Torch advertisement. Never sent to the server."""
-    if os.environ.get("CROWD_V1_7_DISABLE_FLA", "0").strip().lower() in ("1", "true", "yes"):
+    if os.environ.get("CROWD_V1_7_DISABLE_FLA", "0").strip().lower() in ("1", "true", "yes", "on"):
         return "FLA disabled by CROWD_V1_7_DISABLE_FLA"
     if getattr(device_state.train_device, "type", None) != "cuda":
         return "FLA requires a CUDA or ROCm device"
@@ -84,7 +84,7 @@ def _v17_fla_compatible_for_device(device=None):
     dev = device_state.train_device if device is None else device
     if not _HAS_FLA_DELTANET or _FLA_DELTANET_FAILED or dev is None or getattr(dev, "type", None) != "cuda":
         return False
-    if os.environ.get("CROWD_V1_7_DISABLE_FLA", "0").strip().lower() in ("1", "true", "yes"):
+    if os.environ.get("CROWD_V1_7_DISABLE_FLA", "0").strip().lower() in ("1", "true", "yes", "on"):
         return False
     try:
         import triton  # type: ignore
@@ -95,6 +95,9 @@ def _v17_fla_compatible_for_device(device=None):
             return False
         if getattr(torch.version, "hip", None) is None:
             cc_major, _ = torch.cuda.get_device_capability(dev)
+            if cc_major < 8:
+                _FLA_FAILURE_REASON = "FLA requires native BF16 on CUDA (SM 8.0 or newer)"
+                return False
             if cc_major >= 10 and not _v17_version_at_least(triton_ver, (3, 7, 1)):
                 _FLA_FAILURE_REASON = "Blackwell requires Triton 3.7.1 or newer"
                 _FLA_DELTANET_FAILED = True

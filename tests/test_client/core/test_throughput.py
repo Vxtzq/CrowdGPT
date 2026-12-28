@@ -53,6 +53,23 @@ class _Base(unittest.TestCase):
 
 
 class HeaderTest(_Base):
+    def test_bf16_kernel_rates_do_not_pollute_each_other(self):
+        key = client.throughput._throughput_key()
+        def measure(kernel, rate):
+            client.throughput._record_throughput(key, "bf16", rate * 600, 600, kernel=kernel)
+        measure("fla", 8000)
+        with mock.patch.object(client.accel, "_pick_autocast", return_value=(True, None)), \
+                mock.patch.object(client.client_headers.crowd_v17, "_detect_deltanet_kernel",
+                                  return_value="torch") as kernel:
+            self.assertNotIn(HEADER_BF16, client.client_headers._hardware_headers())
+            measure("torch", 3000)
+            measure("fla", 9000)
+            self.assertEqual(client.client_headers._hardware_headers()[HEADER_BF16], "3000")
+            kernel.return_value = "fla"
+            self.assertEqual(client.client_headers._hardware_headers()[HEADER_BF16], "8500")
+            with mock.patch.object(client.client_headers.gpu_pin, "_multi_gpu_heterogeneous", return_value=True):
+                self.assertEqual(client.client_headers._hardware_headers()["X-Client-DeltaNet-Kernel"], "torch")
+
     def test_absent_before_any_measured_task(self):
         self.assertFalse(self.path.exists())
         h = client.client_headers._hardware_headers()
@@ -205,7 +222,8 @@ class TrainingLoopTest(unittest.TestCase):
         src = inspect.getsource(client.rounds.run_single_round_wrapper)
         for needle in ("_train_tt0 = tt",
                        "_train_s = time.monotonic() - _train_t0",
-                       'throughput._record_throughput(\n            throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)',
+                       'throughput._record_throughput(\n            throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s,',
+                       'kernel=getattr(model, "deltanet_kernel", None) if is_v17 else None',
                        # skipped after a Stop/activity pause
                        "_tps = None if se.is_set() else throughput._record_throughput("):
             self.assertTrue(needle in src, f"run_single_round_wrapper lacks {needle!r}")

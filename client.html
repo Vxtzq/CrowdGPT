@@ -884,6 +884,7 @@ body.dark{--dz-shield-stroke:#2e9e4a}
             <div class="dz-gpus" id="gpu-select" role="group" aria-label="GPUs to train on"></div><p class="dz-gpunote" id="gpu-note" hidden></p></div>
           <div class="dz-field"><div><b>VRAM limit</b><small>Lower uses less VRAM and streams more from RAM, which is slower. Applies from the next task.</small></div><div class="ctl" id="dz-s-vram"></div></div>
           <div class="dz-field" id="dz-s-attn-row"><div><b>Attention kernel <span class="dz-tag">Experimental</span></b><small>PyTorch attention backend. Applies from the next task.</small></div><div class="ctl"><select class="backend-select" id="attn-select" aria-label="Attention kernel" disabled><option value="auto">Auto (default)</option><option value="cudnn">cuDNN (NVIDIA — experimental)</option><option value="fastest">Fastest (benchmark)</option></select></div><p class="dz-gpunote" id="attn-note" hidden></p></div>
+          <div class="dz-field"><div><b>Automatic FLA setup</b><small>Check for missing Triton and FLA packages on startup. Download verified packages for compatible GPUs. Restart to apply.</small></div><div class="ctl"><input type="checkbox" id="auto-fla-toggle" class="dz-check" aria-label="Automatic FLA setup" disabled></div><p class="dz-gpunote" id="auto-fla-note" hidden></p></div>
           <div class="dz-field"><div><b>Async peer checks <span class="dz-tag">Experimental</span></b><small>Allow the coordinator to assign training or independent verification from the next task. Requires a participating account and PyTorch. Shadow tasks use compute without changing weights or earning points.</small></div><div class="ctl"><input type="checkbox" id="async-peer-toggle" class="dz-check" aria-label="Async peer checks" disabled></div><p class="dz-gpunote" id="async-peer-note" hidden></p></div>
           <div class="dz-field" id="dz-s-r9700-row"><div><b>R9700 BF16/FLA profile <span class="dz-tag">Experimental</span></b><small>Lowers activation checkpointing (and uses FP32 moments on non-8-bit pools) on 32 GB Radeon AI PRO R9700 GPUs. Uses ~2–3 GB more VRAM. Applies from the next task.</small></div><div class="ctl"><input type="checkbox" id="r9700-fla-toggle" class="dz-check" aria-label="R9700 BF16/FLA profile" disabled></div><p class="dz-gpunote" id="r9700-note" hidden></p></div>
           <div class="dz-field" id="dz-s-cuda-kernels-row"><div><b>Custom CUDA kernels <span class="dz-tag">Experimental</span></b><small>Runtime-compiled CUDA/PTX kernels for Crowd-v1.7 on NVIDIA GPUs (faster training and lower VRAM with no Triton/FLA needed). Applies from the next task.</small></div><div class="ctl"><input type="checkbox" id="cuda-kernels-toggle" class="dz-check" aria-label="Custom CUDA kernels" disabled></div><p class="dz-gpunote" id="cuda-kernels-note" hidden></p></div>
@@ -1026,7 +1027,7 @@ document.getElementById('go-to-login').addEventListener('click',e=>{e.preventDef
 function canCall(name) {
     const web = window.__CROWD_WEB__;
     if (web && !(web.methods || ['login','register','login_anon','logout','start','stop','stop_after_current',
-                                'get_backends','set_backend','set_gpu','set_vram','set_attn','set_r9700_fla','set_cuda_kernels','set_async_peer']).includes(name)) return false;
+                                'get_backends','set_backend','set_gpu','set_vram','set_attn','set_r9700_fla','set_cuda_kernels','set_async_peer','set_auto_fla']).includes(name)) return false;
     return typeof window.pywebview?.api?.[name] === 'function';
 }
 async function invokeApi(name, ...args) {
@@ -1058,8 +1059,8 @@ function showActionError(name, error) {
     }
     const fieldId = {set_backend:'backend-select',set_vram:'vram-select',set_attn:'attn-select'}[name];
     if (name === 'set_gpu') drawGpus();
-    if (name === 'set_async_peer') {
-        const cb = document.getElementById('async-peer-toggle');
+    if (name === 'set_async_peer' || name === 'set_auto_fla') {
+        const cb = document.getElementById(name === 'set_auto_fla' ? 'auto-fla-toggle' : 'async-peer-toggle');
         if (cb) cb.checked = cb.dataset.current === '1';
     }
     if (name === 'set_r9700_fla') {
@@ -1135,6 +1136,14 @@ function drawTrainingOptions(data){
         }
         aNote.textContent=msg;aNote.classList.toggle('warn',warn);aNote.hidden=!msg;
     }
+    const fla=document.getElementById('auto-fla-toggle'),flaNote=document.getElementById('auto-fla-note');
+    if(fla&&flaNote){
+        fla.checked=!!d.auto_fla;
+        fla.dataset.current=fla.checked?'1':'0';
+        fla.disabled=!!d.auto_fla_reason||d.auto_fla===undefined;
+        flaNote.hidden=!d.auto_fla_reason;
+        flaNote.textContent=d.auto_fla_reason||'';
+    }
     const peer=document.getElementById('async-peer-toggle'),peerNote=document.getElementById('async-peer-note');
     if(peer&&peerNote){
         peer.checked=!!d.async_peer;
@@ -1183,6 +1192,7 @@ function drawTrainingOptions(data){
 }
 document.getElementById('attn-select').addEventListener('change',e=>{callApi('set_attn',e.target.value)});
 document.getElementById('async-peer-toggle').addEventListener('change',e=>{callApi('set_async_peer',e.target.checked)});
+document.getElementById('auto-fla-toggle').addEventListener('change',e=>{callApi('set_auto_fla',e.target.checked)});
 document.getElementById('r9700-fla-toggle').addEventListener('change',e=>{callApi('set_r9700_fla',!!e.target.checked)});
 document.getElementById('cuda-kernels-toggle').addEventListener('change',e=>{callApi('set_cuda_kernels',!!e.target.checked)});
 // v2.1 GPU SELECTOR

@@ -155,6 +155,30 @@ class OptionalWheelsTest(FetchCase):
             client._finish_gpu_update(self.home, startup=True)
             signed.assert_not_called()
 
+    def test_fla_choice_on_managed_start_and_signed_handoff(self):
+        from crowdgpt.client.core import gpu_extras
+        import os
+        options = self.home / "checkpoints" / "training_options.json"
+        options.parent.mkdir(exist_ok=True)
+        with mock.patch.object(gpu_extras, "provision") as install, \
+                mock.patch.object(gpu_extras, "needs_setup", return_value=True), \
+                mock.patch.object(client, "_is_release_install", return_value=True), \
+                mock.patch.object(client.sys, "argv", ["client.py"]), \
+                mock.patch.dict(os.environ, {"CROWDGPT_UPDATE_POLICY": "ask"}, clear=True):
+            options.write_text('{"auto_fla":true}')
+            client._finish_gpu_update(self.home, startup=True)
+            install.assert_called_once()
+            install.reset_mock()
+            os.environ["CROWD_V1_7_DISABLE_FLA"] = "1"
+            client._finish_gpu_update(self.home, startup=True)
+            os.environ.pop("CROWD_V1_7_DISABLE_FLA")
+            os.environ["CROWDGPT_UPDATE_POLICY"] = "auto"
+            for content in ('{"auto_fla":false}', '{"auto_fla":"yes"}', '{'):
+                options.write_text(content)
+                client._finish_gpu_update(self.home, startup=True)
+                client._finish_gpu_update(self.home)
+            install.assert_not_called()
+
     def test_only_a_signed_handoff_runs_the_hook_once_after_saving(self):
         def finish(base):
             # Windows runners may expose the same temp directory via an 8.3 alias.
