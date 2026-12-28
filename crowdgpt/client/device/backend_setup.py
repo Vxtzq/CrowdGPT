@@ -3,7 +3,7 @@ import os, time
 import torch
 
 from crowdgpt.client.core import launcher, config
-from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, hwprobe, vram_budget, memory_estimate, placement, low_vram, rocm_blas, burn_backend
+from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, hwprobe, vram_budget, memory_estimate, placement, low_vram, rocm_blas, burn_backend, v2_release
 from crowdgpt.client.model import kernels, kernel_select
 from crowdgpt.client.training import engram_adam
 
@@ -77,6 +77,8 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
         device_state.train_device = None
         emit('meta', {'backend': device_state.train_backend})
         emit('log', f"Backend: {device_state.train_backend} ({selected_backend})")
+        if burn_backend.is_v2_backend(selected_backend) and not burn_backend.engine_bin(selected_backend):
+            v2_release.ensure_binary(selected_backend, emit=emit)
         if not burn_backend.engine_bin(selected_backend):
             emit('log', burn_backend.missing_bin_message(selected_backend))
         return

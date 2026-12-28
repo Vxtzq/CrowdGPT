@@ -22,53 +22,60 @@ class TrainingOptsPersistenceTests(unittest.TestCase):
         p.start(); self.addCleanup(p.stop)
         env = mock.patch.dict(os.environ, {}, clear=False)
         env.start(); self.addCleanup(env.stop)
-        for k in ("CROWDGPT_ATTN", "CROWDGPT_R9700_FLA", "CROWDGPT_CUDA_KERNELS", "CROWDGPT_DISABLE_BNB"):
+        for k in ("CROWDGPT_ATTN", "CROWDGPT_R9700_FLA", "CROWDGPT_CUDA_KERNELS", "CROWDGPT_V2_ENGINE", "CROWDGPT_DISABLE_BNB"):
             os.environ.pop(k, None)
 
     def test_defaults_and_roundtrip(self):
         opts = client.training_opts
-        self.assertEqual(opts.load(), {"attn": "auto", "r9700_fla": False, "cuda_kernels": False})
+        self.assertEqual(opts.load(), {"attn": "auto", "r9700_fla": False, "cuda_kernels": False, "v2_engine": False})
         self.assertEqual(opts.effective_attn(), "auto")
         self.assertFalse(opts.effective_r9700_fla())
         self.assertFalse(opts.effective_cuda_kernels())
+        self.assertFalse(opts.effective_v2_engine())
 
         saved = opts.save(attn="cudnn")
-        self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": False, "cuda_kernels": False})
+        self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": False, "cuda_kernels": False, "v2_engine": False})
         self.assertEqual(opts.effective_attn(), "cudnn")
 
         saved = opts.save(r9700_fla=True)
-        self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": True, "cuda_kernels": False})
-        self.assertEqual(opts.load(), {"attn": "cudnn", "r9700_fla": True, "cuda_kernels": False})
+        self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": True, "cuda_kernels": False, "v2_engine": False})
+        self.assertEqual(opts.load(), {"attn": "cudnn", "r9700_fla": True, "cuda_kernels": False, "v2_engine": False})
         self.assertTrue(opts.effective_r9700_fla())
 
         saved = opts.save(cuda_kernels=True)
-        self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": True, "cuda_kernels": True})
+        self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": True, "cuda_kernels": True, "v2_engine": False})
         self.assertTrue(opts.effective_cuda_kernels())
+
+        saved = opts.save(v2_engine=True)
+        self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": True, "cuda_kernels": True, "v2_engine": True})
+        self.assertTrue(opts.effective_v2_engine())
 
     def test_invalid_or_corrupt_file_falls_back_to_defaults(self):
         opts = client.training_opts
         opts.opts_file().write_text("{not json", encoding="utf-8")
-        self.assertEqual(opts.load(), {"attn": "auto", "r9700_fla": False, "cuda_kernels": False})
+        self.assertEqual(opts.load(), {"attn": "auto", "r9700_fla": False, "cuda_kernels": False, "v2_engine": False})
 
-        opts.opts_file().write_text(json.dumps({"attn": "bogus", "r9700_fla": 1, "cuda_kernels": 1}), encoding="utf-8")
-        self.assertEqual(opts.load(), {"attn": "auto", "r9700_fla": True, "cuda_kernels": True})
+        opts.opts_file().write_text(json.dumps({"attn": "bogus", "r9700_fla": 1, "cuda_kernels": 1, "v2_engine": 1}), encoding="utf-8")
+        self.assertEqual(opts.load(), {"attn": "auto", "r9700_fla": True, "cuda_kernels": True, "v2_engine": True})
 
         self.assertEqual(opts.save(attn="unknown")["attn"], "auto")
 
     def test_env_vars_beat_saved_options(self):
         opts = client.training_opts
-        opts.save(attn="cudnn", r9700_fla=True, cuda_kernels=True)
-        with mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "chunked", "CROWDGPT_R9700_FLA": "0", "CROWDGPT_CUDA_KERNELS": "0"}):
+        opts.save(attn="cudnn", r9700_fla=True, cuda_kernels=True, v2_engine=True)
+        with mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "chunked", "CROWDGPT_R9700_FLA": "0", "CROWDGPT_CUDA_KERNELS": "0", "CROWDGPT_V2_ENGINE": "0"}):
             self.assertEqual(opts.effective_attn(), "chunked")
             self.assertFalse(opts.effective_r9700_fla())
             self.assertFalse(opts.effective_cuda_kernels())
-            self.assertEqual(opts.env_overrides(), {"attn": "chunked", "r9700_fla": False, "cuda_kernels": False})
+            self.assertFalse(opts.effective_v2_engine())
+            self.assertEqual(opts.env_overrides(), {"attn": "chunked", "r9700_fla": False, "cuda_kernels": False, "v2_engine": False})
 
-        opts.save(attn="auto", r9700_fla=False, cuda_kernels=False)
-        with mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "fastest", "CROWDGPT_R9700_FLA": "1", "CROWDGPT_CUDA_KERNELS": "1"}):
+        opts.save(attn="auto", r9700_fla=False, cuda_kernels=False, v2_engine=False)
+        with mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "fastest", "CROWDGPT_R9700_FLA": "1", "CROWDGPT_CUDA_KERNELS": "1", "CROWDGPT_V2_ENGINE": "1"}):
             self.assertEqual(opts.effective_attn(), "fastest")
             self.assertTrue(opts.effective_r9700_fla())
             self.assertTrue(opts.effective_cuda_kernels())
+            self.assertTrue(opts.effective_v2_engine())
 
 
 class HardwareCompatibilityTests(unittest.TestCase):
@@ -81,7 +88,7 @@ class HardwareCompatibilityTests(unittest.TestCase):
         p2.start(); self.addCleanup(p2.stop)
         env = mock.patch.dict(os.environ, {}, clear=False)
         env.start(); self.addCleanup(env.stop)
-        for k in ("CROWDGPT_ATTN", "CROWDGPT_R9700_FLA", "CROWDGPT_CUDA_KERNELS", "CROWDGPT_DISABLE_BNB"):
+        for k in ("CROWDGPT_ATTN", "CROWDGPT_R9700_FLA", "CROWDGPT_CUDA_KERNELS", "CROWDGPT_V2_ENGINE", "CROWDGPT_DISABLE_BNB"):
             os.environ.pop(k, None)
 
     def test_nvidia_cuda_allows_cudnn_on_any_card_and_disables_r9700(self):
@@ -184,7 +191,7 @@ class DeviceSettingsApiTests(unittest.TestCase):
         p2.start(); self.addCleanup(p2.stop)
         env = mock.patch.dict(os.environ, {}, clear=False)
         env.start(); self.addCleanup(env.stop)
-        for k in ("CROWDGPT_ATTN", "CROWDGPT_R9700_FLA", "CROWDGPT_CUDA_KERNELS", "CROWDGPT_DISABLE_BNB"):
+        for k in ("CROWDGPT_ATTN", "CROWDGPT_R9700_FLA", "CROWDGPT_CUDA_KERNELS", "CROWDGPT_V2_ENGINE", "CROWDGPT_DISABLE_BNB"):
             os.environ.pop(k, None)
 
         api = self.api = client.jsapi.Api.__new__(client.jsapi.Api)
@@ -232,19 +239,22 @@ class DeviceSettingsApiTests(unittest.TestCase):
         self.assertTrue(any("Custom CUDA kernels: On" in m and "next round" in m for m in self.events.logs()))
 
     def test_env_override_logs_and_does_not_overwrite_saved_pref(self):
-        with mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "fastest", "CROWDGPT_R9700_FLA": "1", "CROWDGPT_CUDA_KERNELS": "1"}):
+        with mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "fastest", "CROWDGPT_R9700_FLA": "1", "CROWDGPT_CUDA_KERNELS": "1", "CROWDGPT_V2_ENGINE": "1"}):
             self.api.set_attn("cudnn")
             self.api.set_r9700_fla(False)
             self.api.set_cuda_kernels(False)
-        self.assertEqual(client.training_opts.load(), {"attn": "auto", "r9700_fla": False, "cuda_kernels": False})
+            self.api.set_v2_engine(False)
+        self.assertEqual(client.training_opts.load(), {"attn": "auto", "r9700_fla": False, "cuda_kernels": False, "v2_engine": False})
         self.assertTrue(any("CROWDGPT_ATTN=fastest" in m for m in self.events.logs()))
         self.assertTrue(any("CROWDGPT_R9700_FLA=1" in m for m in self.events.logs()))
         self.assertTrue(any("CROWDGPT_CUDA_KERNELS=1" in m for m in self.events.logs()))
+        self.assertTrue(any("CROWDGPT_V2_ENGINE=1" in m for m in self.events.logs()))
 
     def test_web_api_allowlist_includes_training_option_setters(self):
         self.assertIn("set_attn", web_app.WEB_API_METHODS)
         self.assertIn("set_r9700_fla", web_app.WEB_API_METHODS)
         self.assertIn("set_cuda_kernels", web_app.WEB_API_METHODS)
+        self.assertIn("set_v2_engine", web_app.WEB_API_METHODS)
         self.assertEqual(web_sink.WEB_STATE_GROUPS.get("training_options"), "training_options")
 
 
@@ -261,11 +271,15 @@ class ClientHtmlTrainingOptionsTests(unittest.TestCase):
             'id="dz-s-cuda-kernels-row"',
             'id="cuda-kernels-toggle"',
             'id="cuda-kernels-note"',
+            'id="dz-s-v2-engine-row"',
+            'id="v2-engine-toggle"',
+            'id="v2-engine-note"',
             "ev==='training_options'",
             "callApi('set_attn'",
             "callApi('set_r9700_fla'",
             "callApi('set_cuda_kernels'",
-            "'set_attn','set_r9700_fla','set_cuda_kernels'",
+            "callApi('set_v2_engine'",
+            "'set_attn','set_r9700_fla','set_cuda_kernels','set_v2_engine'",
         ):
             self.assertIn(token, html)
 

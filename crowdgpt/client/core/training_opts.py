@@ -1,7 +1,8 @@
-"""Persisted opt-in training optimizations (attention kernel, R9700 FLA profile, custom CUDA kernels)."""
+"""Persisted opt-in training optimizations (attention kernel, R9700 FLA profile, custom CUDA kernels, CrowdGPT v2 Rust engine)."""
 import json
 import logging
 import os
+import platform
 import re
 import threading
 
@@ -41,20 +42,21 @@ def load():
         raw = json.loads(opts_file().read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             _SAVED_CUDA_KERNELS = False
-            return {"attn": "auto", "r9700_fla": False, "cuda_kernels": False}
+            return {"attn": "auto", "r9700_fla": False, "cuda_kernels": False, "v2_engine": False}
         cuda_k = bool(raw.get("cuda_kernels", False))
         _SAVED_CUDA_KERNELS = cuda_k
         return {
             "attn": normalize_attn(raw.get("attn")),
             "r9700_fla": bool(raw.get("r9700_fla", False)),
             "cuda_kernels": cuda_k,
+            "v2_engine": bool(raw.get("v2_engine", False)),
         }
     except Exception:
         _SAVED_CUDA_KERNELS = False
-        return {"attn": "auto", "r9700_fla": False, "cuda_kernels": False}
+        return {"attn": "auto", "r9700_fla": False, "cuda_kernels": False, "v2_engine": False}
 
 
-def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET):
+def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET, v2_engine=_UNSET):
     """Persist one or more training options atomically and return the saved dict."""
     global _SAVED_CUDA_KERNELS
     with _LOCK:
@@ -65,6 +67,8 @@ def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET):
             cur["r9700_fla"] = bool(r9700_fla)
         if cuda_kernels is not _UNSET:
             cur["cuda_kernels"] = bool(cuda_kernels)
+        if v2_engine is not _UNSET:
+            cur["v2_engine"] = bool(v2_engine)
         _SAVED_CUDA_KERNELS = bool(cur["cuda_kernels"])
         try:
             storage._write_private(opts_file(), json.dumps(cur))
@@ -81,6 +85,7 @@ def env_overrides():
         "attn": raw_attn or None,
         "r9700_fla": (raw_r9700 == "1") if raw_r9700 else None,
         "cuda_kernels": _parse_bool_env("CROWDGPT_CUDA_KERNELS"),
+        "v2_engine": _parse_bool_env("CROWDGPT_V2_ENGINE"),
     }
 
 
@@ -111,6 +116,15 @@ def effective_cuda_kernels(saved=None):
     return bool(opts.get("cuda_kernels", False))
 
 
+def effective_v2_engine(saved=None):
+    """Whether the opt-in CrowdGPT v2 pure-Rust engine is enabled: CROWDGPT_V2_ENGINE env beats UI choice."""
+    env = _parse_bool_env("CROWDGPT_V2_ENGINE")
+    if env is not None:
+        return env
+    opts = load() if saved is None else saved
+    return bool(opts.get("v2_engine", False))
+
+
 def _r9700_gpu_compat(gpus, selected_gpus=None):
     if len(storage._MULTI_GPU_INDICES) > 1 or (selected_gpus and len(selected_gpus) > 1):
         return False, "Requires single-GPU training on a 32 GB Radeon AI PRO R9700 (disabled in multi-GPU mode)."
@@ -130,24 +144,70 @@ def _r9700_gpu_compat(gpus, selected_gpus=None):
     return False, "Requires a single 32 GB Radeon AI PRO R9700 on ROCm."
 
 
+def _v2_platform_supported():
+    if any(
+        os.environ.get(v)
+        for v in (
+            "CROWDGPT_V2_BIN",
+            "CROWDGPT_V2_CUDA_BIN",
+            "CROWDGPT_V2_VULKAN_BIN",
+            "CROWDGPT_V2_ROCM_BIN",
+            "CROWDGPT_V2_METAL_BIN",
+        )
+    ):
+        return True
+    sys_name = platform.system().lower()
+    mach = platform.machine().lower()
+    if sys_name in ("windows", "linux") and mach in ("amd64", "x86_64"):
+        return True
+    if sys_name == "darwin" and mach in ("arm64", "aarch64"):
+        return True
+    return False
+
+
 def event_payload(*, available=None, selected_backend="auto", gpus=None,
-                  selected_gpus=None, vram_gb=0.0, probing=False, is_native=None):
+                  selected_gpus=None, vram_gb=0.0, probing=False, is_native=None,
+                  v2_status=None):
     """State and hardware-compatibility payload emitted to client.html."""
     saved = load()
     env = env_overrides()
     eff_attn = effective_attn(saved)
     eff_r9700 = effective_r9700_fla(saved)
     eff_cuda_kernels = effective_cuda_kernels(saved)
+    eff_v2 = effective_v2_engine(saved)
 
     avail = dict(available or {})
     sel = str(selected_backend or "auto").strip().lower()
-    native = sel.startswith(("burn-", "rs-")) if is_native is None else bool(is_native)
+    native = sel.startswith(("burn-", "rs-", "v2-")) if is_native is None else bool(is_native)
     if native:
         eff_be = sel
     elif sel in ("", "auto"):
         eff_be = next((b for b in _HW_ORDER if avail.get(b)), "cpu")
     else:
         eff_be = sel
+
+    v2_supported = _v2_platform_supported()
+    v2_reason = "" if v2_supported else "Prebuilt CrowdGPT v2 Rust binaries are available for Windows x86_64, Linux x86_64, and macOS Apple Silicon (or set CROWDGPT_V2_BIN)."
+    v2_st = dict(v2_status or {})
+    v2_ready_keys = [k for k in ("v2-cuda", "v2-rocm", "v2-vulkan", "v2-metal") if avail.get(k)]
+    if probing:
+        v2_state = "probing"
+        v2_detail = "Detecting hardware…"
+    elif not eff_v2:
+        v2_state = "off"
+        v2_detail = ""
+    elif v2_st.get("state") in ("downloading", "checking"):
+        v2_state = v2_st["state"]
+        v2_detail = v2_st.get("detail") or ""
+    elif v2_ready_keys:
+        v2_state = "ready"
+        v2_detail = "Unlocked in Compute backend: " + ", ".join(v2_ready_keys) + "."
+    elif v2_st.get("state") == "error":
+        v2_state = "error"
+        v2_detail = v2_st.get("detail") or "Setup failed."
+    else:
+        v2_state = "not_installed"
+        v2_detail = "Opt-in enabled; toggle off and on (or set CROWDGPT_V2_BIN) to install the verified binary."
 
     if probing:
         attn_supported = False
@@ -211,5 +271,12 @@ def event_payload(*, available=None, selected_backend="auto", gpus=None,
         "cuda_kernels_env": env["cuda_kernels"],
         "cuda_kernels_supported": cuda_kernels_supported,
         "cuda_kernels_reason": cuda_kernels_reason,
+        "v2_engine": eff_v2,
+        "saved_v2_engine": saved["v2_engine"],
+        "v2_engine_env": env["v2_engine"],
+        "v2_engine_supported": bool(v2_supported and not probing),
+        "v2_engine_reason": "Detecting hardware…" if probing else v2_reason,
+        "v2_engine_status": v2_state,
+        "v2_engine_detail": v2_detail,
         "probing": bool(probing),
     }

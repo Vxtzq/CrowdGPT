@@ -1,7 +1,8 @@
 """The dashboard API's device settings: backends, GPU, memory budget."""
 import json
+import threading
 from crowdgpt.client.core import storage, training_opts
-from crowdgpt.client.device import gpu_pin, hwprobe, vram_budget, burn_backend
+from crowdgpt.client.device import gpu_pin, hwprobe, vram_budget, burn_backend, v2_release
 
 
 class DeviceSettings:
@@ -45,6 +46,7 @@ class DeviceSettings:
             vram_gb=getattr(self, "vram_gb", 0.0),
             probing=probing,
             is_native=burn_backend.is_burn_backend(sel),
+            v2_status=v2_release.get_status(),
         ))
 
     def set_gpu(self, idx):
@@ -113,6 +115,47 @@ class DeviceSettings:
         busy = self.thread is not None and self.thread.is_alive()
         self.emit('log', f"Custom CUDA kernels: {'On' if on else 'Off'}" + (" (applies from the next round)" if busy else ""))
         self._emit_training_options()
+
+    def set_v2_engine(self, enabled):
+        env = training_opts.env_overrides()["v2_engine"]
+        if env is not None:
+            self.emit('log', f"CrowdGPT v2 Rust Engine is controlled by CROWDGPT_V2_ENGINE={'1' if env else '0'}; unset it to change from Settings.")
+            self._emit_training_options()
+            return
+        on = bool(enabled)
+        training_opts.save(v2_engine=on)
+        if not on:
+            was_v2 = burn_backend.is_v2_backend(getattr(self, "selected_backend", ""))
+            if was_v2:
+                fallback = hwprobe._BACKEND_CACHE.get("preferred") or "auto"
+                if burn_backend.is_v2_backend(fallback):
+                    fallback = "auto"
+                self.selected_backend = fallback
+                try:
+                    self._backend_file.write_text(json.dumps({"backend": fallback}))
+                except Exception:
+                    pass
+                se = getattr(self, "stop_event", None)
+                busy = self.thread is not None and self.thread.is_alive() and not (se is not None and se.is_set())
+                self.emit('log', f"CrowdGPT v2 Rust Engine: Off (switched backend back to {fallback})")
+                if busy and hasattr(self, "_restart_training"):
+                    self._restart_training()
+            else:
+                self.emit('log', "CrowdGPT v2 Rust Engine: Off")
+            self.get_backends()
+            return
+
+        self.emit('log', "CrowdGPT v2 Rust Engine: On — checking verified binary for this platform…")
+        self.get_backends()
+
+        def _prepare():
+            probe = hwprobe._HW_PROBE.get("data") or {}
+            ready = burn_backend.prepare_v2(probe=probe, emit=self.emit)
+            if ready:
+                self.emit('log', f"CrowdGPT v2 Rust Engine ready ({', '.join(ready)}). Pick it under Compute backend to train with it.")
+            self.get_backends()
+
+        threading.Thread(target=_prepare, daemon=True, name="v2-engine-prepare").start()
 
     def set_backend(self, backend_name):
         was = self.selected_backend
