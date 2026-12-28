@@ -4,6 +4,12 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.40 - 2026-12-28
+
+### Changed
+- Crowd-v1.7 now uses a single unified cross-check pool across desktop PyTorch backends (`CUDA`, `ROCM`, `MPS`, `XPU`, `DIRECTML`, `CPU`) and explicitly allowlisted external engines (`CROWDGPT_UNIFIED_ENGINES`, defaulting to `crowdgpt-v2` on `v1.7` across `CUDA`, `ROCM`, `VULKAN`, `METAL`, `CPU`; building on #178), resolving each member's task payload to its own native precision, optimizer, and DeltaNet kernel without forcing BF16-to-FP32, FLA-to-Torch, or 8-bit-to-FP32 downgrades. Extreme throughput mismatches (`CROWDGPT_SPEED_MATCH_MAX_RATIO`, default `4.0`) and GPU/CPU pairs wait up to `CROWDGPT_MATCH_FALLBACK_S` for a closer-speed peer before pairing anyway so slow nodes never starve. Same-actor, Engram, `BURN-*`, unlisted engines (`crowdgpt-rs`), and WebGPU boundaries and targets are unchanged. Set `CROWDGPT_UNIFIED_POOL=0` to restore legacy silos, or `CROWDGPT_UNIFIED_ENGINES=none` to restrict unified pooling to PyTorch clients.
+- Per-member throughput pacing (`_measured_tok_s`), adaptive-solo `no_downgrade` rescue checks (allowing unified `"any"`/`"auto"` rescue seats that preserve native precision and kernel), and `/api/stats` hardware breakdowns now resolve each client's own native precision and hardware family inside unified pools, and `_force_fp32_arch` no longer forces native-BF16 datacenter/MI350X GPUs to FP32 under unified mode.
+
 ## 3.39 - 2026-12-28
 
 ### Fixed
