@@ -34,13 +34,31 @@ _WHEELS = {
 }
 
 
+def setup_choice(base, default=False):
+    """Resolve download consent before importing any of the training modules."""
+    if os.getenv("CROWD_V1_7_DISABLE_FLA", "").strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    override = os.getenv("CROWDGPT_AUTO_FLA", "").strip().lower()
+    if override:
+        return override in ("1", "true", "yes", "on")
+    try:
+        saved = json.loads((base / "checkpoints" / "training_options.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError):
+        return False
+    if not isinstance(saved, dict):
+        return False
+    return saved.get("auto_fla", default) is True
+
+
 def _target(base):
     """No changes to system Python, source checkouts or volunteer-managed venvs."""
     venv = base / ".venv"
     if (sys.platform not in ("linux", "win32") or sys.prefix == sys.base_prefix
             or venv.is_symlink() or venv.resolve() != Path(sys.prefix).resolve()
             or (base / ".git").exists() or platform.machine().lower() not in ("amd64", "x86_64")
-            or os.getenv("CROWD_V1_7_DISABLE_FLA", "").strip().lower() in ("1", "true", "yes")
+            or os.getenv("CROWD_V1_7_DISABLE_FLA", "").strip().lower() in ("1", "true", "yes", "on")
             or os.getenv("CROWDGPT_AUTO_FLA", "1").strip().lower() in ("0", "false", "no", "off")):
         return None
     try:
@@ -187,10 +205,14 @@ def _claim_attempt(target, startup):
                 msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def provision(base, progress, say, *, startup=False):
-    if (os.getenv("PIP_NO_INDEX", "").strip().lower() in ("true", "yes", "1", "on")
+def custom_index():
+    return (os.getenv("PIP_NO_INDEX", "").strip().lower() in ("true", "yes", "1", "on")
             or os.getenv("PIP_INDEX_URL", "").rstrip("/") not in ("", "https://pypi.org/simple")
-            or os.getenv("PIP_EXTRA_INDEX_URL", "").strip() or not needs_setup(base)):
+            or bool(os.getenv("PIP_EXTRA_INDEX_URL", "").strip()))
+
+
+def provision(base, progress, say, *, startup=False):
+    if custom_index() or not needs_setup(base):
         return
     target = _target(base)
     if target is None or not _claim_attempt(target, startup):

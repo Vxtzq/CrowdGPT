@@ -25,6 +25,47 @@ class TrainingOptsPersistenceTests(unittest.TestCase):
         for k in ("CROWDGPT_ATTN", "CROWDGPT_R9700_FLA", "CROWDGPT_CUDA_KERNELS", "CROWDGPT_DISABLE_BNB"):
             os.environ.pop(k, None)
 
+    def test_async_peer_requires_explicit_consent(self):
+        opts = client.training_opts
+        os.environ.pop("CROWDGPT_ASYNC_PEER", None)
+        self.assertFalse(opts.effective_async_peer())
+        opts.opts_file().write_text('{"async_peer":"false"}', encoding="utf-8")
+        self.assertFalse(opts.effective_async_peer())
+        opts.save(async_peer=True)
+        opts.save(attn="cudnn")
+        self.assertTrue(opts.effective_async_peer())
+        self.assertTrue(opts.event_payload()["async_peer"])
+        self.assertFalse(opts.event_payload(is_native=True)["async_peer_supported"])
+        with mock.patch.dict(os.environ, {"CROWDGPT_ASYNC_PEER": "0"}):
+            self.assertFalse(opts.effective_async_peer())
+        opts.save(async_peer=False)
+        self.assertFalse(opts.effective_async_peer())
+        self.assertIn("set_async_peer", web_app.WEB_API_METHODS)
+        self.assertIn("callApi('set_async_peer'", CLIENT_HTML.read_text(encoding="utf-8"))
+
+    def test_automatic_setup_is_independent_of_peer_consent(self):
+        opts = client.training_opts
+        folder = self.tmp / "checkpoints"
+        folder.mkdir()
+        with mock.patch.object(client.storage, "CHECKPOINT_DIR", folder), \
+                mock.patch.object(opts.gpu_extras, "_target", return_value=self.tmp / "managed"), \
+                mock.patch.dict(os.environ, {"CROWDGPT_UPDATE_POLICY": "ask"}, clear=True):
+            opts.save(async_peer=True)
+            self.assertEqual(opts.auto_fla_status(), (False, ""))
+            opts.save(auto_fla=True)
+            opts.save(async_peer=False)
+            self.assertTrue(opts.event_payload(selected_backend="cuda")["auto_fla"])
+            self.assertFalse(opts.effective_async_peer())
+            self.assertTrue(opts.event_payload(selected_backend="cpu")["auto_fla_reason"])
+            os.environ["CROWDGPT_NO_UPDATE"] = "1"
+            self.assertFalse(opts.auto_fla_status()[0])
+            os.environ.pop("CROWDGPT_NO_UPDATE")
+            opts.save(auto_fla=False)
+            os.environ["CROWDGPT_UPDATE_POLICY"] = "auto"
+            self.assertEqual(opts.auto_fla_status(), (False, ""))
+        self.assertIn("set_auto_fla", web_app.WEB_API_METHODS)
+        self.assertIn("callApi('set_auto_fla'", CLIENT_HTML.read_text(encoding="utf-8"))
+
     def test_defaults_and_roundtrip(self):
         opts = client.training_opts
         self.assertEqual(opts.load(), {"attn": "auto", "r9700_fla": False, "cuda_kernels": False})
@@ -207,6 +248,20 @@ class DeviceSettingsApiTests(unittest.TestCase):
             clear=False,
         )
         cache_patch.start(); self.addCleanup(cache_patch.stop)
+
+    def test_fla_downloads_only_accept_a_boolean_on_supported_installs(self):
+        opts = client.training_opts
+        with mock.patch.object(opts, "auto_fla_status", return_value=(False, "")):
+            self.api.set_auto_fla("false")
+            self.assertNotIn("auto_fla", opts.load())
+            self.api.set_auto_fla(True)
+            self.assertTrue(opts.load()["auto_fla"])
+            self.api.set_auto_fla(False)
+            self.assertFalse(opts.load()["auto_fla"])
+        with mock.patch.object(opts, "auto_fla_status", return_value=(False, "Blocked")):
+            self.api.set_auto_fla(True)
+            self.assertFalse(opts.load()["auto_fla"])
+            self.assertIn("Blocked", self.events.logs())
 
     def test_get_backends_and_setters_emit_training_options(self):
         self.api.get_backends()

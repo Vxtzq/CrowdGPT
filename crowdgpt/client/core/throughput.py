@@ -33,7 +33,7 @@ def _load_throughput():
     except Exception: pass
     return {"devices": {}}
 
-def _record_throughput(key, mode, tokens, seconds):
+def _record_throughput(key, mode, tokens, seconds, *, kernel=None):
     """Fold one task's training throughput (tokens trained / training wall-clock, so no weight
     download and no upload) into the per-device, per-precision estimate and persist it.
     Returns the new estimate, or None when the run was too short to say anything."""
@@ -47,10 +47,23 @@ def _record_throughput(key, mode, tokens, seconds):
             dev = data["devices"].get(key)
             if not isinstance(dev, dict): dev = data["devices"][key] = {}
             cur = dev.get(mode)
+            # Keep the legacy estimate and independent BF16 averages in one atomic write.
+            # A forced Torch cohort must not pull down this device's measured FLA rate.
+            split = {}
+            if mode == "bf16" and isinstance(cur, dict) and isinstance(cur.get("kernels"), dict):
+                split = cur["kernels"]
+            if mode == "bf16" and kernel in ("fla", "torch"):
+                old = split.get(kernel)
+                estimate = rate
+                if type(old) in (float, int) and math.isfinite(old) and old > 0:
+                    estimate = THROUGHPUT_EMA * rate + (1.0 - THROUGHPUT_EMA) * old
+                split[kernel] = round(estimate, 1)
             prev = cur.get("tok_s") if isinstance(cur, dict) else None
             if isinstance(prev, (int, float)) and not isinstance(prev, bool) and math.isfinite(prev) and prev > 0:
                 rate = THROUGHPUT_EMA * rate + (1.0 - THROUGHPUT_EMA) * prev
             dev[mode] = {"tok_s": round(rate, 1), "at": int(time.time())}
+            if split:
+                dev[mode]["kernels"] = split
             tmp = THROUGHPUT_FILE.with_name(f"{THROUGHPUT_FILE.name}.{os.getpid()}.tmp")
             try:
                 with open(tmp, "w", encoding="utf-8") as f:
@@ -66,7 +79,7 @@ def _record_throughput(key, mode, tokens, seconds):
         log.warning(f"[throughput] could not save {THROUGHPUT_FILE}: {e}")
     return rate
 
-def _reported_tokens_per_sec_by_precision(key=None):
+def _reported_tokens_per_sec_by_precision(key=None, *, kernel=None):
     """Per-precision measured training throughput for this device (e.g. {'bf16': ..., 'fp32': ...})."""
     devices = _load_throughput()["devices"]
     want = key or _throughput_key()
@@ -82,6 +95,11 @@ def _reported_tokens_per_sec_by_precision(key=None):
     for m, entry in dev.items():
         if not isinstance(entry, dict): continue
         r = entry.get("tok_s")
+        split = entry.get("kernels")
+        if m == "bf16" and kernel in ("torch", "fla") and isinstance(split, dict) and split:
+            # A known Torch speed can conservatively bootstrap FLA. Never use a
+            # faster FLA-only sample as a measurement for a Torch fallback.
+            r = split.get(kernel, split.get("torch"))
         if isinstance(r, (int, float)) and not isinstance(r, bool) and math.isfinite(r) and r > 0:
             out[str(m)] = float(r)
     return out

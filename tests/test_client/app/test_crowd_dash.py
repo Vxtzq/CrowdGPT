@@ -25,6 +25,21 @@ def st(ts, s):
     return {"ts": ts, "kind": "status", "s": s}
 
 
+class PeerTaskTests(unittest.TestCase):
+    def test_shadow_receipt_has_no_pending_points_or_paired_label(self):
+        t = dict(task(10, "t1", "p1", 5), asyncRole="trainer", asyncMode="shadow", poolSize=2)
+        items = [t, st(12, "training"), st(100, "uploading"),
+                 dict(ts=110, kind="task_end", taskId="t1", result="submitted"), st(115, "waiting")]
+        self.assertEqual(cd.task_result(t, items, now=40000), "shadow")
+        self.assertEqual(cd.build_prev(items, now=120)["k"], "shadow")
+        self.assertEqual(cd.build_tasks(items, now=120)[0]["k"], "shadow")
+        activity = cd.build_activity(items, now=120)
+        self.assertFalse(any(e["a"].startswith("Paired") for e in activity))
+        self.assertTrue(any("No model update" in e["b"] for e in activity))
+        items[3]["result"] = "lost"
+        self.assertEqual(cd.task_result(t, items, now=120), "bad")
+
+
 class TaskIntervalTests(unittest.TestCase):
     def test_task_ends_when_waiting_after_upload(self):
         items = [st(0, "waiting"), task(10, "t1", "p1", 5), st(11, "training"), st(100, "uploading"), st(105, "waiting")]

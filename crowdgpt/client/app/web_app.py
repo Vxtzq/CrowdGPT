@@ -62,7 +62,7 @@ def _web_status(api, sink=None):
 
 # The Api methods client.html calls; nothing else on Api is reachable over HTTP.
 WEB_API_METHODS = frozenset({"get_backends", "set_gpu", "set_vram", "set_backend",
-                             "set_attn", "set_r9700_fla", "set_cuda_kernels", "login",
+                             "set_attn", "set_r9700_fla", "set_cuda_kernels", "set_async_peer", "set_auto_fla", "login",
                              "register", "login_anon", "start", "stop", "stop_after_current", "logout", "repair"})
 # Progress and decisions arrive on the authenticated event stream. Never
 # expose lab_results (it opens a browser on the machine doing the work).

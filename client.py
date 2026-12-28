@@ -1059,10 +1059,10 @@ def _finish_gpu_update(base, *, startup=False):
                 or _cli_option("--backend", 4) not in (None, "auto", "cuda", "rocm")
                 or _updates_turned_off(base)):
             return
-        if startup and not (_early_update_policy(base) in ("c", "auto", "yes", "1")
-                            or os.getenv("CROWDGPT_AUTO_FLA", "").strip().lower() in ("1", "yes", "true", "on")):
-            return
         import crowdgpt.client.core.gpu_extras as gpu_extras
+        default = not startup or _early_update_policy(base) in ("c", "auto", "yes", "1")
+        if not gpu_extras.setup_choice(base, default):
+            return
         if startup and not gpu_extras.needs_setup(base):
             return
         if _is_release_install(base):

@@ -5,7 +5,7 @@ import os
 import re
 import threading
 
-from crowdgpt.client.core import storage
+from crowdgpt.client.core import gpu_extras, launcher, storage
 
 log = logging.getLogger("client")
 
@@ -48,13 +48,15 @@ def load():
             "attn": normalize_attn(raw.get("attn")),
             "r9700_fla": bool(raw.get("r9700_fla", False)),
             "cuda_kernels": cuda_k,
+            **({"async_peer": True} if raw.get("async_peer") is True else {}),
+            **({"auto_fla": raw["auto_fla"] is True} if "auto_fla" in raw else {}),
         }
     except Exception:
         _SAVED_CUDA_KERNELS = False
         return {"attn": "auto", "r9700_fla": False, "cuda_kernels": False}
 
 
-def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET):
+def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET, async_peer=_UNSET, auto_fla=_UNSET):
     """Persist one or more training options atomically and return the saved dict."""
     global _SAVED_CUDA_KERNELS
     with _LOCK:
@@ -65,6 +67,12 @@ def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET):
             cur["r9700_fla"] = bool(r9700_fla)
         if cuda_kernels is not _UNSET:
             cur["cuda_kernels"] = bool(cuda_kernels)
+        if async_peer is True:
+            cur["async_peer"] = True
+        elif async_peer is not _UNSET:
+            cur.pop("async_peer", None)
+        if type(auto_fla) is bool:
+            cur["auto_fla"] = auto_fla
         _SAVED_CUDA_KERNELS = bool(cur["cuda_kernels"])
         try:
             storage._write_private(opts_file(), json.dumps(cur))
@@ -82,6 +90,13 @@ def env_overrides():
         "r9700_fla": (raw_r9700 == "1") if raw_r9700 else None,
         "cuda_kernels": _parse_bool_env("CROWDGPT_CUDA_KERNELS"),
     }
+
+
+def effective_async_peer(saved=None):
+    env = _parse_bool_env("CROWDGPT_ASYNC_PEER")
+    if env is not None:
+        return env
+    return (load() if saved is None else saved).get("async_peer") is True
 
 
 def effective_attn(saved=None):
@@ -128,6 +143,23 @@ def _r9700_gpu_compat(gpus, selected_gpus=None):
         if re.search(r"\bR9700\b", name, re.I) and vram >= _R9700_MIN_VRAM_GB and g.get("arch_ok", True):
             return True, ""
     return False, "Requires a single 32 GB Radeon AI PRO R9700 on ROCm."
+
+
+def auto_fla_status():
+    """Explain startup setup availability without initializing a GPU on the UI thread."""
+    base = storage.CHECKPOINT_DIR.parent
+    if launcher._updates_turned_off(base):
+        return False, "Updates are disabled."
+    if _parse_bool_env("CROWD_V1_7_DISABLE_FLA"):
+        return False, "FLA is disabled by CROWD_V1_7_DISABLE_FLA."
+    if gpu_extras.custom_index():
+        return False, "Automatic setup requires the default PyPI index."
+    if _parse_bool_env("CROWDGPT_AUTO_FLA") is not None:
+        return gpu_extras.setup_choice(base), "Controlled by CROWDGPT_AUTO_FLA."
+    if gpu_extras._target(base) is None:
+        return False, "Requires an installer-managed full Windows or Linux installation."
+    default = launcher._early_update_policy(base) in ("c", "auto", "yes", "1")
+    return gpu_extras.setup_choice(base, default), ""
 
 
 def event_payload(*, available=None, selected_backend="auto", gpus=None,
@@ -192,7 +224,14 @@ def event_payload(*, available=None, selected_backend="auto", gpus=None,
         cap = 0.0
     r9700_vram_warning = bool(r9700_supported and 0.0 < cap < _R9700_MIN_BUDGET_GB)
 
+    auto_fla, reason = auto_fla_status() if not probing and not native and eff_be in ("cuda", "rocm") else (
+        False, "Detecting hardware…" if probing else "Requires PyTorch on CUDA or ROCm.")
     return {
+        "auto_fla": auto_fla,
+        "auto_fla_reason": reason,
+        "async_peer": effective_async_peer(saved),
+        "async_peer_env": _parse_bool_env("CROWDGPT_ASYNC_PEER"),
+        "async_peer_supported": not native and not probing,
         "attn": eff_attn,
         "saved_attn": saved["attn"],
         "attn_env": env["attn"],

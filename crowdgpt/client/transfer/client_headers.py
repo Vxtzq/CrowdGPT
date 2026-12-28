@@ -71,7 +71,7 @@ def _hardware_headers(force_mode=None):
         # Dormant Crowd-v1.7 readiness: ignored on v1.6 servers; lets v1.7 servers verify
         # client support and pair fla-core vs pure-PyTorch DeltaNet cohorts cleanly.
         "X-Client-Model-Versions": ",".join(crowd_v17.SUPPORTED_MODEL_VERSIONS),
-        "X-Client-DeltaNet-Kernel": crowd_v17._detect_deltanet_kernel(),
+        "X-Client-DeltaNet-Kernel": crowd_v17._detect_deltanet_kernel() if autocast_str == "bf16" else "torch",
         "X-Client-Batch-Size-V17": str(bs_v17),
         "X-Client-Batch-Size-Declared-V17": str(int(batch_sizing._BS_STATE.get("declared_v17") or bs_v17)),
         "X-Client-Device":    device_id.DEVICE_ID,
@@ -81,7 +81,8 @@ def _hardware_headers(force_mode=None):
     # Measured on this device's own finished tasks; absent until the first one, so a fresh
     # install keeps today's memory-based sizing. Per-precision headers are sent alongside the
     # legacy header so coordinators can size bf16 and fp32 pools independently.
-    by_prec = throughput._reported_tokens_per_sec_by_precision(throughput._throughput_key(gpu=gpu))
+    by_prec = throughput._reported_tokens_per_sec_by_precision(
+        throughput._throughput_key(gpu=gpu), kernel=headers["X-Client-DeltaNet-Kernel"])
     tok_s = (by_prec.get("fp32") if autocast_str == "fp32"
              else (min(by_prec.values()) if by_prec else None))
     if tok_s: headers["X-Client-Tokens-Per-Sec"] = f"{tok_s:.0f}"

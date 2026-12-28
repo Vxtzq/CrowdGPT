@@ -124,7 +124,15 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
         if r is not None and r.status_code == 200:
             try: j = r.json()
             except Exception: j = {}
-            if j.get("duplicate") and j.get("reason") == "already_submitted":
+            peer = (meta or {}).get("asyncPeer")
+            if peer and (j.get("verification") == "pending" or
+                         (j.get("duplicate") and j.get("reason") == "already_submitted")):
+                # The durable receipt acknowledges the upload. Verification is separate.
+                note = ("Shadow upload received. No model update or points."
+                        if peer.get("mode") == "shadow" else "Upload received. Waiting for peer verification.")
+                emit("log", "[ASYNC] " + note)
+                accepted = True
+            elif j.get("duplicate") and j.get("reason") == "already_submitted":
                 # An earlier attempt landed and was counted; this response is a
                 # replay of that outcome after the first response was lost.
                 emit("log", "✅ Submitted successfully! (server already had this delta; an earlier attempt landed)")

@@ -90,6 +90,28 @@ class DeviceSettings:
         self.emit('log', f"Attention kernel → {label}" + (" (applies from the next round)" if busy else ""))
         self._emit_training_options()
 
+    def set_auto_fla(self, enabled):
+        _, reason = training_opts.auto_fla_status()
+        if reason:
+            self.emit("log", reason)
+        elif type(enabled) is bool:
+            training_opts.save(auto_fla=enabled)
+            if training_opts.load().get("auto_fla") is enabled:
+                self.emit("log", "Restart CrowdGPT to check for missing FLA packages." if enabled
+                          else "Automatic FLA downloads off. Installed packages remain available.")
+            else:
+                self.emit("log", "Could not save automatic FLA setup.")
+        self._emit_training_options()
+
+    def set_async_peer(self, enabled):
+        if training_opts._parse_bool_env("CROWDGPT_ASYNC_PEER") is not None:
+            self.emit("log", "Async peer checks are controlled by CROWDGPT_ASYNC_PEER.")
+        elif type(enabled) is bool:
+            training_opts.save(async_peer=enabled)
+            active = "on" if training_opts.effective_async_peer() else "off"
+            self.emit("log", f"Async peer checks {active} from the next task request.")
+        self._emit_training_options()
+
     def set_r9700_fla(self, enabled):
         env = training_opts.env_overrides()["r9700_fla"]
         if env is not None:

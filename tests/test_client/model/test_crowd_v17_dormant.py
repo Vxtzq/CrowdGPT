@@ -1288,6 +1288,14 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
                     self.assertIs(got, expected)
                     self.assertIs(C.crowd_v17._FLA_DELTANET_FAILED, not expected)
 
+            # A pre-Ampere device does not poison capability detection on another card.
+            C.crowd_v17._FLA_DELTANET_FAILED = False
+            torch.version.hip = None
+            with mock.patch.dict(sys.modules, {"triton": fake_triton}), \
+                    mock.patch.object(torch.cuda, "get_device_capability", side_effect=[(7, 5), (8, 6)]):
+                self.assertFalse(C.crowd_v17._v17_fla_compatible_for_device(fake_dev))
+                self.assertTrue(C.crowd_v17._v17_fla_compatible_for_device(fake_dev))
+
             # Missing triton module disables fla safely
             C.crowd_v17._FLA_DELTANET_FAILED = False
             torch.version.hip = None
