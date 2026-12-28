@@ -5,14 +5,14 @@ Nothing in this module runs unless the user explicitly opts in via Settings
 `--backend v2-*`.
 
 Binaries are hosted per target (`windows-x86_64-cuda`, `windows-x86_64`,
-`linux-x86_64-cuda`, `linux-x86_64`, `macos-aarch64`) and verified against a
+`linux-x86_64-cuda`, `linux-x86_64-rocm`, `linux-x86_64`, `macos-aarch64`) and verified against a
 pinned SHA-256 digest before anything is written to disk. A signed client
 release manifest (`crowdgpt-v2 <target>: <sha256>`) overrides the built-in
 pin when present.
 
 On Windows and Linux, `engine_env()` also exposes the active Python venv's
-`nvidia/{cudnn,cublas,cuda_nvrtc,cuda_runtime}` and `torch/lib` directories so
-`v2-cuda` picks up CUDA 12/13 + cuDNN 9 automatically with zero extra install.
+`nvidia/{cudnn,cublas,cuda_nvrtc,cuda_runtime}`, `torch/lib`, and ROCm library directories so
+`v2-cuda` picks up CUDA 12/13 + cuDNN 9 and `v2-rocm` picks up ROCm HIP/hipBLAS automatically.
 """
 from __future__ import annotations
 
@@ -34,19 +34,20 @@ from crowdgpt.client.core import launcher, storage
 log = logging.getLogger("client")
 
 RELEASE_REPO = "seneca-lm/crowdgpt-v2"
-RELEASE_TAG = "v0.1.1-v17-optin"
+RELEASE_TAG = "v0.1.2-v17-optin"
 DEFAULT_RELEASE_URL = f"https://github.com/{RELEASE_REPO}/releases/download/{RELEASE_TAG}/"
-MAX_BYTES = 256 * 1024 * 1024
+MAX_BYTES = 384 * 1024 * 1024
 CHECK_TIMEOUT_S = 300
 
-# Built-in SHA-256 pins for RELEASE_TAG assets (from CI SHA256SUMS.txt of v0.1.1-v17-optin).
+# Built-in SHA-256 pins for RELEASE_TAG assets (from CI SHA256SUMS.txt of v0.1.2-v17-optin).
 # A signed client manifest (`crowdgpt-v2 <target>: <sha256>`) overrides these pins.
 PINNED_SHA256: dict[str, str] = {
-    "linux-x86_64": "a079083417b1160716527a72ed653967ea976b26e19378bc1a64ee00cacf1614",
-    "linux-x86_64-cuda": "6f82e818455f241b591a3433257374d2c801a97b16e49a2bf1dbe154f4ced513",
-    "windows-x86_64": "a2e4e81ea08808fc6e978c16b2962fd1125f626eda996ff9ad42b3f79f80f882",
-    "windows-x86_64-cuda": "7951fa43cbd4f31f21fcccc91c602546acc1dc21330c6e0d6bdfdd0a53203979",
-    "macos-aarch64": "0a48e045d9a68f4c0c2fdb55a5e34e6c7a8d28a5d15e511d0f640aeb3d79800d",
+    "linux-x86_64": "923fd3a15ba80a3047c9162f6c1e06860095556b59c03bf34d356ff2575f6df6",
+    "linux-x86_64-cuda": "7294a05672b01b0f06bc9c441b9774c6a1207905556e228fceadc2bca72f5adf",
+    "linux-x86_64-rocm": "a5d1aec5976e8869919fed411eeda773e3aa1ab1aee3f9dd1714d2d6a0df709d",
+    "windows-x86_64": "de51fa78e1f4a6ab6f965da6aa21bfaadc9ddba7bb88299bb022bf84e0243f5d",
+    "windows-x86_64-cuda": "2aadcbbb1bfcf4781f2aacaaf3bc16c51aab882821629350b3ecf11f76bd14d8",
+    "macos-aarch64": "720d8647071b75dd22285f1b1727b6298d2602af27a2471f4d8b93be7fd40f2f",
 }
 
 _BACKEND_TO_DEVICE = {
@@ -114,6 +115,8 @@ def target_info(backend_or_device, system=None, machine=None):
     elif sys_name == "linux" and mach in ("x86_64", "amd64"):
         if dev == "cuda":
             return ("linux-x86_64-cuda", "crowdgpt-client-linux-x86_64-cuda")
+        if dev == "rocm":
+            return ("linux-x86_64-rocm", "crowdgpt-client-linux-x86_64-rocm")
         if dev == "vulkan":
             return ("linux-x86_64", "crowdgpt-client-linux-x86_64")
     elif sys_name == "darwin" and mach in ("arm64", "aarch64"):
@@ -158,11 +161,13 @@ def find_v2_bin(backend_or_device=None, base=None):
         _target, asset = info
         candidates.append(str(managed / asset))
         candidates.append(str(root / asset))
+        if dev == "rocm":
+            candidates.append(str(root / "crowdgpt-v2-rocm"))
     elif dev == "rocm":
         candidates.append(str(managed / "crowdgpt-client-linux-x86_64-rocm"))
         candidates.append(str(root / "crowdgpt-v2-rocm"))
     elif not dev:
-        for fallback_dev in ("cuda", "metal", "vulkan"):
+        for fallback_dev in ("cuda", "metal", "rocm", "vulkan"):
             fi = target_info(fallback_dev)
             if fi is not None:
                 candidates.append(str(managed / fi[1]))
@@ -320,8 +325,40 @@ def _venv_cuda_lib_dirs() -> list[Path]:
     return found
 
 
+def _venv_rocm_lib_dirs() -> list[Path]:
+    """Discover ROCm HIP / hipBLAS runtime directories in the active Python venv or `/opt/rocm`."""
+    found: list[Path] = []
+    roots: list[Path] = []
+    try:
+        paths = sysconfig.get_paths()
+        for key in ("platlib", "purelib"):
+            p = paths.get(key)
+            if p:
+                rp = Path(p)
+                if rp not in roots:
+                    roots.append(rp)
+    except Exception:
+        pass
+
+    for site in roots:
+        for rel in (
+            ("torch", "lib"),
+            ("_rocm_sdk_core", "lib"),
+            ("_rocm_sdk_libraries_custom", "lib"),
+        ):
+            d = site.joinpath(*rel)
+            if d.is_dir() and d not in found:
+                found.append(d)
+
+    for raw in ("/opt/rocm/lib", "/opt/rocm/lib64", "/usr/lib/x86_64-linux-gnu/rocm/lib"):
+        d = Path(raw)
+        if d.is_dir() and d not in found:
+            found.append(d)
+    return found
+
+
 def engine_env(device=None, env=None) -> dict[str, str]:
-    """Environment for `crowdgpt-client`: wires PyTorch venv CUDA/cuDNN libs + safe Vulkan batching."""
+    """Environment for `crowdgpt-client`: wires PyTorch venv CUDA/cuDNN & ROCm libs + safe Vulkan batching."""
     out = dict(os.environ if env is None else env)
     out.setdefault("CUBECL_WGPU_MAX_TASKS", "32")
     dev = _norm_device(device)
@@ -339,6 +376,16 @@ def engine_env(device=None, env=None) -> dict[str, str]:
                     if d.name == "lib" and d.parent.name == "cublas" and d.parent.parent.name == "nvidia":
                         out["CROWDGPT_VENV_NVIDIA"] = str(d.parent.parent)
                         break
+    if dev in ("", "rocm") and os.name != "nt":
+        rdirs = _venv_rocm_lib_dirs()
+        if rdirs:
+            sep = os.pathsep
+            existing = [p for p in out.get("LD_LIBRARY_PATH", "").split(sep) if p]
+            add = [str(d) for d in rdirs if str(d) not in existing]
+            if add:
+                out["LD_LIBRARY_PATH"] = sep.join(add + existing)
+        if dev == "rocm":
+            out.setdefault("ROCBLAS_USE_HIPBLASLT", "1")
     return out
 
 
@@ -431,13 +478,37 @@ def check_passed(device, exe) -> bool:
     return _saved_checks().get(sha, {}).get(dev) == "ok"
 
 
-def target_devices_for_machine(has_nvidia: bool, has_amd: bool, darwin: bool) -> list[str]:
+def _has_rocm_runtime(system: str | None = None) -> bool:
+    """Whether a ROCm HIP runtime (`libamdhip64.so`) or explicit `CROWDGPT_V2_ROCM_BIN` is available on Linux."""
+    sys_name = (system or platform.system()).lower()
+    if sys_name != "linux":
+        return False
+    if os.environ.get("CROWDGPT_V2_ROCM_BIN"):
+        return True
+    hip_path, _ = _search_library(
+        ("libamdhip64.so", "libamdhip64.so.7", "libamdhip64.so.6"),
+        _venv_rocm_lib_dirs(),
+        "linux",
+    )
+    return bool(hip_path)
+
+
+def target_devices_for_machine(
+    has_nvidia: bool,
+    has_amd: bool,
+    darwin: bool,
+    *,
+    system: str | None = None,
+) -> list[str]:
     """Devices worth preparing when the user opts into CrowdGPT v2 on this machine."""
     if darwin:
         return ["metal"]
+    sys_name = (system or platform.system()).lower()
     devs: list[str] = []
     if has_nvidia:
         devs.append("cuda")
+    if has_amd and sys_name == "linux" and _has_rocm_runtime(sys_name):
+        devs.append("rocm")
     devs.append("vulkan")
     return devs
 
@@ -624,6 +695,60 @@ def scan_dependencies(*, system=None, machine=None, base=None) -> dict:
                     else "Optional (+8–15% on RTX 40/50): install NVIDIA cuDNN 9 or run `pip install nvidia-cudnn-cu12` in this venv."
                 ),
             })
+
+        if sys_name == "linux":
+            has_amd_gpu = Path("/dev/kfd").exists() or bool(shutil.which("rocm-smi"))
+            if not has_amd_gpu:
+                try:
+                    for card in Path("/sys/class/drm").glob("card*/device/vendor"):
+                        if card.read_text().strip().lower() == "0x1002":
+                            has_amd_gpu = True
+                            break
+                except Exception:
+                    pass
+            rocm_dirs = _venv_rocm_lib_dirs()
+            hip_path, hip_src = _search_library(
+                ("libamdhip64.so", "libamdhip64.so.7", "libamdhip64.so.6"),
+                rocm_dirs,
+                "linux",
+            )
+            if has_amd_gpu or hip_path:
+                checks.append({
+                    "id": "rocm_hip",
+                    "label": "ROCm HIP runtime (v2-rocm)",
+                    "status": "ok" if hip_path else "info",
+                    "detail": (
+                        f"{Path(hip_path).name} ({hip_src}) — native BF16 v2-rocm ready"
+                        if hip_path
+                        else "Not detected — v2-vulkan fallback active"
+                    ),
+                    "hint": (
+                        ""
+                        if hip_path
+                        else "Optional (+13% native BF16 on Linux AMD): install ROCm or a PyTorch ROCm venv to enable v2-rocm; v2-vulkan works without it."
+                    ),
+                })
+                if hip_path:
+                    hblas_path, hblas_src = _search_library(
+                        ("libhipblas.so", "libhipblas.so.3", "libhipblas.so.2"),
+                        rocm_dirs,
+                        "linux",
+                    )
+                    checks.append({
+                        "id": "rocm_hipblas",
+                        "label": "ROCm hipBLAS (fast GEMM)",
+                        "status": "ok" if hblas_path else "warn",
+                        "detail": (
+                            f"{Path(hblas_path).name} ({hblas_src})"
+                            if hblas_path
+                            else "Missing — CubeCL matmul fallback active"
+                        ),
+                        "hint": (
+                            ""
+                            if hblas_path
+                            else "Optional: install ROCm hipBLAS (`hipblas` or PyTorch ROCm venv) for full AMD matrix-core GEMM speed."
+                        ),
+                    })
 
         vk_path, vk_src = _search_library(vk_names, venv_dirs, sys_name)
         checks.append({

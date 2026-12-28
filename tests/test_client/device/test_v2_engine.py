@@ -178,7 +178,7 @@ class V2ReleaseTests(unittest.TestCase):
         v2_release._CHECKS.clear()
         v2_release._HASHES.clear()
 
-    def test_target_info_all_five_platforms(self):
+    def test_target_info_all_six_platforms(self):
         self.assertEqual(
             v2_release.target_info("v2-cuda", system="Windows", machine="AMD64"),
             ("windows-x86_64-cuda", "crowdgpt-client-windows-x86_64-cuda.exe"),
@@ -199,10 +199,16 @@ class V2ReleaseTests(unittest.TestCase):
             v2_release.target_info("v2-metal", system="Darwin", machine="arm64"),
             ("macos-aarch64", "crowdgpt-client-macos-aarch64"),
         )
-        self.assertIsNone(v2_release.target_info("v2-rocm", system="Linux", machine="x86_64"))
+        self.assertEqual(
+            v2_release.target_info("v2-rocm", system="Linux", machine="x86_64"),
+            ("linux-x86_64-rocm", "crowdgpt-client-linux-x86_64-rocm"),
+        )
+        self.assertIsNone(v2_release.target_info("v2-rocm", system="Windows", machine="AMD64"))
+        self.assertIsNone(v2_release.target_info("v2-rocm", system="Darwin", machine="arm64"))
         for target in (
             "linux-x86_64",
             "linux-x86_64-cuda",
+            "linux-x86_64-rocm",
             "windows-x86_64",
             "windows-x86_64-cuda",
             "macos-aarch64",
@@ -370,6 +376,47 @@ class V2ReleaseTests(unittest.TestCase):
         self.assertEqual(len(rep["checks"]), 1)
         self.assertEqual(rep["checks"][0]["id"], "metal")
         self.assertEqual(rep["checks"][0]["status"], "ok")
+
+    def test_rocm_target_selection_env_and_dependency_scan(self):
+        with mock.patch.object(v2_release, "_has_rocm_runtime", return_value=True):
+            self.assertEqual(
+                v2_release.target_devices_for_machine(False, True, False, system="Linux"),
+                ["rocm", "vulkan"],
+            )
+            self.assertEqual(
+                v2_release.target_devices_for_machine(False, True, False, system="Windows"),
+                ["vulkan"],
+            )
+        with mock.patch.object(v2_release, "_has_rocm_runtime", return_value=False):
+            self.assertEqual(
+                v2_release.target_devices_for_machine(False, True, False, system="Linux"),
+                ["vulkan"],
+            )
+
+        fake_rocm = Path(self._tmp.name) / "opt_rocm_lib"
+        fake_rocm.mkdir()
+        with mock.patch.object(v2_release.os, "name", "posix"), \
+             mock.patch.object(v2_release, "_venv_rocm_lib_dirs", return_value=[fake_rocm]):
+            env = v2_release.engine_env("rocm", env={})
+        self.assertIn(str(fake_rocm), env["LD_LIBRARY_PATH"].split(os.pathsep))
+        self.assertEqual(env["ROCBLAS_USE_HIPBLASLT"], "1")
+
+        def _fake_search(names, extra_dirs, system):
+            if "libamdhip64.so" in names:
+                return "/opt/rocm/lib/libamdhip64.so", "system"
+            if "libhipblas.so" in names:
+                return "/opt/rocm/lib/libhipblas.so", "system"
+            if "libvulkan.so.1" in names:
+                return "/usr/lib/libvulkan.so.1", "system"
+            return None, ""
+
+        with mock.patch.object(v2_release, "_search_library", side_effect=_fake_search), \
+             mock.patch.object(v2_release.shutil, "which", side_effect=lambda x: "/usr/bin/rocm-smi" if x == "rocm-smi" else None):
+            rep = v2_release.scan_dependencies(system="Linux", machine="x86_64", base=self._tmp.name)
+        by_id = {c["id"]: c for c in rep["checks"]}
+        self.assertEqual(by_id["rocm_hip"]["status"], "ok")
+        self.assertEqual(by_id["rocm_hipblas"]["status"], "ok")
+        self.assertEqual(by_id["vulkan"]["status"], "ok")
 
 
 if __name__ == "__main__":
