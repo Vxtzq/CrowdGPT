@@ -4,6 +4,15 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.65 - 2026-12-28
+
+### Changed
+- Release 4.65.
+
+### Fixed
+- When a release signature is refused during an update, the update screen, terminal output, and repair commands now explain the signature failure instead of reporting a network error. If retries run out, the client advises downloading the latest CrowdGPT release rather than saying nothing needs to be repaired (#556).
+- Updated the opt-in CrowdGPT v2 Rust engine to `v0.1.2-v17-optin`, fixing HTTP 400 submission refusals on `SPK2` coordinators by negotiating `SPK3` from `controlCodec`, and added verified native Linux AMD ROCm BF16 (`v2-rocm`) downloads and dependency checks (#561).
+
 ## 4.64 - 2026-12-28
 
 ### New
