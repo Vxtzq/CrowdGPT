@@ -418,6 +418,94 @@ class V2ReleaseTests(unittest.TestCase):
         self.assertEqual(by_id["rocm_hipblas"]["status"], "ok")
         self.assertEqual(by_id["vulkan"]["status"], "ok")
 
+    def test_v2_line_parser_explicit_task_preview_and_dash_timeline(self):
+        from crowdgpt.client.app import dash as cd
+
+        events = []
+        dash = cd.Dash(
+            Path(self._tmp.name),
+            lambda _snap: None,
+            lambda: "http://coord.example",
+            lambda: "alice",
+        )
+
+        def _emit(ev, data):
+            events.append((ev, data))
+            dash.observe(ev, data)
+
+        p = burn_backend._LineParser(_emit, "v1.7", emit_synthetic_tasks=True)
+        p.handle("Round 1")
+        p.handle("[status] downloading")
+        p.handle("[progress] 100.0% (120.0/120.0 MB)")
+        p.handle("[status] preparing")
+        p.handle(
+            '[task] {"taskId":"t-v2-1","pool":"pool_r7_2","chunk":42,"steps":32,'
+            '"round":7,"epoch":1,"poolSize":2,"peers":["NVIDIA GeForce RTX 5080"]}'
+        )
+        p.handle("[status] training")
+        p.handle("[train] step 1/32 loss=2.1234 tps=9800 left=0.40m")
+        p.handle(
+            '[preview] {"step":1,"cards":[{"context_ids":[325,27227,18],"target_id":198,"pred_id":198,"prob":0.62}]}'
+        )
+
+        # While training: live running block in activity timeline + live model_preview event!
+        items_mid = dash.journal.snapshot()
+        strip_mid = cd.build_strip(items_mid, items_mid[-1]["ts"] + 30)
+        self.assertEqual([s["k"] for s in strip_mid["segs"]], ["run"])
+        self.assertEqual(strip_mid["segs"][0]["chunk"], 42)
+        previews = [d for ev, d in events if ev == "model_preview"]
+        self.assertEqual(len(previews), 1)
+        self.assertEqual(previews[0]["step"], 1)
+        self.assertTrue(previews[0]["cards"][0]["match"])
+
+        # Upload & settle: no duplicate synthetic task or task_end; timeline moves to pend -> ok!
+        p.handle("[status] uploading")
+        p.handle("Submitted successfully!")
+        p.handle('[task_end] {"taskId":"t-v2-1","result":"submitted","detail":""}')
+        p.handle("[status] waiting")
+
+        self.assertEqual(sum(1 for ev, _ in events if ev == "task"), 1)
+        self.assertEqual(sum(1 for ev, _ in events if ev == "task_end"), 1)
+        task_end = next(d for ev, d in events if ev == "task_end")
+        self.assertEqual(task_end["taskId"], "t-v2-1")
+        self.assertEqual(task_end["result"], "submitted")
+
+        items_done = dash.journal.snapshot()
+        strip_done = cd.build_strip(items_done, items_done[-1]["ts"] + 30)
+        self.assertEqual([s["k"] for s in strip_done["segs"]], ["pend"])
+
+        # Matching coordinator outcome by pool marks the segment green ("ok")!
+        items_ok = items_done + [{"ts": items_done[-1]["ts"] + 10, "kind": "outcome", "pool": "pool_r7_2", "passed": True}]
+        strip_ok = cd.build_strip(items_ok, items_done[-1]["ts"] + 30)
+        self.assertEqual([s["k"] for s in strip_ok["segs"]], ["ok"])
+        self.assertEqual(strip_ok["accepted"], 1)
+
+    def test_line_parser_synthesizes_tasks_for_legacy_native_binaries(self):
+        events = []
+        p = burn_backend._LineParser(lambda ev, data: events.append((ev, data)), "v1.7", emit_synthetic_tasks=True)
+        p.handle("12:00:00 [INFO] Round 1")
+        p.handle("12:00:01 [INFO] [status] preparing")
+        p.handle("12:00:02 [INFO] [COHORT] chunk 88: 64 windows for 16 steps x bs 2, in the pool's order")
+        p.handle("12:00:03 [INFO] [status] training")
+        p.handle("12:00:04 [INFO] [train] step 1/16 loss=2.500 tps=5000 left=1.0m")
+        p.handle("12:00:10 [INFO] [status] uploading")
+        p.handle("12:00:11 [INFO] Round complete. Next round in 10s...")
+        # Round 2 begins while Round 1 upload is still in flight
+        p.handle("12:00:12 [INFO] Round 2")
+        p.handle("12:00:13 [INFO] [status] training")
+        p.handle("12:00:14 [INFO] Submitted successfully!")
+        p.handle("12:00:20 [INFO] [status] uploading")
+        p.handle("12:00:21 [INFO] Not counted by server (late)")
+
+        tasks = [d for ev, d in events if ev == "task"]
+        ends = [d for ev, d in events if ev == "task_end"]
+        self.assertEqual(len(tasks), 2)
+        self.assertEqual(tasks[0]["chunk"], 88)
+        self.assertEqual(tasks[0]["steps"], 16)
+        self.assertEqual(len(ends), 2)
+        self.assertEqual((ends[0]["taskId"], ends[0]["result"]), (tasks[0]["taskId"], "submitted"))
+        self.assertEqual((ends[1]["taskId"], ends[1]["result"]), (tasks[1]["taskId"], "not_counted"))
+
 
 if __name__ == "__main__":
     unittest.main()
