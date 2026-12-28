@@ -886,7 +886,7 @@ body.dark{--dz-shield-stroke:#2e9e4a}
           <div class="dz-field" id="dz-s-attn-row"><div><b>Attention kernel <span class="dz-tag">Experimental</span></b><small>PyTorch attention backend. Applies from the next task.</small></div><div class="ctl"><select class="backend-select" id="attn-select" aria-label="Attention kernel" disabled><option value="auto">Auto (default)</option><option value="cudnn">cuDNN (NVIDIA — experimental)</option><option value="fastest">Fastest (benchmark)</option></select></div><p class="dz-gpunote" id="attn-note" hidden></p></div>
           <div class="dz-field" id="dz-s-r9700-row"><div><b>R9700 BF16/FLA profile <span class="dz-tag">Experimental</span></b><small>Lowers activation checkpointing (and uses FP32 moments on non-8-bit pools) on 32 GB Radeon AI PRO R9700 GPUs. Uses ~2–3 GB more VRAM. Applies from the next task.</small></div><div class="ctl"><input type="checkbox" id="r9700-fla-toggle" class="dz-check" aria-label="R9700 BF16/FLA profile" disabled></div><p class="dz-gpunote" id="r9700-note" hidden></p></div>
           <div class="dz-field" id="dz-s-cuda-kernels-row"><div><b>Custom CUDA kernels <span class="dz-tag">Experimental</span></b><small>Runtime-compiled CUDA/PTX kernels for Crowd-v1.7 on NVIDIA GPUs (faster training and lower VRAM with no Triton/FLA needed). Applies from the next task.</small></div><div class="ctl"><input type="checkbox" id="cuda-kernels-toggle" class="dz-check" aria-label="Custom CUDA kernels" disabled></div><p class="dz-gpunote" id="cuda-kernels-note" hidden></p></div>
-          <div class="dz-field" id="dz-s-v2-engine-row"><div><b>CrowdGPT v2 Rust Engine <span class="dz-tag">Experimental</span></b><small>Opt-in pure-Rust Crowd-v1.7 engine (CUDA/cuDNN 9, Vulkan/DX12, Metal) with lower VRAM and faster throughput. Pools only with other CrowdGPT v2 peers. Enabling downloads the SHA-256 verified binary (~65–140 MB) and unlocks <code>v2-*</code> backends above.</small></div><div class="ctl" style="display:flex;align-items:center;gap:8px"><button type="button" class="dz-btn" id="btn-v2-deps">Check dependencies</button><input type="checkbox" id="v2-engine-toggle" class="dz-check" aria-label="CrowdGPT v2 Rust Engine" disabled></div><p class="dz-gpunote" id="v2-engine-note" hidden></p><div class="dz-gpunote" id="v2-deps-box" hidden style="margin-top:6px"></div></div>
+          <div class="dz-field" id="dz-s-v2-engine-row"><div><b>CrowdGPT v2 Rust Engine <span class="dz-tag">Experimental</span></b><small>Opt-in pure-Rust Crowd-v1.7 engine (CUDA/cuDNN 9, Vulkan/DX12, Metal) with lower VRAM and faster throughput. Pools only with other CrowdGPT v2 peers. Enabling downloads the SHA-256 verified binary (~65–140 MB) and unlocks <code>v2-*</code> backends above.</small></div><div class="ctl" style="display:flex;align-items:center;gap:8px"><button type="button" class="dz-btn" id="btn-v2-deps">Check dependencies</button><input type="checkbox" id="v2-engine-toggle" class="dz-check" aria-label="CrowdGPT v2 Rust Engine" disabled></div><p class="dz-gpunote" id="v2-engine-note" hidden></p><div id="v2-deps-box" hidden style="grid-column:1/-1;margin-top:8px;padding:10px 12px;border-radius:6px;border:1px solid var(--border);background:var(--bg-soft);font-size:12px;line-height:1.5"></div></div>
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Appearance</h2></div>
@@ -1201,22 +1201,25 @@ function drawV2Deps(d){
     const box=document.getElementById('v2-deps-box'),btn=document.getElementById('btn-v2-deps');
     if(!box||!d)return;
     if(btn)btn.disabled=!!d.scanning;
-    if(d.scanning){box.textContent=d.summary||'Scanning…';box.classList.remove('warn');box.hidden=false;return}
+    if(d.scanning){box.textContent=d.summary||'Scanning…';box.hidden=false;return}
     const items=Array.isArray(d.checks)?d.checks:[];
-    const hasIssue=items.some(c=>c.status==='missing'||c.status==='warn');
+    const hasMissing=items.some(c=>c.status==='missing'),hasWarn=items.some(c=>c.status==='warn');
     const mark={ok:'✓',warn:'⚠',missing:'✗',info:'·'};
-    let html='<div><b>'+escapeHtml(d.summary||'Dependency scan complete.')+'</b></div>';
+    const col={ok:'#22c55e',warn:'#f59e0b',missing:'#ef4444',info:'var(--muted)'};
+    const sumCol=hasMissing?'#ef4444':(hasWarn?'#f59e0b':'#22c55e');
+    const fmtHint=s=>escapeHtml(s).replace(/`([^`]+)`/g,'<code style="padding:1px 4px;border-radius:3px;background:var(--bg);border:1px solid var(--border)">$1</code>');
+    let html='<div style="font-weight:600;color:'+sumCol+';margin-bottom:6px">'+escapeHtml(d.summary||'Dependency scan complete.')+'</div>';
     if(items.length){
-        html+='<ul style="margin:4px 0 0 16px;padding:0;list-style:none">';
+        html+='<div style="display:flex;flex-direction:column;gap:4px">';
         items.forEach(c=>{
-            const ic=mark[c.status]||'·';
-            html+='<li style="margin:2px 0"><span>'+ic+' <b>'+escapeHtml(c.label||'')+':</b> '+escapeHtml(c.detail||'')+'</span>';
-            if(c.hint)html+='<br><span style="opacity:.85;margin-left:14px">'+escapeHtml(c.hint)+'</span>';
-            html+='</li>';
+            const st=c.status||'info',ic=mark[st]||'·',cc=col[st]||col.info;
+            html+='<div><span style="color:'+cc+';font-weight:700;display:inline-block;width:16px">'+ic+'</span><strong style="font-weight:600;color:var(--text)">'+escapeHtml(c.label||'')+':</strong> <span style="color:var(--muted)">'+escapeHtml(c.detail||'')+'</span>';
+            if(c.hint)html+='<div style="margin:2px 0 2px 16px;font-size:11px;color:var(--muted)">'+fmtHint(c.hint)+'</div>';
+            html+='</div>';
         });
-        html+='</ul>';
+        html+='</div>';
     }
-    box.innerHTML=html;box.classList.toggle('warn',hasIssue);box.hidden=false;
+    box.innerHTML=html;box.hidden=false;
 }
 document.getElementById('btn-v2-deps').addEventListener('click',()=>{callApi('check_v2_deps')});
 // v2.1 GPU SELECTOR
