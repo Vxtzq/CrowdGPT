@@ -4,6 +4,18 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.39 - 2026-12-28
+
+### Fixed
+- Adaptive-solo rescue checks now require strict precision, DeltaNet-kernel, and optimizer parity (`no_downgrade=True`), stopping fast BF16/FLA solo veterans from being pulled into slow FP32 fallback rescue seats while letting native FP32 veterans rescue FP32 seats and BF16/FLA veterans rescue matching BF16/FLA seats.
+- BF16-capable clients that rapidly release an FP32 pool (within `CROWDGPT_FP32_RELEASE_FAST_S`, default 5 min) now enter an FP32-fallback cooldown (`CROWDGPT_FP32_RELEASE_COOLDOWN_S`, default 30 min) across both matchmaking directions and rescue seats, breaking infinite FP32 OOM/release loops while keeping BF16 matching immediate.
+
+## 3.38 - 2026-12-28
+
+### Fixed
+- Round summaries in `loss_history.json` and `/api/loss_history` now persist in-progress round accumulators across mid-round server restarts (falling back to reconstructing open rounds from persisted `pools` when upgrading from older `loss_history.json` files) and deduplicate replayed pool IDs, preventing pre-restart pools, deltas and tokens from being dropped or double-counted at round end.
+- Round summaries now record an explicit `pools` count (distinct surviving pools/tasks) alongside `deltas` and `tokens`, and online-mode `round_end` events report that pool count instead of `0`, so downstream charts no longer miscount adaptive-solo tasks by halving `deltas`.
+
 ## 3.37 - 2026-12-27
 
 ### Changed
