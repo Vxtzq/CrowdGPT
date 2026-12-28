@@ -25,6 +25,24 @@ class TrainingOptsPersistenceTests(unittest.TestCase):
         for k in ("CROWDGPT_ATTN", "CROWDGPT_R9700_FLA", "CROWDGPT_CUDA_KERNELS", "CROWDGPT_DISABLE_BNB"):
             os.environ.pop(k, None)
 
+    def test_async_peer_requires_explicit_consent(self):
+        opts = client.training_opts
+        os.environ.pop("CROWDGPT_ASYNC_PEER", None)
+        self.assertFalse(opts.effective_async_peer())
+        opts.opts_file().write_text('{"async_peer":"false"}', encoding="utf-8")
+        self.assertFalse(opts.effective_async_peer())
+        opts.save(async_peer=True)
+        opts.save(attn="cudnn")
+        self.assertTrue(opts.effective_async_peer())
+        self.assertTrue(opts.event_payload()["async_peer"])
+        self.assertFalse(opts.event_payload(is_native=True)["async_peer_supported"])
+        with mock.patch.dict(os.environ, {"CROWDGPT_ASYNC_PEER": "0"}):
+            self.assertFalse(opts.effective_async_peer())
+        opts.save(async_peer=False)
+        self.assertFalse(opts.effective_async_peer())
+        self.assertIn("set_async_peer", web_app.WEB_API_METHODS)
+        self.assertIn("callApi('set_async_peer'", CLIENT_HTML.read_text(encoding="utf-8"))
+
     def test_defaults_and_roundtrip(self):
         opts = client.training_opts
         self.assertEqual(opts.load(), {"attn": "auto", "r9700_fla": False, "cuda_kernels": False})

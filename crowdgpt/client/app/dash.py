@@ -282,6 +282,8 @@ def task_result(t, items, now=None, *, _idx=None):
                     and t["ts"] <= e["ts"] < until), None)
     if end is not None and end.get("result") != "submitted":
         return "bad"
+    if end is not None and t.get("asyncMode") == "shadow":
+        return "shadow"
     if end is None and not _reached_upload(t, items, _idx=_idx):
         return "abort"
     if _idx is not None:
@@ -425,6 +427,7 @@ def build_activity(items, now=None, limit=60, *, _idx=None):
     out = []
     chunks = {e.get("taskId"): e.get("chunk") for e in idx.tasks}
     pools = {e.get("taskId"): e.get("pool") for e in idx.tasks}
+    shadow = {e.get("taskId") for e in idx.tasks if e.get("asyncMode") == "shadow"}
     settled = set(idx.first_outcome_by_pool)
     last_try = {e.get("pool"): e for e in idx.tasks if e.get("pool")}
     statuses = idx.statuses
@@ -435,7 +438,11 @@ def build_activity(items, now=None, limit=60, *, _idx=None):
         if k == "task":
             # three lines per task: paired in a pool, weights downloaded, training started
             dl = e.get("dl_s")
-            if isinstance(e.get("poolSize"), int) and e["poolSize"] > 1:
+            if e.get("asyncRole") in ("trainer", "verifier"):
+                out.append({"ts": e["ts"] - dl if isinstance(dl, (int, float)) else e["ts"] - 0.002, "k": "info",
+                            "a": "Async " + e["asyncRole"], "b": "Shadow test" if e.get("asyncMode") == "shadow"
+                            else "Independent peer check"})
+            elif isinstance(e.get("poolSize"), int) and e["poolSize"] > 1:
                 out.append({"ts": e["ts"] - dl if isinstance(dl, (int, float)) else e["ts"] - 0.002, "k": "info",
                             "a": "Paired with " + paired_with(e.get("peers"), e["poolSize"]),
                             "b": f"pool {str(e.get('pool') or '').rsplit('_', 1)[-1]}" if e.get("pool") else ""})
@@ -453,7 +460,10 @@ def build_activity(items, now=None, limit=60, *, _idx=None):
             c = chunks.get(e.get("taskId"))
             name = f"chunk {c:,}" if isinstance(c, int) else "this task"
             if e.get("result") == "submitted":
-                if pools.get(e.get("taskId")) not in settled:
+                if e.get("taskId") in shadow:
+                    out.append({"ts": e["ts"], "k": "info", "a": f"Uploaded {name}",
+                                "b": "Shadow test. No model update or points."})
+                elif pools.get(e.get("taskId")) not in settled:
                     out.append({"ts": e["ts"], "k": "info", "a": f"Uploaded {name}",
                                 "b": "no result found" if now - e["ts"] > NO_RESULT_S else "waiting for the cross-check"})
             elif e.get("result") == "not_counted":
@@ -1032,6 +1042,8 @@ class Dash:
                             self._dl["bytes"] = total
             elif ev == "task" and isinstance(data, dict):
                 cur = {k: data.get(k) for k in ("taskId", "pool", "chunk", "steps", "round", "epoch", "poolSize", "peers")}
+                if data.get("asyncRole") in ("trainer", "verifier") and data.get("asyncMode") in ("apply", "shadow"):
+                    cur.update(asyncRole=data["asyncRole"], asyncMode=data["asyncMode"])
                 with self._state_lock:
                     now = time.time()
                     cur["since"] = now

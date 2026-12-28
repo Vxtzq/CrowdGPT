@@ -69,4 +69,6 @@ def _task_event(md, tid, steps, rnd):
     peers = sc.get("peerGpus")
     return {"taskId": tid, "pool": sc.get("shardId"), "chunk": dc.get("chunkIdx"), "steps": steps, "round": rnd,
             "epoch": dc.get("epoch"), "poolSize": sc.get("total"),
+            **({"asyncRole": md["asyncPeer"]["role"], "asyncMode": md["asyncPeer"]["mode"]}
+               if md.get("asyncPeer") else {}),
             "peers": [str(p)[:64] for p in peers][:8] if isinstance(peers, list) else None}

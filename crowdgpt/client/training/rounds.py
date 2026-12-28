@@ -3,6 +3,7 @@ import gc, logging, math, os, threading, time
 import torch
 
 from crowdgpt.client.core import launcher, phase_timing, profiler, errors, storage, device_id, config, jsonsafe, throughput, envvars
+from crowdgpt.client.core import training_opts
 from crowdgpt.client.transfer import (
     dataset, heartbeat, round_wait, task_fetch, delta_codec, dense_delta, sparse_delta, delta_encode, upload, hf_cache, weights, transport,
 )
@@ -10,7 +11,7 @@ from crowdgpt.client.device import device_state, memory_probe, accel, hardware, 
 from crowdgpt.client.model import tokenizer, crowd_v17
 from crowdgpt.client.training import (
     degrade_ladder, trainstep, model_build, multigpu, offload_adamw, adamw, solo_adamw, unit_checkpoint, gradients,
-    projection, guard, heap, learning_rate, task_meta, round_autocast, loss_summary, r9700,
+    projection, guard, heap, learning_rate, task_meta, round_autocast, loss_summary, r9700, peer_protocol,
 )
 
 log = logging.getLogger("client")
@@ -27,6 +28,10 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     h["X-Client-Engram-Codec"] = delta_codec.ENGRAM_CODEC_CAPABILITY
     h["X-Client-Model-Versions"] = ",".join(crowd_v17.SUPPORTED_MODEL_VERSIONS)
     h["X-Client-DeltaNet-Kernel"] = crowd_v17._detect_deltanet_kernel()
+    if (at and config.USE_HF_WEIGHTS and config.ENGRAM_ACTIVE and training_opts.effective_async_peer()
+            and delta_codec.SPARSE_CONTAINER == "sk2" and not os.getenv("CROWDGPT_DELTA_CODEC")
+            and os.getenv("CROWDGPT_ENGRAM_CODEC", "q4").strip().lower() == "q4"):
+        h[peer_protocol.HEADER] = peer_protocol.PROTOCOL
     emit('status', 'waiting'); rs = round_wait.wait_for_round(srv, h, se, emit, stop_after=stop_after)
     if not rs:
         timing.finish(ok=False, error="no_round")
@@ -47,6 +52,13 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     try:
         emit('log', "Fetching task metadata..."); md = task_fetch.fetch_task_metadata(srv, h, se, emit, hb=hb, stop_after=stop_after)
         if md is None: return
+        tid = md.get("taskId")
+        try:
+            peer = peer_protocol.assignment(md, opted_in=peer_protocol.HEADER in h)
+        except ValueError as exc:
+            raise errors.CohortAbort(str(exc)) from exc
+        if peer:
+            emit("log", f"[ASYNC] {peer['role']} ({peer['mode']}) on step {md['globalStep']}")
         tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = task_meta._parse_task_meta(md, emit)
         cc_lr, cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=emit)
         cc_warmup, cc_warmup_from_srv = learning_rate._parse_target_warmup_steps(md, emit=emit)
@@ -103,9 +115,14 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             elif v17_task:
                 emit("log", "[CrowdV17] Task has no Hugging Face weights. Coordinator stream required.")
         if iw is None or (need_engram and ie is None):
+            if peer:
+                raise errors.CohortAbort("Async peer tasks require pinned Hugging Face weights")
             emit('log', "Downloading weights from coordinator...")
             md, wb = task_fetch.fetch_task(srv, h, "bf16", se, emit, hb=hb)
             if md is None: return
+            if "asyncPeer" in md:
+                tid = md.get("taskId")
+                raise errors.CohortAbort("Unexpected async task in coordinator stream")
             tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = task_meta._parse_task_meta(md, emit)
             cc_lr, cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=emit)
             cc_warmup, cc_warmup_from_srv = learning_rate._parse_target_warmup_steps(md, emit=emit)
@@ -510,6 +527,20 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             "oomDownscales": int(batch_sizing._BS_STATE["downscales"]),
             **report_stats,
         }
+        if peer:
+            submit_extra.update(
+                asyncPeer=peer,
+                actualOptimizer="adamw_fp32" if reported_optim == "adamw32" else reported_optim,
+                actualAutocast="bf16" if ua and ad == torch.bfloat16 else ("other" if ua else "fp32"),
+                actualDeltaNetKernel=getattr(model, "deltanet_kernel", None),
+                actualLr=float(_peak_base_lr),
+                actualWarmupSteps=int(nfg.warmup_steps),
+            )
+            try:
+                peer_protocol.check_execution(md["crossCheck"], submit_extra)
+            except ValueError as exc:
+                uck.clear()
+                raise errors.CohortAbort(str(exc)) from exc
         _cc_obj = md.get("crossCheck") or {}
         if _cc_obj.get("isSolo") is not None:
             _is_solo_task = bool(_cc_obj.get("isSolo"))

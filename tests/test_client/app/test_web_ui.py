@@ -1426,6 +1426,7 @@ class _RecordingApi(_FakeApi):
     def set_backend(self, backend_name): self._rec("set_backend", backend_name)
     def set_attn(self, mode): self._rec("set_attn", mode)
     def set_r9700_fla(self, enabled): self._rec("set_r9700_fla", enabled)
+    def set_async_peer(self, enabled): self._rec("set_async_peer", enabled)
     def set_cuda_kernels(self, enabled): self._rec("set_cuda_kernels", enabled)
     def login(self, s, u, p, remember=False): self._rec("login", s, u, p, remember)
     def register(self, s, u, email, p, remember=False): self._rec("register", s, u, email, p, remember)
@@ -1449,7 +1450,7 @@ class WebApiDispatch(unittest.TestCase):
     def test_allowed_calls_arrive_with_args(self):
         cases = [
             ("get_backends", []), ("set_gpu", [1]), ("set_vram", [6.5]), ("set_backend", ["cpu"]),
-            ("set_attn", ["cudnn"]), ("set_r9700_fla", [True]), ("set_cuda_kernels", [True]),
+            ("set_async_peer", [True]), ("set_attn", ["cudnn"]), ("set_r9700_fla", [True]), ("set_cuda_kernels", [True]),
             ("login", ["https://s", "u", "pw", True]), ("register", ["https://s", "u", "e@x", "pw"]),
             ("login_anon", []), ("start", []), ("stop", []), ("stop_after_current", []), ("logout", []),
         ]

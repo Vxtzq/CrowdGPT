@@ -297,7 +297,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-seg.send,.dz-key i.send{background:repeating-linear-gradient(135deg,var(--dz-now) 0 3px,transparent 3px 6px)}
 .dz-seg.bad,.dz-key i.bad{background:repeating-linear-gradient(135deg,var(--err) 0 3px,var(--err-soft) 3px 6px)}
 .dz-seg.abort{background:var(--dz-wait)}
-.dz-seg.unk,.dz-key i.unk{background:repeating-linear-gradient(135deg,var(--dz-wait) 0 3px,transparent 3px 6px)}
+.dz-seg.shadow,.dz-seg.unk,.dz-key i.unk{background:repeating-linear-gradient(135deg,var(--dz-wait) 0 3px,transparent 3px 6px)}
 .dz-seg.wait,.dz-key i.wait{background:repeating-linear-gradient(135deg,var(--dz-wait) 0 2px,transparent 2px 5px)}
 .dz-seg.run,.dz-key i.run{background:var(--dz-now)}
 .dz-seg.proj{border:1.5px dashed var(--dz-now);background:transparent;opacity:.7}
@@ -376,7 +376,7 @@ body.dark{--dz-shield-stroke:#2e9e4a}
 .dz-res i.send{background:repeating-linear-gradient(135deg,var(--dz-now) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px var(--dz-now)}
 .dz-res i.bad{background:var(--err)}
 .dz-res i.abort{background:var(--dz-wait)}
-.dz-res i.unk{background:repeating-linear-gradient(135deg,var(--dz-wait) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px var(--dz-wait)}
+.dz-res i.shadow,.dz-res i.unk{background:repeating-linear-gradient(135deg,var(--dz-wait) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px var(--dz-wait)}
 .dz-res i.run{background:var(--dz-now)}
 .dz-bars{display:flex;align-items:flex-end;gap:2px;height:120px;padding:14px 18px 0}
 .dz-bars i{flex:1 1 0;min-width:3px;background:var(--dz-done);border-radius:3px 3px 0 0;min-height:2px;position:relative}
@@ -884,6 +884,7 @@ body.dark{--dz-shield-stroke:#2e9e4a}
             <div class="dz-gpus" id="gpu-select" role="group" aria-label="GPUs to train on"></div><p class="dz-gpunote" id="gpu-note" hidden></p></div>
           <div class="dz-field"><div><b>VRAM limit</b><small>Lower uses less VRAM and streams more from RAM, which is slower. Applies from the next task.</small></div><div class="ctl" id="dz-s-vram"></div></div>
           <div class="dz-field" id="dz-s-attn-row"><div><b>Attention kernel <span class="dz-tag">Experimental</span></b><small>PyTorch attention backend. Applies from the next task.</small></div><div class="ctl"><select class="backend-select" id="attn-select" aria-label="Attention kernel" disabled><option value="auto">Auto (default)</option><option value="cudnn">cuDNN (NVIDIA — experimental)</option><option value="fastest">Fastest (benchmark)</option></select></div><p class="dz-gpunote" id="attn-note" hidden></p></div>
+          <div class="dz-field"><div><b>Async peer checks <span class="dz-tag">Experimental</span></b><small>Allow the coordinator to assign training or independent verification from the next task. Requires a participating account and PyTorch. Shadow tasks use compute without changing weights or earning points.</small></div><div class="ctl"><input type="checkbox" id="async-peer-toggle" class="dz-check" aria-label="Async peer checks" disabled></div><p class="dz-gpunote" id="async-peer-note" hidden></p></div>
           <div class="dz-field" id="dz-s-r9700-row"><div><b>R9700 BF16/FLA profile <span class="dz-tag">Experimental</span></b><small>Lowers activation checkpointing (and uses FP32 moments on non-8-bit pools) on 32 GB Radeon AI PRO R9700 GPUs. Uses ~2–3 GB more VRAM. Applies from the next task.</small></div><div class="ctl"><input type="checkbox" id="r9700-fla-toggle" class="dz-check" aria-label="R9700 BF16/FLA profile" disabled></div><p class="dz-gpunote" id="r9700-note" hidden></p></div>
           <div class="dz-field" id="dz-s-cuda-kernels-row"><div><b>Custom CUDA kernels <span class="dz-tag">Experimental</span></b><small>Runtime-compiled CUDA/PTX kernels for Crowd-v1.7 on NVIDIA GPUs (faster training and lower VRAM with no Triton/FLA needed). Applies from the next task.</small></div><div class="ctl"><input type="checkbox" id="cuda-kernels-toggle" class="dz-check" aria-label="Custom CUDA kernels" disabled></div><p class="dz-gpunote" id="cuda-kernels-note" hidden></p></div>
         </div>
@@ -1025,7 +1026,7 @@ document.getElementById('go-to-login').addEventListener('click',e=>{e.preventDef
 function canCall(name) {
     const web = window.__CROWD_WEB__;
     if (web && !(web.methods || ['login','register','login_anon','logout','start','stop','stop_after_current',
-                                'get_backends','set_backend','set_gpu','set_vram','set_attn','set_r9700_fla','set_cuda_kernels']).includes(name)) return false;
+                                'get_backends','set_backend','set_gpu','set_vram','set_attn','set_r9700_fla','set_cuda_kernels','set_async_peer']).includes(name)) return false;
     return typeof window.pywebview?.api?.[name] === 'function';
 }
 async function invokeApi(name, ...args) {
@@ -1057,6 +1058,10 @@ function showActionError(name, error) {
     }
     const fieldId = {set_backend:'backend-select',set_vram:'vram-select',set_attn:'attn-select'}[name];
     if (name === 'set_gpu') drawGpus();
+    if (name === 'set_async_peer') {
+        const cb = document.getElementById('async-peer-toggle');
+        if (cb) cb.checked = cb.dataset.current === '1';
+    }
     if (name === 'set_r9700_fla') {
         const cb = document.getElementById('r9700-fla-toggle');
         if (cb && cb.dataset.current !== undefined) cb.checked = cb.dataset.current === '1';
@@ -1130,6 +1135,14 @@ function drawTrainingOptions(data){
         }
         aNote.textContent=msg;aNote.classList.toggle('warn',warn);aNote.hidden=!msg;
     }
+    const peer=document.getElementById('async-peer-toggle'),peerNote=document.getElementById('async-peer-note');
+    if(peer&&peerNote){
+        peer.checked=!!d.async_peer;
+        peer.dataset.current=peer.checked?'1':'0';
+        peer.disabled=!d.async_peer_supported||d.async_peer_env!=null;
+        peerNote.hidden=d.async_peer_env==null;
+        peerNote.textContent='Controlled by CROWDGPT_ASYNC_PEER.';
+    }
     const rRow=document.getElementById('dz-s-r9700-row'),rChk=document.getElementById('r9700-fla-toggle'),rNote=document.getElementById('r9700-note');
     if(rRow&&rChk&&rNote){
         const envR=d.r9700_env,on=!!d.r9700_fla;
@@ -1169,6 +1182,7 @@ function drawTrainingOptions(data){
     }
 }
 document.getElementById('attn-select').addEventListener('change',e=>{callApi('set_attn',e.target.value)});
+document.getElementById('async-peer-toggle').addEventListener('change',e=>{callApi('set_async_peer',e.target.checked)});
 document.getElementById('r9700-fla-toggle').addEventListener('change',e=>{callApi('set_r9700_fla',!!e.target.checked)});
 document.getElementById('cuda-kernels-toggle').addEventListener('change',e=>{callApi('set_cuda_kernels',!!e.target.checked)});
 // v2.1 GPU SELECTOR
@@ -1545,7 +1559,8 @@ function renderTop(){
     const tl=S.stats&&Number(S.stats.time_left),lt=fmtTimeLeft(tl,true);
     lead=lt?'<b>'+esc(lt)+'</b>, ends about '+hm(Date.now()/1000+tl*60)+'.':'';
     const dc=S.dash&&S.dash.cur,pw=dc&&c&&dc.taskId===c.taskId?dc.paired:null;   // 'an RTX 3060', from dash.paired_with
-    if(c&&c.poolSize>1)lead+=' Same chunk as '+esc(pw||plural(c.poolSize-1,'other GPU'))+' in your pool, for the cross-check.';
+    if(c&&c.asyncRole)lead+=' Async '+esc(c.asyncRole)+(c.asyncMode==='shadow'?' (shadow, no points).':'.');
+    else if(c&&c.poolSize>1)lead+=' Same chunk as '+esc(pw||plural(c.poolSize-1,'other GPU'))+' in your pool, for the cross-check.';
   }else if(bg){const n=chunkName(c.chunk);h=n?'Sending '+n:'Sending your result';lead='The client keeps sending it until the coordinator has it, then takes the next task.'}
   else if(st==='waiting'){h='Waiting for a task';lead='The coordinator hands out the next chunk when a pool is ready.'}
   else if(st==='downloading'){h='Downloading the latest weights';lead=S.dl!=null?Math.round(S.dl*100)+'% done.':''}
@@ -1585,7 +1600,8 @@ function updTrain(){
 // S.cur's upload: its own result first (from 'task_end'), then the pool's outcome (from the coordinator)
 function curRes(){
   const c=S.cur,dc=S.dash&&S.dash.cur;let res=c&&c.end?c.end:null;
-  if(c&&dc&&dc.taskId===c.taskId&&(!res||res==='submitted')){if(['ok','part','bad','unk'].includes(dc.result))res=dc.result;else if(dc.result==='pend')res='submitted'}
+  if(c&&c.asyncMode==='shadow'&&res==='submitted')return 'shadow';
+  if(c&&dc&&dc.taskId===c.taskId&&(!res||res==='submitted')){if(['ok','part','bad','unk','shadow'].includes(dc.result))res=dc.result;else if(dc.result==='pend')res='submitted'}
   return res;
 }
 // The upload before the running task. Its pool usually settles while the next task trains, so the
@@ -1600,6 +1616,7 @@ function ccmg(k,name,idle){
   const n=name?name+' - ':'';$('dz-l-cc').title=name?cap(name)+', the task before this one':'';
   if(k==='ok'||k==='part'){setBar('cc',100,'',n+(k==='part'?(name?'partly kept':'some results kept'):'passed'));setBar('mg',k==='ok'?100:50,'',k==='ok'?'yes':'maybe');return}
   if(k==='bad'){setBar('cc',100,'bad',n+'discarded');setBar('mg',0,'','');return}
+  if(k==='shadow'){setBar('cc',0,'',n+'shadow test');setBar('mg',0,'','no points');return}
   if(k==='unk'){setBar('cc',0,'',n+'no result found');setBar('mg',0,'','');return}
   if(k==='pend'||k==='submitted'){setBar('cc',null,'ind',n+(name?'waiting':'waiting for your pool'));setBar('mg',0,'','');return}
   setBar('cc',0,'',idle||'');setBar('mg',0,'','');
@@ -1612,7 +1629,7 @@ function pipeBars(){
   const res=curRes();
   if(st==='downloading'){setBar('dl',S.dl!=null?S.dl*100:null,S.dl==null?'ind':'',S.dl!=null?Math.round(S.dl*100)+'%':'starting');$('progress-bar').style.width='0%';setBar('up',0,'','');
     // the weights are for the next task; S.cur is still the last one until its 'task' event
-    if(c&&c.uploading&&['submitted','ok','part','bad'].includes(res))ccmg(res,chunkName(c.chunk)||'last task');else prevBars('');return}
+    if(c&&c.uploading&&['submitted','ok','part','bad','shadow'].includes(res))ccmg(res,chunkName(c.chunk)||'last task');else prevBars('');return}
   if(live()&&st!=='uploading'){setBar('dl',100,'',dlS);setBar('up',0,'','next');prevBars(c&&c.poolSize>1?'with your pool':'');return}
   if(st==='uploading'){setBar('dl',100,'',dlS);$('progress-bar').style.width='100%';setBar('up',null,'ind','sending');setBar('cc',0,'','');setBar('mg',0,'','');return}
   // between tasks: show how the last task is doing
@@ -1689,8 +1706,8 @@ function renderStreak(){
   $('dz-streak-s').innerHTML=s.best>0?'best <b>'+plural(s.best,'day')+'</b>'+(s.bestMonth?', in '+esc(s.bestMonth):''):'';
 }
 
-const KEY={ok:'Accepted',part:'Partly kept',send:'Sending',pend:'Waiting for the cross-check',bad:'Discarded',unk:'Result not found',abort:'Stopped',wait:'Waiting',run:'Training now'};
-const SEG={ok:'Accepted',part:'Pool passed, some results kept',send:'Still sending the result',pend:'Waiting for the cross-check',bad:'Discarded',abort:'Stopped before the upload',unk:'Uploaded, result not found',wait:'Waiting for a task',run:'Training now'};
+const KEY={shadow:'Shadow test',ok:'Accepted',part:'Partly kept',send:'Sending',pend:'Waiting for the cross-check',bad:'Discarded',unk:'Result not found',abort:'Stopped',wait:'Waiting',run:'Training now'};
+const SEG={shadow:'Shadow test',ok:'Accepted',part:'Pool passed, some results kept',send:'Still sending the result',pend:'Waiting for the cross-check',bad:'Discarded',abort:'Stopped before the upload',unk:'Uploaded, result not found',wait:'Waiting for a task',run:'Training now'};
 function renderStrip(){
   const st=S.dash&&S.dash.strip,el=$('dz-tl');
   const now=Date.now()/1000,lo=now-11*3600,hi=now+3600,span=hi-lo,X=t=>(Math.max(lo,Math.min(hi,t))-lo)/span*100;
@@ -2253,7 +2270,7 @@ function placeBoxes(){
 }
 if(narrow){if(narrow.addEventListener)narrow.addEventListener('change',placeBoxes);else if(narrow.addListener)narrow.addListener(placeBoxes)}
 
-const RES={ok:'Counted',part:'Pool passed, some results kept',send:'Still sending',pend:'Waiting for the cross-check',bad:'Discarded',abort:'Stopped before the upload',unk:'Result not found',run:'Training now'};
+const RES={shadow:'Shadow test',ok:'Counted',part:'Pool passed, some results kept',send:'Still sending',pend:'Waiting for the cross-check',bad:'Discarded',abort:'Stopped before the upload',unk:'Result not found',run:'Training now'};
 function dur(s){if(s<90)return Math.round(s)+' s';const m=Math.round(s/60);return m<60?m+' min':Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')+' min'}
 function tile(label,value,sub){return '<div class="dz-tile"><small>'+label+'</small><b>'+value+'</b>'+(sub?'<span>'+sub+'</span>':'')+'</div>'}
 
@@ -2463,7 +2480,7 @@ function onEvent(ev,data){
   if(ev==='started'||ev==='stopped'){S.loss=[];S.stats=null;if(page==='overview')renderLossChart();return}
   if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;const fresh=data==='idle'||data==='waiting'||data==='downloading'||data==='preparing';if(fresh){S.loss=[];S.stats=null}renderTop();renderPipe();renderStrip();if(fresh&&page==='overview')renderLossChart();return}
   if(ev==='task'){const o=S.cur;
-    if(o&&data&&o.taskId!==data.taskId&&o.end){const r=curRes();S.prev=o.end==='submitted'?{taskId:o.taskId,chunk:o.chunk,k:['ok','part','bad'].includes(r)?r:'pend'}:null}
+    if(o&&data&&o.taskId!==data.taskId&&o.end){const r=curRes();S.prev=o.end==='submitted'?{taskId:o.taskId,chunk:o.chunk,k:['ok','part','bad','shadow'].includes(r)?r:'pend'}:null}
     S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();if(page==='overview'&&lossMode==='live')renderLossChart();return}
   if(ev==='task_end'){if(S.cur&&data&&data.taskId===S.cur.taskId)S.cur.end=data.result;renderTop();renderPipe();return}
   if(ev==='stats'||ev==='cal_stats'){

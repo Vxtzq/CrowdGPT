@@ -48,13 +48,14 @@ def load():
             "attn": normalize_attn(raw.get("attn")),
             "r9700_fla": bool(raw.get("r9700_fla", False)),
             "cuda_kernels": cuda_k,
+            **({"async_peer": True} if raw.get("async_peer") is True else {}),
         }
     except Exception:
         _SAVED_CUDA_KERNELS = False
         return {"attn": "auto", "r9700_fla": False, "cuda_kernels": False}
 
 
-def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET):
+def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET, async_peer=_UNSET):
     """Persist one or more training options atomically and return the saved dict."""
     global _SAVED_CUDA_KERNELS
     with _LOCK:
@@ -65,6 +66,10 @@ def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET):
             cur["r9700_fla"] = bool(r9700_fla)
         if cuda_kernels is not _UNSET:
             cur["cuda_kernels"] = bool(cuda_kernels)
+        if async_peer is True:
+            cur["async_peer"] = True
+        elif async_peer is not _UNSET:
+            cur.pop("async_peer", None)
         _SAVED_CUDA_KERNELS = bool(cur["cuda_kernels"])
         try:
             storage._write_private(opts_file(), json.dumps(cur))
@@ -82,6 +87,13 @@ def env_overrides():
         "r9700_fla": (raw_r9700 == "1") if raw_r9700 else None,
         "cuda_kernels": _parse_bool_env("CROWDGPT_CUDA_KERNELS"),
     }
+
+
+def effective_async_peer(saved=None):
+    env = _parse_bool_env("CROWDGPT_ASYNC_PEER")
+    if env is not None:
+        return env
+    return (load() if saved is None else saved).get("async_peer") is True
 
 
 def effective_attn(saved=None):
@@ -193,6 +205,9 @@ def event_payload(*, available=None, selected_backend="auto", gpus=None,
     r9700_vram_warning = bool(r9700_supported and 0.0 < cap < _R9700_MIN_BUDGET_GB)
 
     return {
+        "async_peer": effective_async_peer(saved),
+        "async_peer_env": _parse_bool_env("CROWDGPT_ASYNC_PEER"),
+        "async_peer_supported": not native and not probing,
         "attn": eff_attn,
         "saved_attn": saved["attn"],
         "attn_env": env["attn"],

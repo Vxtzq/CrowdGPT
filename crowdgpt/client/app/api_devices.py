@@ -90,6 +90,15 @@ class DeviceSettings:
         self.emit('log', f"Attention kernel → {label}" + (" (applies from the next round)" if busy else ""))
         self._emit_training_options()
 
+    def set_async_peer(self, enabled):
+        if training_opts._parse_bool_env("CROWDGPT_ASYNC_PEER") is not None:
+            self.emit("log", "Async peer checks are controlled by CROWDGPT_ASYNC_PEER.")
+        elif type(enabled) is bool:
+            training_opts.save(async_peer=enabled)
+            active = "on" if training_opts.effective_async_peer() else "off"
+            self.emit("log", f"Async peer checks {active} from the next task request.")
+        self._emit_training_options()
+
     def set_r9700_fla(self, enabled):
         env = training_opts.env_overrides()["r9700_fla"]
         if env is not None:
