@@ -118,7 +118,7 @@ const hours = $('.chart#hours'); if (hours) {
   const pic = hours.appendChild(svg('svg', { role: 'img', tabindex: 0 })), H = 240, T = 14, B = 30
   let n = [], tok = [], hasTokens = false, k = -1, slot = 0, W = 0, L = 34, R = 0, Y, Ytok, span = 3600, from = i => i, range = ($('#hours-range input:checked') || {}).value || 'day'
   const hour = t => new Date(t * 1000).toLocaleTimeString(EN ? 'en-GB' : LANG, { hour: '2-digit', minute: '2-digit' })
-  const dayLabel = t => new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short' })
+  const dayLabel = t => new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short', timeZone: 'UTC' })
   const fmtTok = (v, axis = false) => window.CrowdRates.compactTokens(v, num, axis)
   const render = () => {
     W = hours.clientWidth; if (!W || !D || !window.CrowdRates?.activity) return
