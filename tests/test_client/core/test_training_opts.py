@@ -255,7 +255,9 @@ class DeviceSettingsApiTests(unittest.TestCase):
         self.assertIn("set_r9700_fla", web_app.WEB_API_METHODS)
         self.assertIn("set_cuda_kernels", web_app.WEB_API_METHODS)
         self.assertIn("set_v2_engine", web_app.WEB_API_METHODS)
+        self.assertIn("check_v2_deps", web_app.WEB_API_METHODS)
         self.assertEqual(web_sink.WEB_STATE_GROUPS.get("training_options"), "training_options")
+        self.assertEqual(web_sink.WEB_STATE_GROUPS.get("v2_deps"), "v2_deps")
 
 
 class ClientHtmlTrainingOptionsTests(unittest.TestCase):
@@ -274,12 +276,16 @@ class ClientHtmlTrainingOptionsTests(unittest.TestCase):
             'id="dz-s-v2-engine-row"',
             'id="v2-engine-toggle"',
             'id="v2-engine-note"',
+            'id="btn-v2-deps"',
+            'id="v2-deps-box"',
             "ev==='training_options'",
+            "ev==='v2_deps'",
             "callApi('set_attn'",
             "callApi('set_r9700_fla'",
             "callApi('set_cuda_kernels'",
             "callApi('set_v2_engine'",
-            "'set_attn','set_r9700_fla','set_cuda_kernels','set_v2_engine'",
+            "callApi('check_v2_deps'",
+            "'set_attn','set_r9700_fla','set_cuda_kernels','set_v2_engine','check_v2_deps'",
         ):
             self.assertIn(token, html)
 

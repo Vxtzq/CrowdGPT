@@ -16,11 +16,14 @@ On Windows and Linux, `engine_env()` also exposes the active Python venv's
 """
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import hashlib
 import json
 import logging
 import os
 import platform
+import shutil
 import subprocess
 import sysconfig
 import threading
@@ -458,3 +461,200 @@ def prepare(has_nvidia: bool, has_amd: bool, darwin: bool, *, emit=None) -> list
         elif get_status().get("state") != "error":
             _set_status("error", "No compatible CrowdGPT v2 GPU backend passed self-check.")
     return ready
+
+
+def _search_library(names: tuple[str, ...], extra_dirs: list[Path], system: str) -> tuple[str | None, str]:
+    """Locate any shared library in `names` across venv dirs, PATH/LD_LIBRARY_PATH, and OS defaults.
+    Returns `(path_or_soname, source_label)` or `(None, '')`."""
+    venv_set = {str(d).lower() for d in extra_dirs}
+    dirs: list[Path] = list(extra_dirs)
+    env_var = "PATH" if system == "windows" else "LD_LIBRARY_PATH"
+    for raw in os.environ.get(env_var, "").split(os.pathsep):
+        if raw:
+            p = Path(raw)
+            if p not in dirs:
+                dirs.append(p)
+    if system == "windows":
+        for env_root in ("CUDA_PATH", "CUDNN_PATH"):
+            r = os.environ.get(env_root, "").strip()
+            if r:
+                for sub in ("bin", "bin\\x64", "lib\\x64"):
+                    p = Path(r) / sub
+                    if p.is_dir() and p not in dirs:
+                        dirs.append(p)
+        windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+        for p in (windir / "System32",):
+            if p.is_dir() and p not in dirs:
+                dirs.append(p)
+    elif system == "linux":
+        for raw in (
+            "/usr/local/cuda/lib64",
+            "/usr/lib/x86_64-linux-gnu",
+            "/usr/lib64",
+            "/usr/lib",
+            "/lib/x86_64-linux-gnu",
+        ):
+            p = Path(raw)
+            if p.is_dir() and p not in dirs:
+                dirs.append(p)
+
+    for d in dirs:
+        for name in names:
+            cand = d / name
+            try:
+                if cand.is_file():
+                    src = "venv" if str(d).lower() in venv_set else "system"
+                    return str(cand), src
+            except OSError:
+                continue
+
+    if system != "windows":
+        for name in names:
+            base = name.split(".so", 1)[0]
+            if base.startswith("lib"):
+                base = base[3:]
+            found = ctypes.util.find_library(base)
+            if found and (".so" in found or name in found):
+                if name.endswith(".9") and ".so.9" not in found:
+                    continue
+                if name.endswith(".12") and ".so.12" not in found:
+                    continue
+                if name.endswith(".13") and ".so.13" not in found:
+                    continue
+                return found, "system"
+    return None, ""
+
+
+def _probe_cudnn_version(lib_path: str) -> str:
+    """Best-effort query of `cudnnGetVersion()` without failing if dependent DLLs are absent."""
+    try:
+        lib = ctypes.CDLL(lib_path)
+        fn = getattr(lib, "cudnnGetVersion", None)
+        if fn is None:
+            return ""
+        fn.restype = ctypes.c_size_t
+        v = int(fn())
+        if v >= 90000:
+            return f"v{v // 10000}.{(v % 10000) // 100}.{v % 100}"
+    except Exception:
+        pass
+    return ""
+
+
+def scan_dependencies(*, system=None, machine=None, base=None) -> dict:
+    """Scan local runtime libraries needed/recommended by CrowdGPT v2 (CUDA, NVRTC, cuBLAS, cuDNN 9, Vulkan, Metal).
+    Read-only and safe to run from a background thread or `--doctor`."""
+    sys_name = (system or platform.system()).lower()
+    mach = (machine or platform.machine()).lower()
+    venv_dirs = _venv_cuda_lib_dirs()
+    checks: list[dict] = []
+
+    if sys_name == "darwin":
+        is_arm = mach in ("arm64", "aarch64")
+        checks.append({
+            "id": "metal",
+            "label": "Apple Metal",
+            "status": "ok" if is_arm else "warn",
+            "detail": "Apple Silicon Metal supported" if is_arm else f"Prebuilt Metal binary requires arm64 (detected {mach})",
+            "hint": "" if is_arm else "Intel Macs are not supported by the prebuilt v2-metal binary.",
+        })
+    else:
+        if sys_name == "windows":
+            drv_names = ("nvcuda.dll",)
+            nvrtc_names = ("nvrtc64_120_0.dll", "nvrtc64_130_0.dll", "nvrtc64_120.dll")
+            blas_names = ("cublasLt64_12.dll", "cublasLt64_13.dll", "cublas64_12.dll", "cublas64_13.dll")
+            cudnn_names = ("cudnn64_9.dll",)
+            vk_names = ("vulkan-1.dll",)
+        else:
+            drv_names = ("libcuda.so.1", "libcuda.so")
+            nvrtc_names = ("libnvrtc.so.12", "libnvrtc.so.13", "libnvrtc.so")
+            blas_names = ("libcublasLt.so.12", "libcublasLt.so.13", "libcublas.so.12", "libcublas.so.13")
+            cudnn_names = ("libcudnn.so.9",)
+            vk_names = ("libvulkan.so.1", "libvulkan.so")
+
+        has_nv_gpu = bool(
+            Path("/dev/nvidia0").exists()
+            or (sys_name == "windows" and (Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "nvcuda.dll").exists())
+            or shutil.which("nvidia-smi")
+        )
+
+        drv_path, drv_src = _search_library(drv_names, venv_dirs, sys_name)
+        checks.append({
+            "id": "cuda_driver",
+            "label": "NVIDIA CUDA driver",
+            "status": "ok" if drv_path else ("warn" if has_nv_gpu else "info"),
+            "detail": f"{Path(drv_path).name} ({drv_src})" if drv_path else "Not detected (only needed for NVIDIA v2-cuda)",
+            "hint": "" if drv_path or not has_nv_gpu else "Install or update the NVIDIA GPU driver.",
+        })
+
+        if has_nv_gpu or drv_path:
+            nvrtc_path, nvrtc_src = _search_library(nvrtc_names, venv_dirs, sys_name)
+            checks.append({
+                "id": "nvrtc",
+                "label": "CUDA NVRTC (JIT)",
+                "status": "ok" if nvrtc_path else "missing",
+                "detail": f"{Path(nvrtc_path).name} ({nvrtc_src})" if nvrtc_path else "Missing — required for v2-cuda",
+                "hint": "" if nvrtc_path else "Install the PyTorch CUDA venv or CUDA 12/13 Toolkit (needed for v2-cuda; v2-vulkan works without it).",
+            })
+
+            blas_path, blas_src = _search_library(blas_names, venv_dirs, sys_name)
+            checks.append({
+                "id": "cublas",
+                "label": "cuBLASLt (fast GEMM)",
+                "status": "ok" if blas_path else "warn",
+                "detail": f"{Path(blas_path).name} ({blas_src})" if blas_path else "Missing — CubeCL matmul fallback active",
+                "hint": "" if blas_path else "Optional: install CUDA 12/13 runtime (`nvidia-cublas-cu12`) for full NVIDIA Tensor Core matmul speed.",
+            })
+
+            cudnn_path, cudnn_src = _search_library(cudnn_names, venv_dirs, sys_name)
+            cudnn_ver = _probe_cudnn_version(cudnn_path) if cudnn_path else ""
+            ver_tag = f" {cudnn_ver}" if cudnn_ver else ""
+            checks.append({
+                "id": "cudnn9",
+                "label": "cuDNN 9 (FlashAttention)",
+                "status": "ok" if cudnn_path else "warn",
+                "detail": (
+                    f"{Path(cudnn_path).name}{ver_tag} ({cudnn_src}) — fast SDPA active"
+                    if cudnn_path
+                    else "Missing — CubeCL FlashAttention fallback active"
+                ),
+                "hint": (
+                    ""
+                    if cudnn_path
+                    else "Optional (+8–15% on RTX 40/50): install NVIDIA cuDNN 9 or run `pip install nvidia-cudnn-cu12` in this venv."
+                ),
+            })
+
+        vk_path, vk_src = _search_library(vk_names, venv_dirs, sys_name)
+        checks.append({
+            "id": "vulkan",
+            "label": "Vulkan runtime",
+            "status": "ok" if vk_path else "warn",
+            "detail": f"{Path(vk_path).name} ({vk_src})" if vk_path else "Not detected (needed for v2-vulkan on AMD/Intel/NVIDIA)",
+            "hint": "" if vk_path else "Update your GPU driver or install the Vulkan loader (`vulkan-icd-loader` on Linux).",
+        })
+
+    binaries = {}
+    for key in ("v2-cuda", "v2-vulkan", "v2-metal", "v2-rocm"):
+        found = find_v2_bin(key, base=base)
+        if found:
+            binaries[key] = {
+                "path": found,
+                "checked": check_passed(key, found),
+            }
+
+    missing = [c["label"] for c in checks if c["status"] == "missing"]
+    warns = [c["label"] for c in checks if c["status"] == "warn"]
+    if missing:
+        summary = "Missing required: " + ", ".join(missing) + "."
+    elif warns:
+        summary = "Ready with optional fallback: " + ", ".join(warns) + "."
+    else:
+        summary = "All checked CrowdGPT v2 dependencies are ready."
+
+    return {
+        "platform": f"{platform.system()} {platform.machine()}",
+        "checks": checks,
+        "binaries": binaries,
+        "summary": summary,
+    }

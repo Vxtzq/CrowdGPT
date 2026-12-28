@@ -157,6 +157,21 @@ class DeviceSettings:
 
         threading.Thread(target=_prepare, daemon=True, name="v2-engine-prepare").start()
 
+    def check_v2_deps(self):
+        """Scan local CUDA/NVRTC/cuBLAS/cuDNN 9/Vulkan/Metal dependencies for CrowdGPT v2 off the UI thread."""
+        self.emit('v2_deps', {'scanning': True, 'checks': [], 'summary': 'Scanning local GPU runtime libraries…'})
+
+        def _scan():
+            try:
+                report = v2_release.scan_dependencies()
+            except Exception as exc:
+                report = {'checks': [], 'binaries': {}, 'summary': f'Dependency scan failed: {exc}'}
+            report['scanning'] = False
+            self.emit('v2_deps', report)
+            self.emit('log', f"CrowdGPT v2 dependency check: {report.get('summary', '')}")
+
+        threading.Thread(target=_scan, daemon=True, name="v2-deps-scan").start()
+
     def set_backend(self, backend_name):
         was = self.selected_backend
         self.selected_backend = backend_name

@@ -310,6 +310,52 @@ class V2ReleaseTests(unittest.TestCase):
                 client.dash_glue._gpu_live_reading("v2-vulkan", 0),
                 {"precision": "fp16", "used_gb": 8.0, "total_gb": 16.0, "temp_c": 62},
             )
+        rocm_out = "GPU[0]          : Management temperature (Sensor edge): 54.0°C\n"
+        with mock.patch.object(client.client_headers, "_LAST_AUTOCAST", None), \
+             mock.patch.object(client.dash_glue.shutil, "which", side_effect=lambda x: "/usr/bin/rocm-smi" if x == "rocm-smi" else None), \
+             mock.patch.object(client.dash_glue.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=rocm_out)):
+            reading = client.dash_glue._gpu_live_reading("v2-vulkan", 0)
+            self.assertEqual(reading["precision"], "fp16")
+            self.assertEqual(reading["temp_c"], 54)
+
+    def test_scan_dependencies_detects_missing_cudnn9_and_present_cuda_libs(self):
+        fake_site = Path(self._tmp.name) / "site"
+        nvrtc_dir = fake_site / "nvidia" / "cuda_nvrtc" / "lib"
+        cublas_dir = fake_site / "nvidia" / "cublas" / "lib"
+        nvrtc_dir.mkdir(parents=True)
+        cublas_dir.mkdir(parents=True)
+        (nvrtc_dir / "libnvrtc.so.12").write_bytes(b"")
+        (cublas_dir / "libcublasLt.so.12").write_bytes(b"")
+
+        def _fake_search(names, extra_dirs, system):
+            if "libcuda.so.1" in names:
+                return "/usr/lib/libcuda.so.1", "system"
+            if "libnvrtc.so.12" in names:
+                return str(nvrtc_dir / "libnvrtc.so.12"), "venv"
+            if "libcublasLt.so.12" in names:
+                return str(cublas_dir / "libcublasLt.so.12"), "venv"
+            if "libcudnn.so.9" in names:
+                return None, ""
+            if "libvulkan.so.1" in names:
+                return "/usr/lib/libvulkan.so.1", "system"
+            return None, ""
+
+        with mock.patch.object(v2_release, "_search_library", side_effect=_fake_search), \
+             mock.patch.object(v2_release.shutil, "which", return_value="/usr/bin/nvidia-smi"):
+            rep = v2_release.scan_dependencies(system="Linux", machine="x86_64", base=self._tmp.name)
+        by_id = {c["id"]: c for c in rep["checks"]}
+        self.assertEqual(by_id["cuda_driver"]["status"], "ok")
+        self.assertEqual(by_id["nvrtc"]["status"], "ok")
+        self.assertEqual(by_id["cublas"]["status"], "ok")
+        self.assertEqual(by_id["cudnn9"]["status"], "warn")
+        self.assertIn("nvidia-cudnn-cu12", by_id["cudnn9"]["hint"])
+        self.assertEqual(by_id["vulkan"]["status"], "ok")
+
+    def test_scan_dependencies_macos_metal(self):
+        rep = v2_release.scan_dependencies(system="Darwin", machine="arm64", base=self._tmp.name)
+        self.assertEqual(len(rep["checks"]), 1)
+        self.assertEqual(rep["checks"][0]["id"], "metal")
+        self.assertEqual(rep["checks"][0]["status"], "ok")
 
 
 if __name__ == "__main__":

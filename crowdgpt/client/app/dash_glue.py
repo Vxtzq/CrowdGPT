@@ -103,7 +103,7 @@ def _gpu_live_reading(backend, idx, several=()):
                 out.update(read(idx))
                 if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
         except Exception: pass
-    elif backend in ("rocm", "burn-rocm", "rs-rocm", "v2-rocm"):
+    elif backend in ("rocm", "burn-rocm", "rs-rocm", "v2-rocm", "v2-vulkan"):
         def read(i):
             try:
                 if not _torch_context_ready(torch.cuda): return {}

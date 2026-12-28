@@ -886,7 +886,7 @@ body.dark{--dz-shield-stroke:#2e9e4a}
           <div class="dz-field" id="dz-s-attn-row"><div><b>Attention kernel <span class="dz-tag">Experimental</span></b><small>PyTorch attention backend. Applies from the next task.</small></div><div class="ctl"><select class="backend-select" id="attn-select" aria-label="Attention kernel" disabled><option value="auto">Auto (default)</option><option value="cudnn">cuDNN (NVIDIA — experimental)</option><option value="fastest">Fastest (benchmark)</option></select></div><p class="dz-gpunote" id="attn-note" hidden></p></div>
           <div class="dz-field" id="dz-s-r9700-row"><div><b>R9700 BF16/FLA profile <span class="dz-tag">Experimental</span></b><small>Lowers activation checkpointing (and uses FP32 moments on non-8-bit pools) on 32 GB Radeon AI PRO R9700 GPUs. Uses ~2–3 GB more VRAM. Applies from the next task.</small></div><div class="ctl"><input type="checkbox" id="r9700-fla-toggle" class="dz-check" aria-label="R9700 BF16/FLA profile" disabled></div><p class="dz-gpunote" id="r9700-note" hidden></p></div>
           <div class="dz-field" id="dz-s-cuda-kernels-row"><div><b>Custom CUDA kernels <span class="dz-tag">Experimental</span></b><small>Runtime-compiled CUDA/PTX kernels for Crowd-v1.7 on NVIDIA GPUs (faster training and lower VRAM with no Triton/FLA needed). Applies from the next task.</small></div><div class="ctl"><input type="checkbox" id="cuda-kernels-toggle" class="dz-check" aria-label="Custom CUDA kernels" disabled></div><p class="dz-gpunote" id="cuda-kernels-note" hidden></p></div>
-          <div class="dz-field" id="dz-s-v2-engine-row"><div><b>CrowdGPT v2 Rust Engine <span class="dz-tag">Experimental</span></b><small>Opt-in pure-Rust Crowd-v1.7 engine (CUDA/cuDNN 9, Vulkan/DX12, Metal) with lower VRAM and faster throughput. Pools only with other CrowdGPT v2 peers. Enabling downloads the SHA-256 verified binary (~65–140 MB) and unlocks <code>v2-*</code> backends above.</small></div><div class="ctl"><input type="checkbox" id="v2-engine-toggle" class="dz-check" aria-label="CrowdGPT v2 Rust Engine" disabled></div><p class="dz-gpunote" id="v2-engine-note" hidden></p></div>
+          <div class="dz-field" id="dz-s-v2-engine-row"><div><b>CrowdGPT v2 Rust Engine <span class="dz-tag">Experimental</span></b><small>Opt-in pure-Rust Crowd-v1.7 engine (CUDA/cuDNN 9, Vulkan/DX12, Metal) with lower VRAM and faster throughput. Pools only with other CrowdGPT v2 peers. Enabling downloads the SHA-256 verified binary (~65–140 MB) and unlocks <code>v2-*</code> backends above.</small></div><div class="ctl" style="display:flex;align-items:center;gap:8px"><button type="button" class="dz-btn" id="btn-v2-deps">Check dependencies</button><input type="checkbox" id="v2-engine-toggle" class="dz-check" aria-label="CrowdGPT v2 Rust Engine" disabled></div><p class="dz-gpunote" id="v2-engine-note" hidden></p><div class="dz-gpunote" id="v2-deps-box" hidden style="margin-top:6px"></div></div>
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Appearance</h2></div>
@@ -1026,7 +1026,7 @@ document.getElementById('go-to-login').addEventListener('click',e=>{e.preventDef
 function canCall(name) {
     const web = window.__CROWD_WEB__;
     if (web && !(web.methods || ['login','register','login_anon','logout','start','stop','stop_after_current',
-                                'get_backends','set_backend','set_gpu','set_vram','set_attn','set_r9700_fla','set_cuda_kernels','set_v2_engine']).includes(name)) return false;
+                                'get_backends','set_backend','set_gpu','set_vram','set_attn','set_r9700_fla','set_cuda_kernels','set_v2_engine','check_v2_deps']).includes(name)) return false;
     return typeof window.pywebview?.api?.[name] === 'function';
 }
 async function invokeApi(name, ...args) {
@@ -1197,6 +1197,28 @@ document.getElementById('attn-select').addEventListener('change',e=>{callApi('se
 document.getElementById('r9700-fla-toggle').addEventListener('change',e=>{callApi('set_r9700_fla',!!e.target.checked)});
 document.getElementById('cuda-kernels-toggle').addEventListener('change',e=>{callApi('set_cuda_kernels',!!e.target.checked)});
 document.getElementById('v2-engine-toggle').addEventListener('change',e=>{callApi('set_v2_engine',!!e.target.checked)});
+function drawV2Deps(d){
+    const box=document.getElementById('v2-deps-box'),btn=document.getElementById('btn-v2-deps');
+    if(!box||!d)return;
+    if(btn)btn.disabled=!!d.scanning;
+    if(d.scanning){box.textContent=d.summary||'Scanning…';box.classList.remove('warn');box.hidden=false;return}
+    const items=Array.isArray(d.checks)?d.checks:[];
+    const hasIssue=items.some(c=>c.status==='missing'||c.status==='warn');
+    const mark={ok:'✓',warn:'⚠',missing:'✗',info:'·'};
+    let html='<div><b>'+escapeHtml(d.summary||'Dependency scan complete.')+'</b></div>';
+    if(items.length){
+        html+='<ul style="margin:4px 0 0 16px;padding:0;list-style:none">';
+        items.forEach(c=>{
+            const ic=mark[c.status]||'·';
+            html+='<li style="margin:2px 0"><span>'+ic+' <b>'+escapeHtml(c.label||'')+':</b> '+escapeHtml(c.detail||'')+'</span>';
+            if(c.hint)html+='<br><span style="opacity:.85;margin-left:14px">'+escapeHtml(c.hint)+'</span>';
+            html+='</li>';
+        });
+        html+='</ul>';
+    }
+    box.innerHTML=html;box.classList.toggle('warn',hasIssue);box.hidden=false;
+}
+document.getElementById('btn-v2-deps').addEventListener('click',()=>{callApi('check_v2_deps')});
 // v2.1 GPU SELECTOR
 // the GPUs to train on: one tick box per card, shown when there is more than one
 let gpuData=null;
@@ -1397,6 +1419,7 @@ else if(ev==='backends'){const sel=document.getElementById('backend-select');sel
 else if(ev==='vram'){const vs=document.getElementById('vram-select');if(vs){const vv=String(Math.round(data.current||0));vs.value=[...vs.options].some(o=>o.value===vv)?vv:'0';vs.dataset.current=vs.value}}
 else if(ev==='gpus'){gpuData=data;drawGpus()}
 else if(ev==='training_options'){drawTrainingOptions(data)}
+else if(ev==='v2_deps'){drawV2Deps(data)}
 else if(ev==='update_policy'){_updMode=data.managed?'managed':data.mode;if(_updMode==='pending'&&canConfigureUpdates())updShowPolicy();renderFoot()}
 else if(ev==='update_available'&&canConfigureUpdates()){_updAvail=data;updShowAvail()}
 else if(ev==='repair_result'){repairResult(data)}
