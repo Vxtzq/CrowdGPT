@@ -23,15 +23,16 @@ import threading
 import time
 from pathlib import Path
 
-from crowdgpt.client.core import launcher, storage
-from crowdgpt.client.device import rs_release
+from crowdgpt.client.core import launcher, storage, training_opts
+from crowdgpt.client.device import rs_release, v2_release
 from crowdgpt.client.model import tokenizer
 
 log = logging.getLogger("client")
 
 BURN_KEYS = ("burn-cuda", "burn-rocm", "burn-vulkan", "burn-metal")
 RS_KEYS = ("rs-cuda", "rs-rocm", "rs-metal")
-NATIVE_KEYS = BURN_KEYS + RS_KEYS
+V2_KEYS = ("v2-cuda", "v2-rocm", "v2-vulkan", "v2-metal")
+NATIVE_KEYS = BURN_KEYS + RS_KEYS + V2_KEYS
 _DEVICES = {
     "burn-cuda": "cuda",
     "burn-rocm": "rocm",
@@ -40,6 +41,10 @@ _DEVICES = {
     "rs-cuda": "cuda",
     "rs-rocm": "rocm",
     "rs-metal": "metal",
+    "v2-cuda": "cuda",
+    "v2-rocm": "rocm",
+    "v2-vulkan": "vulkan",
+    "v2-metal": "metal",
 }
 _RUNTIMES = {
     "burn-cuda": "BURN-CUDA",
@@ -49,6 +54,10 @@ _RUNTIMES = {
     "rs-cuda": "RS-CUDA",
     "rs-rocm": "RS-ROCM",
     "rs-metal": "RS-METAL",
+    "v2-cuda": "V2-CUDA",
+    "v2-rocm": "V2-ROCM",
+    "v2-vulkan": "V2-VULKAN",
+    "v2-metal": "V2-METAL",
 }
 _ROOT = Path(__file__).resolve().parents[3]
 
@@ -78,19 +87,30 @@ def is_rs_backend(name) -> bool:
     return str(name or "").strip().lower() in RS_KEYS
 
 
+def is_v2_backend(name) -> bool:
+    return str(name or "").strip().lower() in V2_KEYS
+
+
 def runtime_name(name) -> str:
     return _RUNTIMES.get(str(name or "").strip().lower(), "BURN")
 
 
 def engine_name(name) -> str:
+    if is_v2_backend(name):
+        return "CrowdGPT v2"
     return "crowdgpt-rs" if is_rs_backend(name) else "Burn"
 
 
 def engine_bin(name):
+    if is_v2_backend(name):
+        return find_v2_bin(name)
     return find_rs_bin() if is_rs_backend(name) else find_burn_bin()
 
 
 def missing_bin_message(name) -> str:
+    if is_v2_backend(name):
+        return ("CrowdGPT v2 binary not found; enable 'CrowdGPT v2 Rust Engine' in Settings "
+                "to download the verified binary, or set CROWDGPT_V2_BIN to its path.")
     if is_rs_backend(name):
         return "crowdgpt-rs binary not found; set CROWDGPT_RS_BIN to its path."
     return "Burn binary not found; reinstall with Flash or Everything, or set CROWDGPT_BURN_BIN."
@@ -115,6 +135,34 @@ def find_rs_bin():
         if name and Path(name).is_file():
             return str(Path(name))
     return shutil.which("crowdgpt-rs")
+
+
+def find_v2_bin(backend_name=None):
+    return v2_release.find_v2_bin(backend_name, base=_ROOT)
+
+
+def _v2_env_forced() -> bool:
+    return any(
+        os.environ.get(v)
+        for v in (
+            "CROWDGPT_V2_BIN",
+            "CROWDGPT_V2_CUDA_BIN",
+            "CROWDGPT_V2_VULKAN_BIN",
+            "CROWDGPT_V2_ROCM_BIN",
+            "CROWDGPT_V2_METAL_BIN",
+        )
+    )
+
+
+def v2_optin_active() -> bool:
+    return training_opts.effective_v2_engine() or _v2_env_forced()
+
+
+def v2_cache_fingerprint() -> str:
+    if not v2_optin_active():
+        return "v2-off"
+    parts = [find_v2_bin(k) or "" for k in V2_KEYS]
+    return "v2-on|" + "|".join(parts)
 
 
 def _has_nvidia() -> bool:
@@ -156,13 +204,24 @@ def _gpu_vendors(probe):
 
 
 def available_backends(probe=None):
-    """Burn and crowdgpt-rs entries for hwprobe's available dict, one set per installed binary.
-    crowdgpt-rs runs on Linux and macOS only."""
+    """Burn, crowdgpt-rs, and opt-in CrowdGPT v2 entries for hwprobe's available dict.
+    crowdgpt-rs runs on Linux and macOS only; CrowdGPT v2 runs on Windows, Linux, and macOS
+    only when explicitly opted in via Settings or CROWDGPT_V2_ENGINE / CROWDGPT_V2_BIN."""
     burn = bool(find_burn_bin())
     rs = not sys.platform.startswith("win") and bool(find_rs_bin())
-    if not burn and not rs:
-        return {}
+    v2_on = v2_optin_active()
     darwin = sys.platform == "darwin"
+    v2_bins = {}
+    if v2_on:
+        if darwin:
+            v2_bins["v2-metal"] = bool(find_v2_bin("v2-metal"))
+        else:
+            v2_bins["v2-cuda"] = bool(find_v2_bin("v2-cuda"))
+            v2_bins["v2-vulkan"] = bool(find_v2_bin("v2-vulkan"))
+            v2_bins["v2-rocm"] = bool(find_v2_bin("v2-rocm"))
+    has_v2 = any(v2_bins.values())
+    if not burn and not rs and not has_v2:
+        return {}
     has_nv, has_amd = (False, False) if darwin else _gpu_vendors(probe)
     out = {}
     if burn:
@@ -175,6 +234,14 @@ def available_backends(probe=None):
             out["burn-rocm"] = has_amd
     if rs:
         out.update({"rs-cuda": has_nv, "rs-rocm": has_amd, "rs-metal": darwin})
+    if has_v2:
+        out.update({k: False for k in V2_KEYS})
+        if darwin:
+            out["v2-metal"] = bool(v2_bins.get("v2-metal"))
+        else:
+            out["v2-cuda"] = bool(has_nv and v2_bins.get("v2-cuda"))
+            out["v2-vulkan"] = bool(v2_bins.get("v2-vulkan"))
+            out["v2-rocm"] = bool(has_amd and v2_bins.get("v2-rocm"))
     return out
 
 
@@ -187,7 +254,9 @@ def preferred_backend(avail=None):
         for key in ("rs-cuda", "rs-metal", "rs-rocm"):
             if a.get(key) and rs_release.check_passed(_DEVICES[key], exe):
                 return key
-    for key in ("burn-cuda", "burn-metal", "burn-rocm", "burn-vulkan", "rs-cuda", "rs-rocm", "rs-metal"):
+    for key in ("burn-cuda", "burn-metal", "burn-rocm", "burn-vulkan",
+                "rs-cuda", "rs-rocm", "rs-metal",
+                "v2-cuda", "v2-metal", "v2-rocm", "v2-vulkan"):
         if a.get(key):
             return key
     return "burn-vulkan"
@@ -218,6 +287,19 @@ def fetch_rs():
         rs_release.ensure_binary()
     except Exception as e:
         log.warning(f"crowdgpt-rs: {e}")
+
+
+def prepare_v2(probe=None, emit=None):
+    """Opt-in: download & verify CrowdGPT v2 binaries for this machine's GPUs. Blocks."""
+    if not v2_optin_active():
+        return []
+    darwin = sys.platform == "darwin"
+    has_nv, has_amd = (False, False) if darwin else _gpu_vendors(probe)
+    try:
+        return v2_release.prepare(has_nv, has_amd, darwin, emit=emit)
+    except Exception as e:
+        log.warning(f"CrowdGPT v2: {e}")
+        return []
 
 
 def burn_only_probe():
@@ -438,9 +520,10 @@ def burn_layout(device, vram_gb=0.0):
 
 def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
                 vram_gb=0.0, stop_event, stop_after_event=None, emit):
-    """Run Burn, or crowdgpt-rs for an `rs-*` backend, until it exits or stopped. Returns its exit code."""
+    """Run Burn, crowdgpt-rs (`rs-*`), or opt-in CrowdGPT v2 (`v2-*`) until exit/stop. Returns exit code."""
     engine = engine_name(backend_name)
     rs = is_rs_backend(backend_name)
+    v2 = is_v2_backend(backend_name)
     burn_bin = engine_bin(backend_name)
     if not burn_bin:
         emit('log', missing_bin_message(backend_name))
@@ -453,25 +536,36 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
         cmd += ["--rounds", str(int(max_rounds))]
     if vram_gb and float(vram_gb) > 0:
         cmd += ["--vram-gb", f"{float(vram_gb):g}"]
-    # crowdgpt-rs also gets this venv's CUDA 12 NVRTC and cuBLAS, when the installer added them.
-    env = rs_release.engine_env() if rs else os.environ.copy()
-    if env.get("CROWDGPT_BURN_V17") == "1":
-        # Older binaries must reject the option before requesting a v1.6 task.
+    # crowdgpt-rs gets venv CUDA 12 libs; CrowdGPT v2 gets venv CUDA + cuDNN 9 libs on Windows & Linux.
+    if v2:
+        env = v2_release.engine_env(device)
+    elif rs:
+        env = rs_release.engine_env()
+    else:
+        env = os.environ.copy()
+    if v2 or env.get("CROWDGPT_BURN_V17") == "1":
+        # CrowdGPT v2 targets Crowd-v1.7 unconditionally; Burn/rs require CROWDGPT_BURN_V17=1.
         cmd += ["--v17"]
-    # Rust already reads this variable. Keep the token out of argv and burn.log.
+    # Rust already reads this variable. Keep the token out of argv and logs.
     if token and not anon:
         env["CROWDGPT_TOKEN"] = str(token)
     else:
         env.pop("CROWDGPT_TOKEN", None)
         cmd += ["--anon"]
-    env.setdefault("CUBECL_WGPU_MAX_TASKS", "64")
-    if rs:
-        # The same device id and Hugging Face weight cache as the rest of the client.
+    env.setdefault("CUBECL_WGPU_MAX_TASKS", "32" if v2 else "64")
+    if rs or v2:
+        # Share the same device_id.json and Hugging Face weight cache as the rest of the client.
         cmd += ["--state-dir", str(storage.CHECKPOINT_DIR)]
         # The server sees this client's version, not the one built into the binary.
         env["CROWDGPT_CLIENT_VERSION"] = str(launcher.CLIENT_VERSION)
-    burn_dir = storage.CHECKPOINT_DIR / ("crowdgpt-rs" if rs else "crowdgpt-burn")
-    log_path = burn_dir / ("rs.log" if rs else "burn.log")
+    if v2 and getattr(training_opts, "effective_async_peer", lambda: False)():
+        env.setdefault("CROWDGPT_ASYNC_PEER", "1")
+    if v2:
+        burn_dir = storage.CHECKPOINT_DIR / "crowdgpt-v2"
+        log_path = burn_dir / "v2.log"
+    else:
+        burn_dir = storage.CHECKPOINT_DIR / ("crowdgpt-rs" if rs else "crowdgpt-burn")
+        log_path = burn_dir / ("rs.log" if rs else "burn.log")
     log_file = None
     try:
         burn_dir.mkdir(parents=True, exist_ok=True)
