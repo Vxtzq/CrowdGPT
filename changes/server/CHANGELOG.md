@@ -4,6 +4,17 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.42 - 2026-12-28
+
+### Fixed
+- Fixed a matchmaking deadlock near round end under `UNIFIED_POOL` (and slow-peer fallback) where a starved slow pool (e.g., `CPU-fp32`) that can no longer fit the minimum 2 optimizer steps in the remaining round time held top priority (`s_tier = 0`), causing every faster GPU to repeatedly join, fail `_activate_pool()`, roll back, and loop on `Matching pool (0/2)`. `_matchmake` now skips forming pools whose slowest member cannot fit the 2-optimizer-step floor in the remaining round time, iterates through sorted candidates when `_activate_pool()` declines activation instead of bailing out with `0/2`, and `_starved_peer_waiting()` ignores un-activatable peers so fast pools are not held open for overflow seats that cannot activate.
+
+## 3.41 - 2026-12-28
+
+### Changed
+- Switched disk-backed weight averaging (`model_ema_bf16.safetensors` / `engram_ema_bf16.safetensors`) from legacy fixed decay (`0.95` per effective outer step, ~3.4B-token mean lag at current online step fractions) to continuous-time EDM2 PowerEMA (`CROWDGPT_WEIGHT_EMA_MODE=power`, `CROWDGPT_WEIGHT_EMA_POWER_GAMMA=64.0`, `sigma_rel ~= 1.5%`). Keyed on cumulative applied WSD tokens when active (invariant to online batch coalescing and round vs. online mode, falling back to `global_step` when WSD is absent), its retention factor `(t_prev / t_now) ** (gamma + 1)` telescopes across `min_dt` right-endpoint disk batching with zero added RAM or SSD wear, keeping mean lag around ~500M tokens (~68 steps) at 33B tokens and scaling smoothly as training matures. Upgrading from a legacy fixed-decay EMA file clears stale disk EMA state at boot and re-seeds cleanly from live weights; set `CROWDGPT_WEIGHT_EMA_MODE=fixed` to restore the previous schedule or `CROWDGPT_WEIGHT_EMA_MODE=off` / `CROWDGPT_WEIGHT_EMA_DECAY=0` / `CROWDGPT_WEIGHT_EMA_POWER_GAMMA=0` to disable.
+- Round-end Hugging Face uploads (`intermediate=False`) now flush any pending EMA step under `_apply_lock` and always publish synchronized `model_ema_bf16.safetensors` / `engram_ema_bf16.safetensors` alongside `model_bf16.safetensors` while preserving `CROWDGPT_WEIGHT_EMA_UPLOAD_HOURS` (`6.0`h) and mid-round XOR diff patches. Recorded `weightEmaUploaded`, `weightEmaStep`, `weightEmaUpdates`, and `weightEmaMode` in `training_state.json` (reflecting the actual HF-published EMA state) and added `mode`, `diskMode`, `clockUnit`, and `powerGamma` to `/fl/round_status`.
+
 ## 3.40 - 2026-12-28
 
 ### Changed
