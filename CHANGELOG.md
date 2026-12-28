@@ -4,6 +4,14 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.64 - 2026-12-28
+
+### New
+- Added an opt-in experimental CrowdGPT v2 pure-Rust engine for Crowd-v1.7 in Settings (or via `--backend v2-cuda`, `v2-vulkan`, `v2-metal` or `v2-rocm`) with SHA-256 verified downloads, automatic venv CUDA/cuDNN 9 detection, a dependency checker in Settings and `--doctor`, and `embproj1`/`SPK3` parity for unified pools. It stays off by default (#559).
+
+### Changed
+- Release 4.64.
+
 ## 4.63 - 2026-12-27
 
 ### Changed
