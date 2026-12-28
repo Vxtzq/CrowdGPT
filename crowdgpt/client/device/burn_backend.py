@@ -558,6 +558,8 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
         cmd += ["--state-dir", str(storage.CHECKPOINT_DIR)]
         # The server sees this client's version, not the one built into the binary.
         env["CROWDGPT_CLIENT_VERSION"] = str(launcher.CLIENT_VERSION)
+    if v2 and getattr(training_opts, "effective_async_peer", lambda: False)():
+        env.setdefault("CROWDGPT_ASYNC_PEER", "1")
     if v2:
         burn_dir = storage.CHECKPOINT_DIR / "crowdgpt-v2"
         log_path = burn_dir / "v2.log"

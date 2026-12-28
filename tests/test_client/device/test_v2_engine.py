@@ -138,6 +138,20 @@ class V2OptInEngineTests(unittest.TestCase):
         self.assertNotIn("secret-tok-123", cmd)
         self.assertEqual(env.get("CROWDGPT_TOKEN"), "secret-tok-123")
         self.assertEqual(env.get("CROWDGPT_CLIENT_VERSION"), burn_backend.launcher.CLIENT_VERSION)
+
+        # Forward CROWDGPT_ASYNC_PEER=1 when training_opts.effective_async_peer() is active
+        with mock.patch.object(burn_backend, "find_v2_bin", return_value="/bin/crowdgpt-v2"), \
+             mock.patch.object(burn_backend.training_opts, "effective_async_peer", return_value=True, create=True), \
+             mock.patch.object(burn_backend.subprocess, "Popen", side_effect=OSError("test")) as popen_ap:
+            burn_backend.run_session(
+                "v2-vulkan",
+                server="http://coord.example/",
+                token="secret-tok-123",
+                anon=False,
+                stop_event=None,
+                emit=lambda ev, data: None,
+            )
+        self.assertEqual(popen_ap.call_args.kwargs["env"].get("CROWDGPT_ASYNC_PEER"), "1")
         self.assertEqual(env.get("CUBECL_WGPU_MAX_TASKS"), "32")
         log_text = (Path(self._tmp.name) / "crowdgpt-v2" / "v2.log").read_text(encoding="utf-8")
         self.assertTrue(log_text.startswith("$ /bin/crowdgpt-v2 run"))
