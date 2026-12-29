@@ -26,6 +26,7 @@ from pathlib import Path
 from crowdgpt.client.core import launcher, storage, training_opts
 from crowdgpt.client.device import rs_release, v2_release
 from crowdgpt.client.model import tokenizer
+from crowdgpt.client.transfer import hf_cache
 
 log = logging.getLogger("client")
 
@@ -345,6 +346,10 @@ class _LineParser:
         r"\[train\]\s+step\s+(\d+)/(\d+)\s+loss=([0-9.]+)\s+tps=(\d+)\s+left=(-?[0-9.]+)m")
     _PROGRESS_RE = re.compile(r"\[progress\]\s+([0-9.]+)%\s+\(([0-9.]+)/([0-9.]+)\s+MB\)")
     _PREVIEW_RE = re.compile(r"\[preview\]\s+(\{.*\})")
+    _TASK_RE = re.compile(r"\[task\]\s+(\{.*\})")
+    _TASK_END_RE = re.compile(r"\[task_end\]\s+(\{.*\})")
+    _COHORT_CHUNK_RE = re.compile(r"\[COHORT\]\s+chunk\s+(\d+):\s+.*?\bfor\s+(\d+)\s+steps\b")
+    _COHORT_STEPS_RE = re.compile(r"\[COHORT\]\s+ENABLED:.*?\bsteps=(\d+)\b")
     _ROUND_RE = re.compile(r"\bRound\s+(\d+)(?:/\d+)?\b")
     _ROUND_DONE_RE = re.compile(
         r"^(?:Round complete\. Next round in|Round failed \(\d+ in a row\)\. Retrying in)\s+(\d+)s\.\.\.")
@@ -365,7 +370,8 @@ class _LineParser:
     )
     _LINE_RE = re.compile(r"^\d\d:\d\d:\d\d\s+\[(\w+)\]\s+(.*)$")
 
-    def __init__(self, emit, model_version="v1.6", on_state_change=None):
+    def __init__(self, emit, model_version="v1.6", on_state_change=None,
+                 emit_synthetic_tasks=False, on_training_start=None):
         self.emit = emit
         self.model_version = model_version
         if model_version == "v1.7":
@@ -373,12 +379,62 @@ class _LineParser:
         self.round = 0
         self._lock = threading.Lock()
         self._on_state_change = on_state_change
+        self._on_training_start = on_training_start
         self.in_task = False
         self.delta_handover = False
         self.upload_queued = False
         self.upload_in_flight = False
         self.between_since = None
         self.between_wait = 0.0
+        self._emit_synthetic_tasks = bool(emit_synthetic_tasks)
+        self._synth_seq = 0
+        self._task_open = False
+        self._explicit_task = False
+        self._current_task_id = None
+        self._upload_task_ids = []
+        self._pending_chunk = None
+        self._pending_steps = None
+
+    def _maybe_start_synthetic_task(self, *, steps=None):
+        if not self._emit_synthetic_tasks or self._task_open:
+            return
+        self._synth_seq += 1
+        tid = f"native-r{self.round or self._synth_seq}-{self._synth_seq}"
+        self._current_task_id = tid
+        self._task_open = True
+        self._explicit_task = False
+        self.emit("task", {
+            "taskId": tid,
+            "pool": None,
+            "chunk": self._pending_chunk,
+            "steps": steps if steps is not None else self._pending_steps,
+            "round": self.round or None,
+            "epoch": None,
+            "poolSize": None,
+            "peers": None,
+        })
+        self._pending_chunk = None
+        self._pending_steps = None
+
+    def _emit_synthetic_task_end(self, msg):
+        if not self._emit_synthetic_tasks:
+            return
+        tid = None
+        if self._upload_task_ids:
+            tid = self._upload_task_ids.pop(0)
+        elif self._task_open and not self._explicit_task:
+            tid = self._current_task_id
+            self._task_open = False
+            self._current_task_id = None
+        if not tid:
+            return
+        if msg.startswith("Submitted successfully!"):
+            res, detail = "submitted", ""
+        elif msg.startswith("Not counted by server"):
+            res, detail = "not_counted", msg
+        else:
+            res, detail = "lost", msg
+        self.emit("task_end", {"taskId": tid, "result": res, "detail": detail[:160]})
 
     def _notify_state(self):
         if self._on_state_change is not None:
@@ -409,6 +465,24 @@ class _LineParser:
         if m:
             st = m.group(1).lower()
             if st in ("waiting", "downloading", "preparing", "training", "uploading", "idle"):
+                if st == "training":
+                    self._maybe_start_synthetic_task()
+                    if self._on_training_start is not None:
+                        try:
+                            self._on_training_start()
+                        except Exception:
+                            pass
+                elif st == "uploading":
+                    if self._task_open and not self._explicit_task and self._current_task_id:
+                        self._upload_task_ids.append(self._current_task_id)
+                        self._task_open = False
+                        self._current_task_id = None
+                elif st in ("waiting", "idle"):
+                    self._task_open = False
+                    self._explicit_task = False
+                    self._current_task_id = None
+                    self._pending_chunk = None
+                    self._pending_steps = None
                 with self._lock:
                     if st in self._ACTIVE_STATUSES:
                         self.in_task = True
@@ -429,6 +503,7 @@ class _LineParser:
             step, target, loss, tps, left = m.groups()
             if self.round == 0:
                 self.round = 1
+            self._maybe_start_synthetic_task(steps=int(target))
             with self._lock:
                 self.in_task = True
                 self.between_since = None
@@ -445,6 +520,48 @@ class _LineParser:
                 'done': float(done) * 1048576,
                 'total': float(total) * 1048576,
             })
+            return
+        m = self._TASK_RE.search(msg)
+        if m:
+            try:
+                data = json.loads(m.group(1))
+                if isinstance(data, dict):
+                    payload = {
+                        k: data.get(k)
+                        for k in ("taskId", "pool", "chunk", "steps", "round", "epoch", "poolSize", "peers")
+                    }
+                    with self._lock:
+                        self.in_task = True
+                        self.between_since = None
+                        self.between_wait = 0.0
+                    self._task_open = True
+                    self._explicit_task = True
+                    self._current_task_id = payload.get("taskId")
+                    self._pending_chunk = None
+                    self._pending_steps = None
+                    self._notify_state()
+                    self.emit("task", payload)
+            except Exception:
+                pass
+            return
+        m = self._TASK_END_RE.search(msg)
+        if m:
+            try:
+                data = json.loads(m.group(1))
+                if isinstance(data, dict):
+                    tid = data.get("taskId") or self._current_task_id
+                    if tid:
+                        self.emit("task_end", {
+                            "taskId": tid,
+                            "result": str(data.get("result") or "lost"),
+                            "detail": str(data.get("detail") or "")[:160],
+                        })
+                    if tid is None or tid == self._current_task_id:
+                        self._task_open = False
+                        self._explicit_task = False
+                        self._current_task_id = None
+            except Exception:
+                pass
             return
         m = self._PREVIEW_RE.search(msg)
         if m:
@@ -490,12 +607,21 @@ class _LineParser:
         elif msg.startswith(self._UPLOAD_DONE_PREFIXES):
             with self._lock:
                 self.upload_in_flight = False
+            self._emit_synthetic_task_end(msg)
             state_changed = True
         elif msg.startswith(self._HANDOVER_DISCARD_PREFIX):
             with self._lock:
                 self.delta_handover = False
             state_changed = True
         elif msg.startswith(self._TASK_START_PREFIXES):
+            cm = self._COHORT_CHUNK_RE.search(msg)
+            if cm:
+                self._pending_chunk = int(cm.group(1))
+                self._pending_steps = int(cm.group(2))
+            else:
+                sm = self._COHORT_STEPS_RE.search(msg)
+                if sm:
+                    self._pending_steps = int(sm.group(1))
             with self._lock:
                 self.in_task = True
                 self.between_since = None
@@ -588,8 +714,16 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
     watch_wake = threading.Event()
     done = threading.Event()
     stopped_by_user = threading.Event()
+    def _prune_native_cache():
+        try:
+            hf_cache.prune_hf_cache()
+        except Exception:
+            pass
+
     parser = _LineParser(emit, "v1.7" if "--v17" in cmd else "v1.6",
-                         on_state_change=watch_wake.set)
+                         on_state_change=watch_wake.set,
+                         emit_synthetic_tasks=True,
+                         on_training_start=_prune_native_cache)
 
     def _stop_proc(reason):
         stopped_by_user.set()
