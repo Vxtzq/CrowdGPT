@@ -5,6 +5,11 @@ import requests
 from crowdgpt.client.core import config, errors
 from crowdgpt.client.transfer import transport
 
+MAX_UPLOAD_RESTARTS = 3   # new uploads started because the coordinator forgot the one in progress
+
+
+class _UploadForgotten(Exception): pass   # 404 on a chunk: open uploads don't survive a coordinator restart
+
 
 def _await_async_finalize(srv, h, upload_id, task_id, emit, se):
     """Poll /fl/submit/status on the node that took the chunks until the async finalize lands.
@@ -54,8 +59,10 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
             try:
                 rr = requests.post(f"{srv}/fl/submit/chunk?uploadId={upload_id}&index={idx}", data=io.BytesIO(part), headers={**h, "Content-Type": "application/octet-stream", "X-Chunk-Sha256": part_sha}, timeout=300)
                 if rr.status_code == 413: raise RuntimeError("CHUNK_TOO_LARGE")
+                if rr.status_code == 404: raise _UploadForgotten(f"chunk {idx + 1}/{chunks}: HTTP 404 {transport._http_detail(rr)}")
+                if rr.status_code == 403: return rr   # banned, or not the owner: the caller reports it, as for init
                 rr.raise_for_status(); break
-            except KeyboardInterrupt: raise
+            except (KeyboardInterrupt, _UploadForgotten): raise
             except Exception as e:
                 if "CHUNK_TOO_LARGE" in str(e): raise
                 if getattr(e, "response", None) is not None and e.response.status_code == 429:
@@ -117,10 +124,14 @@ def _finalize_chunked_upload(srv, h, upload_id, emit, se, clock=time.monotonic, 
         return r
 
 def chunked_submit_delta(srv, h, delta_path, meta, emit, se):
-    chunk_size = config.UPLOAD_CHUNK_BYTES
+    chunk_size = config.UPLOAD_CHUNK_BYTES; restarts = 0
     while True:
         try: return _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size)
         except errors.UploadUnconfirmed: raise
+        except _UploadForgotten as e:
+            restarts += 1
+            if restarts > MAX_UPLOAD_RESTARTS: raise
+            emit("log", f"The coordinator no longer knows this upload ({e}). Starting it again ({restarts}/{MAX_UPLOAD_RESTARTS}).")
         except Exception as e:
             msg = str(e)
             if ("CHUNK_TOO_LARGE" in msg or "413" in msg) and chunk_size > 8 * 1024 * 1024:
