@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../static/site.css?v=2ac5fe58ffa6">
+<link rel="stylesheet" href="../static/site.css?v=9634c29ada4b">
 </head>
 <body class="install-page">
 <a class="skip" href="#main">Skip to the text</a>
@@ -34,8 +34,8 @@
 <li><div><b>macOS (Intel)</b><small>For Intel Macs.</small></div><a class="press line" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-x86_64.dmg">Download</a></li>
 </ul></div>
 </section>
-<div class="easy-thanks" data-easy-thanks role="status" aria-live="polite" hidden><p>Thanks for downloading CrowdGPT!</p><a class="press line" href="../">Back to home</a></div>
-<div class="install"><div class="tabs" data-tabs>
+<div class="easy-thanks" data-easy-thanks role="status" aria-live="polite" hidden><div class="easy-thanks-copy"><p>Thanks for downloading CrowdGPT!</p><a class="easy-guide" href="#guide">Installation guide</a></div><a class="press line" href="../">Back to home</a></div>
+<div class="install" id="guide"><div class="tabs" data-tabs>
 <div role="tablist" aria-label="Your system"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
 <div role="tabpanel" id="i-p0" aria-labelledby="i-t0"><p style="margin:4px 0 6px"><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe">Download for Windows</a></p><p style="margin:0 0 14px;font-size:15px;color:var(--soft)">Installer for 64-bit Windows · <a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">All downloads and checksums</a></p><p>Open the file and follow the installer. It isn't signed, so Windows may say it protected your PC. Choose <b>More info</b>, then <b>Run anyway</b>.</p><h3>Or use the command line</h3><ol><li>Press the Windows key, type <b>cmd</b> and press Enter. A black window opens.</li><li>Copy this line, right-click in that window to paste it, and press Enter.
 <div class="code"><div class="code-top"><span>Command Prompt</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" class="wrap"><code>cmd /c &quot;curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat &amp;&amp; install.bat&quot;</code></pre></div></li><li>When the installer opens, check that it found your graphics card, and continue.</li></ol></div>

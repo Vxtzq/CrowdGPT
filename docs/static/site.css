@@ -293,3 +293,6 @@ figure.arch{container-type:inline-size}
 .easy-thanks{position:fixed;left:50%;bottom:20px;z-index:50;display:flex;align-items:center;gap:12px 18px;flex-wrap:wrap;max-width:calc(100vw - 24px);padding:12px 16px;border:1px solid var(--rule);border-radius:12px;background:var(--paper);box-shadow:0 8px 28px light-dark(#14201b26,#000a);transform:translateX(-50%)}
 .easy-thanks[hidden]{display:none}.easy-thanks p{margin:0;font-size:16px;font-weight:600}.easy-thanks .press{min-height:38px;padding:0 14px;font-size:14px}
 @media(max-width:520px){.easy-thanks{left:12px;right:12px;bottom:12px;max-width:none;transform:none;justify-content:space-between}}
+
+.easy-thanks-copy{min-width:0}.easy-guide{display:inline-block;margin-top:4px;color:var(--both);font-size:14px;font-weight:500;text-decoration-color:var(--both)}
+.easy-guide:hover{color:var(--dark);text-decoration-color:var(--dark)}#guide{scroll-margin-top:84px}
