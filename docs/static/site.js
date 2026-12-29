@@ -29,7 +29,7 @@ for (const b of $$('.copy')) b.onclick = async () => {
 const ua = navigator.userAgent, own = /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'macOS' : 'Linux'
 for (const t of $$('[data-tabs]')) {
   const tabs = $$('[role=tab]', t), pick = (b, focus) => { for (const x of tabs) { const on = x === b; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; document.getElementById(x.getAttribute('aria-controls')).hidden = !on } if (focus) b.focus() }
-  for (const [i, b] of tabs.entries()) { b.onclick = () => { pick(b); store.set('system', b.dataset.name) }; b.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); pick(tabs[(i + d + tabs.length) % tabs.length], true) } } }
+  for (const [i, b] of tabs.entries()) { b.onclick = () => { pick(b); store.set('system', b.dataset.name); dispatchEvent(new CustomEvent('systemchange', { detail: b.dataset.name })) }; b.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); pick(tabs[(i + d + tabs.length) % tabs.length], true) } } }
   const want = [store.get('system'), own].map(n => tabs.find(b => b.dataset.name === n)).find(Boolean); if (want) pick(want)
 }
 
@@ -57,6 +57,13 @@ for (const t of $$('[data-tabs]')) {
 
 // ---- easy install: show a small thank-you notice after any installer download starts
 { const thanks = $('[data-easy-thanks]'); if (thanks) for (const a of $$('a[href*="/releases/download/CrowdGPT-app/"]')) a.addEventListener('click', () => { thanks.hidden = false }) }
+
+// ---- installation guide: show the steps for the visitor's system
+{ const guide = $('[data-os-guide]'); if (guide) {
+  const panels = $$('[data-os-guide-os]', guide), show = name => { for (const p of panels) p.hidden = p.dataset.osGuideOs !== name }
+  const saved = store.get('system'); show(['Windows', 'macOS', 'Linux'].includes(saved) ? saved : own)
+  addEventListener('systemchange', e => show(e.detail))
+}}
 
 // ---- does this computer's card work? The browser gives the name; nothing is sent
 const mine = $('#mine'); if (mine) {

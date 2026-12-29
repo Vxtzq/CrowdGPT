@@ -35,7 +35,7 @@
 </ul></div>
 </section>
 <div class="easy-thanks" data-easy-thanks role="status" aria-live="polite" hidden><div class="easy-thanks-copy"><p>感谢下载 CrowdGPT！</p><a class="easy-guide" href="#guide">安装指南</a></div><a class="press line" href="../">返回首页</a></div>
-<div class="install" id="guide"><div class="tabs" data-tabs>
+<div class="install"><div class="tabs" data-tabs>
 <div role="tablist" aria-label="你的系统"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
 <div role="tabpanel" id="i-p0" aria-labelledby="i-t0"><p style="margin:4px 0 6px"><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe">下载 Windows 版</a></p><p style="margin:0 0 14px;font-size:15px;color:var(--soft)">适用于 64 位 Windows 的安装程序 · <a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">全部下载和校验和</a></p><p>打开文件，按安装程序的提示操作。它没有签名，所以 Windows 可能会提示已保护你的电脑。点<b>更多信息</b>，再点<b>仍要运行</b>。</p><h3>或者用命令行</h3><ol><li>按 Windows 键，输入 <b>cmd</b>，再按回车。会打开一个黑色窗口。</li><li>复制这一行，在那个窗口里点右键粘贴，然后按回车。
 <div class="code"><div class="code-top"><span>命令提示符</span><button type="button" class="copy">复制</button></div><pre tabindex="0" class="wrap"><code>cmd /c &quot;curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat &amp;&amp; install.bat&quot;</code></pre></div></li><li>安装程序打开后，确认它找到了你的显卡，然后继续。</li></ol></div>
@@ -52,14 +52,12 @@
 <div><dt>硬盘</dt><dd>保险起见 8 GB</dd></div>
 <div><dt>网络</dt><dd>每个任务最多下载 2 GB，上传 90 MB</dd></div></dl>
 <p><a href="../../zh/docs/requirements/">查查你的显卡能不能用</a></p><p><a href="https://train.crowdgpt.net/" target="_blank" rel="noopener">或者不安装，直接在浏览器里训练</a></p></aside></div>
-<section class="sec" id="start"><h2>开始使用</h2>
-<ol class="steps across">
-<li><h3>打开 CrowdGPT</h3><p>从应用菜单打开 CrowdGPT。在欢迎页面，你可以登录、创建账号，或跳过登录并匿名参与。</p></li>
-<li><h3>按 Start training</h3><p>你的电脑会领到一段用来训练的文本。通常需要 10 到 50 分钟，然后它会把结果发回来，再领下一段。</p></li>
-<li><h3>要用电脑时就停下</h3><p>玩游戏或工作之前按 Stop，之后再重新开始。如果任务快做完了，可以先让它做完。</p></li>
-</ol>
+<section class="sec" id="guide" data-os-guide><h2>安装指南</h2>
+<div data-os-guide-os="Windows"><ol class="steps across"><li><h3>下载并打开安装程序</h3><p>点击<b>下载安装程序</b>，打开文件并按步骤操作。如果 Windows 提示已保护你的电脑，请点<b>更多信息</b>，再点<b>仍要运行</b>。</p></li><li><h3>打开 CrowdGPT</h3><p>从开始菜单打开 CrowdGPT。在欢迎页面，你可以登录、创建账号，或跳过登录并匿名参与。</p></li><li><h3>开始训练</h3><p>按 <b>Start training</b> 开始训练。你可以随时停止。</p></li></ol></div>
+<div data-os-guide-os="macOS" hidden><ol class="steps across"><li><h3>下载并打开安装程序</h3><p>点击<b>下载安装程序</b>，打开 DMG 并打开 CrowdGPT Installer。如果 macOS 因为未签名而阻止打开，请右键点击并选择<b>打开</b>。</p></li><li><h3>打开 CrowdGPT</h3><p>从“应用程序”打开 CrowdGPT。在欢迎页面，你可以登录、创建账号，或跳过登录并匿名参与。</p></li><li><h3>开始训练</h3><p>按 <b>Start training</b> 开始训练。你可以随时停止。</p></li></ol></div>
+<div data-os-guide-os="Linux" hidden><ol class="steps across"><li><h3>让安装程序可执行并运行</h3><p>右键点击 <b>CrowdGPT-Installer-linux-x86_64</b>，打开<b>属性</b>，允许执行，然后运行它。或者在终端中执行 <code>chmod +x CrowdGPT-Installer-linux-x86_64 &amp;&amp; ./CrowdGPT-Installer-linux-x86_64</code>。如果缺少系统包，它可能会要求你输入密码。</p></li><li><h3>打开 CrowdGPT</h3><p>从应用菜单打开 CrowdGPT。在欢迎页面，你可以登录、创建账号，或跳过登录并匿名参与。</p></li><li><h3>开始训练</h3><p>按 <b>Start training</b> 开始训练。你可以随时停止。</p></li></ol></div>
 <p><a href="../../zh/docs/first-task/">第一个任务中你会看到什么</a></p>
-<p>如果你改变主意，<a href="../../zh/docs/uninstall/">卸载</a>只要一步。</p></section>
+<p>如果你改变主意，<a href="../../zh/docs/uninstall/">卸载</a>只要一步。</p></section></section>
 <section class="sec" id="terminal-setup">
 <h2>终端设置</h2>
 <p>安装 CrowdGPT 后，请打开一个新的终端窗口，以便使用新命令。</p>
@@ -84,6 +82,6 @@
 <nav aria-label="项目"><h2>项目</h2><a href="../../zh/roadmap/">路线图</a><a href="../../zh/changelog/">更新记录</a><a href="../../zh/contact/">联系</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">程序代码</a><a href="https://github.com/Vxtzq/CrowdGPT-Server" target="_blank" rel="noopener">服务器代码</a><a href="https://huggingface.co/CrowdGPT/Crowd-v1.7" target="_blank" rel="noopener">Hugging Face 上的模型</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT" target="_blank" rel="noopener">Hugging Face 上的训练文本</a><a href="https://discord.gg/2Shwqj3Xpx" target="_blank" rel="noopener">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/" target="_blank" rel="noopener">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="搜索"><form method="dialog"><input id="q" type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档" aria-controls="hits"><button class="close" value="close">关闭</button></form><div id="hits" role="listbox" aria-label="搜索结果"></div><p class="hint" aria-live="polite"></p></dialog>
 <script src="../../static/lang/zh.js?v=10ae1e660591"></script>
-<script src="../../static/site.js?v=a498f8e7e048"></script>
+<script src="../../static/site.js?v=d38afaad0f66"></script>
 </body>
 </html>

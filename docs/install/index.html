@@ -35,7 +35,7 @@
 </ul></div>
 </section>
 <div class="easy-thanks" data-easy-thanks role="status" aria-live="polite" hidden><div class="easy-thanks-copy"><p>Thanks for downloading CrowdGPT!</p><a class="easy-guide" href="#guide">Installation guide</a></div><a class="press line" href="../">Back to home</a></div>
-<div class="install" id="guide"><div class="tabs" data-tabs>
+<div class="install"><div class="tabs" data-tabs>
 <div role="tablist" aria-label="Your system"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
 <div role="tabpanel" id="i-p0" aria-labelledby="i-t0"><p style="margin:4px 0 6px"><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe">Download for Windows</a></p><p style="margin:0 0 14px;font-size:15px;color:var(--soft)">Installer for 64-bit Windows · <a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">All downloads and checksums</a></p><p>Open the file and follow the installer. It isn't signed, so Windows may say it protected your PC. Choose <b>More info</b>, then <b>Run anyway</b>.</p><h3>Or use the command line</h3><ol><li>Press the Windows key, type <b>cmd</b> and press Enter. A black window opens.</li><li>Copy this line, right-click in that window to paste it, and press Enter.
 <div class="code"><div class="code-top"><span>Command Prompt</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" class="wrap"><code>cmd /c &quot;curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat &amp;&amp; install.bat&quot;</code></pre></div></li><li>When the installer opens, check that it found your graphics card, and continue.</li></ol></div>
@@ -52,14 +52,12 @@
 <div><dt>Disk</dt><dd>8 GB to be safe</dd></div>
 <div><dt>Internet</dt><dd>Up to 2 GB down and 90 MB up for each task</dd></div></dl>
 <p><a href="../docs/requirements/">Check if your card works</a></p><p><a href="https://train.crowdgpt.net/" target="_blank" rel="noopener">Or train in your browser, without installing</a></p></aside></div>
-<section class="sec" id="start"><h2>Get started</h2>
-<ol class="steps across">
-<li><h3>Open CrowdGPT</h3><p>Open CrowdGPT from your app menu. On the welcome screen, choose <b>Sign in</b>, <b>Create account</b>, or <b>Skip and contribute anonymously</b>.</p></li>
-<li><h3>Press Start training</h3><p>Your computer gets a piece of text to train on. That usually takes 10 to 50 minutes, then it sends the result and gets the next one.</p></li>
-<li><h3>Stop when you want your PC back</h3><p>Press Stop before you play or work, and Start again later. If a task is nearly done, you can let it finish first.</p></li>
-</ol>
+<section class="sec" id="guide" data-os-guide><h2>Installation guide</h2>
+<div data-os-guide-os="Windows"><ol class="steps across"><li><h3>Download and open the installer</h3><p>Click <b>Download the installer</b>, open the file and follow the steps. If Windows says it protected your PC, choose <b>More info</b>, then <b>Run anyway</b>.</p></li><li><h3>Open CrowdGPT</h3><p>Open CrowdGPT from the Start menu. Sign in, create an account, or choose <b>Skip and contribute anonymously</b>.</p></li><li><h3>Start training</h3><p>Press <b>Start training</b> to start the training. You can stop it anytime.</p></li></ol></div>
+<div data-os-guide-os="macOS" hidden><ol class="steps across"><li><h3>Download and open the installer</h3><p>Click <b>Download the installer</b>, open the DMG and open CrowdGPT Installer. If macOS blocks it because it isn’t signed, right-click it and choose <b>Open</b>.</p></li><li><h3>Open CrowdGPT</h3><p>Open CrowdGPT from Applications. Sign in, create an account, or choose <b>Skip and contribute anonymously</b>.</p></li><li><h3>Start training</h3><p>Press <b>Start training</b> to start the training. You can stop it anytime.</p></li></ol></div>
+<div data-os-guide-os="Linux" hidden><ol class="steps across"><li><h3>Make the installer executable and run it</h3><p>Right-click <b>CrowdGPT-Installer-linux-x86_64</b>, open <b>Properties</b>, allow executing it, then run it. Or in a terminal, run <code>chmod +x CrowdGPT-Installer-linux-x86_64 &amp;&amp; ./CrowdGPT-Installer-linux-x86_64</code>. It may ask for your password if a system package is missing.</p></li><li><h3>Open CrowdGPT</h3><p>Open CrowdGPT from your application menu. Sign in, create an account, or choose <b>Skip and contribute anonymously</b>.</p></li><li><h3>Start training</h3><p>Press <b>Start training</b> to start the training. You can stop it anytime.</p></li></ol></div>
 <p><a href="../docs/first-task/">What you will see during your first task</a></p>
-<p>If you change your mind, <a href="../docs/uninstall/">removing it</a> takes one step.</p></section>
+<p>If you change your mind, <a href="../docs/uninstall/">removing it</a> takes one step.</p></section></section>
 <section class="sec" id="terminal-setup">
 <h2>Terminal setup</h2>
 <p>Open a new terminal after installing CrowdGPT so it can find the new command.</p>
@@ -84,6 +82,6 @@
 <nav aria-label="Project"><h2>Project</h2><a href="../roadmap/">Roadmap</a><a href="../changelog/">Changelog</a><a href="../contact/">Contact</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">Client code</a><a href="https://github.com/Vxtzq/CrowdGPT-Server" target="_blank" rel="noopener">Server code</a><a href="https://huggingface.co/CrowdGPT/Crowd-v1.7" target="_blank" rel="noopener">Model on Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT" target="_blank" rel="noopener">Training text on Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx" target="_blank" rel="noopener">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/" target="_blank" rel="noopener">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="Search"><form method="dialog"><input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-label="Search the docs" aria-controls="hits"><button class="close" value="close">Close</button></form><div id="hits" role="listbox" aria-label="Results"></div><p class="hint" aria-live="polite"></p></dialog>
 
-<script src="../static/site.js?v=a498f8e7e048"></script>
+<script src="../static/site.js?v=d38afaad0f66"></script>
 </body>
 </html>
