@@ -6,11 +6,19 @@ from crowdgpt.client.core import config, errors
 from crowdgpt.client.transfer import transport
 
 
+def _is_gateway_error(r):
+    """A 429/5xx from the proxy in front of the coordinator. A refusal the coordinator stored for the
+    upload can be a 5xx too, but it always comes as JSON with a "detail"."""
+    if r.status_code != 429 and r.status_code < 500: return False
+    try: return "detail" not in r.json()
+    except Exception: return True
+
 def _await_async_finalize(srv, h, upload_id, task_id, emit, se):
     """Poll /fl/submit/status on the node that took the chunks until the async finalize lands.
 
     Only that node knows the upload, so polling deliberately does not fail over.
-    Returns the terminal response (200 result, or the stored refusal)."""
+    Returns the terminal response (200 result, or the stored refusal). The coordinator already has the
+    whole delta, so a poll that gets no answer in time leaves the upload unconfirmed, not lost."""
     deadline = time.monotonic() + config.SUBMIT_TRANSIENT_BUDGET_S
     told = False
     while True:
@@ -18,14 +26,16 @@ def _await_async_finalize(srv, h, upload_id, task_id, emit, se):
         try:
             r = requests.get(f"{srv}/fl/submit/status", headers=h,
                              params={"uploadId": upload_id, "taskId": task_id}, timeout=30)
+            if _is_gateway_error(r): raise RuntimeError(f"HTTP {r.status_code} {transport._http_detail(r)}".rstrip())
         except Exception as e:
-            if time.monotonic() >= deadline: raise
+            if time.monotonic() >= deadline:
+                raise errors.UploadUnconfirmed(f"no answer about the background finalize for {config.SUBMIT_TRANSIENT_BUDGET_S // 60} min (last: {e})")
             emit("log", f"Finalize poll retry: {e}")
             if se.wait(5): raise KeyboardInterrupt("Stop requested")
             continue
         if r.status_code == 202:
             if time.monotonic() >= deadline:
-                raise RuntimeError(f"Async finalize still running after {config.SUBMIT_TRANSIENT_BUDGET_S}s")
+                raise errors.UploadUnconfirmed(f"the server was still finalizing it after {config.SUBMIT_TRANSIENT_BUDGET_S // 60} min")
             if not told:
                 emit("log", "⏳ Server is finishing the upload in the background; waiting for its result...")
                 told = True
