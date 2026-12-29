@@ -506,6 +506,19 @@ class V2ReleaseTests(unittest.TestCase):
         self.assertEqual((ends[0]["taskId"], ends[0]["result"]), (tasks[0]["taskId"], "submitted"))
         self.assertEqual((ends[1]["taskId"], ends[1]["result"]), (tasks[1]["taskId"], "not_counted"))
 
+    def test_line_parser_triggers_cache_prune_callback_on_training_start(self):
+        prunes = []
+        p = burn_backend._LineParser(
+            lambda _ev, _data: None,
+            "v1.7",
+            on_training_start=lambda: prunes.append(1),
+        )
+        p.handle("[status] downloading")
+        p.handle("[status] preparing")
+        self.assertEqual(prunes, [])
+        p.handle("[status] training")
+        self.assertEqual(prunes, [1])
+
 
 if __name__ == "__main__":
     unittest.main()

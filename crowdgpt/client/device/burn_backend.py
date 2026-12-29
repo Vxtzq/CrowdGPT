@@ -26,6 +26,7 @@ from pathlib import Path
 from crowdgpt.client.core import launcher, storage, training_opts
 from crowdgpt.client.device import rs_release, v2_release
 from crowdgpt.client.model import tokenizer
+from crowdgpt.client.transfer import hf_cache
 
 log = logging.getLogger("client")
 
@@ -369,7 +370,8 @@ class _LineParser:
     )
     _LINE_RE = re.compile(r"^\d\d:\d\d:\d\d\s+\[(\w+)\]\s+(.*)$")
 
-    def __init__(self, emit, model_version="v1.6", on_state_change=None, emit_synthetic_tasks=False):
+    def __init__(self, emit, model_version="v1.6", on_state_change=None,
+                 emit_synthetic_tasks=False, on_training_start=None):
         self.emit = emit
         self.model_version = model_version
         if model_version == "v1.7":
@@ -377,6 +379,7 @@ class _LineParser:
         self.round = 0
         self._lock = threading.Lock()
         self._on_state_change = on_state_change
+        self._on_training_start = on_training_start
         self.in_task = False
         self.delta_handover = False
         self.upload_queued = False
@@ -464,6 +467,11 @@ class _LineParser:
             if st in ("waiting", "downloading", "preparing", "training", "uploading", "idle"):
                 if st == "training":
                     self._maybe_start_synthetic_task()
+                    if self._on_training_start is not None:
+                        try:
+                            self._on_training_start()
+                        except Exception:
+                            pass
                 elif st == "uploading":
                     if self._task_open and not self._explicit_task and self._current_task_id:
                         self._upload_task_ids.append(self._current_task_id)
@@ -706,9 +714,16 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
     watch_wake = threading.Event()
     done = threading.Event()
     stopped_by_user = threading.Event()
+    def _prune_native_cache():
+        try:
+            hf_cache.prune_hf_cache()
+        except Exception:
+            pass
+
     parser = _LineParser(emit, "v1.7" if "--v17" in cmd else "v1.6",
                          on_state_change=watch_wake.set,
-                         emit_synthetic_tasks=True)
+                         emit_synthetic_tasks=True,
+                         on_training_start=_prune_native_cache)
 
     def _stop_proc(reason):
         stopped_by_user.set()
