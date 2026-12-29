@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../../static/site.css?v=586fe1fcedb1">
+<link rel="stylesheet" href="../../static/site.css?v=6957d108c315">
 </head>
 <body class="install-page">
 <a class="skip" href="#main">Saltar al texto</a>
@@ -36,8 +36,9 @@
 </section>
 <div class="easy-thanks" data-easy-thanks role="status" aria-live="polite" hidden><div class="easy-thanks-copy"><p>¡Gracias por descargar CrowdGPT!</p><a class="easy-guide" href="#guide">Guía de instalación</a></div><a class="press line" href="../">Volver al inicio</a></div>
 <div class="install"><div class="tabs" data-tabs>
+<div class="cmd-intro"><h3>O usa la línea de comandos</h3><p>Si prefieres instalarlo tú mismo.</p></div>
 <div role="tablist" aria-label="Tu sistema"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
-<div role="tabpanel" id="i-p0" aria-labelledby="i-t0"><p style="margin:4px 0 6px"><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe">Descargar para Windows</a></p><p style="margin:0 0 14px;font-size:15px;color:var(--soft)">Instalador para Windows de 64 bits · <a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">Todas las descargas y sumas de verificación</a></p><p>Abre el archivo y sigue el instalador. Como no está firmado, Windows puede decir que ha protegido tu PC. Elige <b>Más información</b> y luego <b>Ejecutar de todas formas</b>.</p><h3>O usa la línea de comandos</h3><ol><li>Pulsa la tecla Windows, escribe <b>cmd</b> y pulsa Intro. Se abre una ventana negra.</li><li>Copia esta línea, haz clic derecho en esa ventana para pegarla y pulsa Intro.
+<div role="tabpanel" id="i-p0" aria-labelledby="i-t0"><ol><li>Pulsa la tecla Windows, escribe <b>cmd</b> y pulsa Intro. Se abre una ventana negra.</li><li>Copia esta línea, haz clic derecho en esa ventana para pegarla y pulsa Intro.
 <div class="code"><div class="code-top"><span>Símbolo del sistema</span><button type="button" class="copy">Copiar</button></div><pre tabindex="0" class="wrap"><code>cmd /c &quot;curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat &amp;&amp; install.bat&quot;</code></pre></div></li><li>Cuando se abra el instalador, comprueba que ha encontrado tu tarjeta gráfica y continúa.</li></ol></div>
 <div role="tabpanel" id="i-p1" aria-labelledby="i-t1" hidden><ol><li>Pulsa Comando y Espacio, escribe <b>Terminal</b> y pulsa Intro.</li><li>Copia esta línea, pégala allí y pulsa Intro.
 <div class="code"><div class="code-top"><span>Terminal</span><button type="button" class="copy">Copiar</button></div><pre tabindex="0" class="wrap"><code>curl -sSL https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.sh | bash</code></pre></div></li><li>Cuando se abra el instalador, mira lo que ha encontrado y continúa.</li></ol></div>
