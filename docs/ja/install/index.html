@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../../static/site.css?v=1f3561481ff8">
+<link rel="stylesheet" href="../../static/site.css?v=2cf1bfafbed4">
 </head>
 <body class="install-page">
 <a class="skip" href="#main">本文へ移動</a>
@@ -24,6 +24,15 @@
 <a class="talk" href="../../ja/console/index.html" target="_blank" rel="noopener">コンソール</a></header>
 <main id="main"><div class="page"><h1>CrowdGPT をインストールする</h1>
 <p class="lead">ほとんどの作業はインストーラーが行います。約 2.5 GB をダウンロードするので、かかる時間は回線によって変わります。</p>
+<section class="easy" aria-labelledby="easy-title">
+<div class="easy-head"><h2 id="easy-title">簡単インストール</h2><p>お使いのシステム用のインストーラーをダウンロードして開き、手順に従ってください。</p></div>
+<div class="easy-grid">
+<div class="easy-os"><h3>Windows</h3><small>x86_64 .exe</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">インストーラーをダウンロード</a></div>
+<div class="easy-os"><h3>Linux</h3><small>x86_64</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-linux-x86_64" target="_blank" rel="noopener">インストーラーをダウンロード</a></div>
+<div class="easy-os"><h3>macOS</h3><small>Apple Silicon / Intel</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-aarch64.dmg" target="_blank" rel="noopener">インストーラーをダウンロード<span>Apple Silicon</span></a><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-x86_64.dmg" target="_blank" rel="noopener">インストーラーをダウンロード<span>Intel</span></a></div>
+</div>
+<p class="easy-all"><a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">すべてのダウンロードとチェックサム</a></p>
+</section>
 <div class="install"><div class="tabs" data-tabs>
 <div role="tablist" aria-label="お使いのシステム"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
 <div role="tabpanel" id="i-p0" aria-labelledby="i-t0"><p style="margin:4px 0 6px"><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">Windows 版をダウンロード</a></p><p style="margin:0 0 14px;font-size:15px;color:var(--soft)">64 ビット版 Windows 用インストーラー · <a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">すべてのダウンロードとチェックサム</a></p><p>ファイルを開いて、インストーラーの案内に従います。署名がないため、Windows が「PC を保護しました」と表示することがあります。<b>詳細情報</b>を押してから<b>実行</b>を押します。</p><h3>コマンドラインを使う場合</h3><ol><li>Windows キーを押し、<b>cmd</b> と入力して Enter を押します。黒いウィンドウが開きます。</li><li>この行をコピーし、そのウィンドウで右クリックして貼り付け、Enter を押します。

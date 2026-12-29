@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../../static/site.css?v=1f3561481ff8">
+<link rel="stylesheet" href="../../static/site.css?v=2cf1bfafbed4">
 </head>
 <body class="install-page">
 <a class="skip" href="#main">Zum Text springen</a>
@@ -24,6 +24,15 @@
 <a class="talk" href="../../de/console/index.html" target="_blank" rel="noopener">Konsole</a></header>
 <main id="main"><div class="page"><h1>CrowdGPT installieren</h1>
 <p class="lead">Das Installationsprogramm erledigt fast alles für dich. Es lädt etwa 2,5 GB herunter, die Dauer hängt also von deiner Verbindung ab.</p>
+<section class="easy" aria-labelledby="easy-title">
+<div class="easy-head"><h2 id="easy-title">Einfache Installation</h2><p>Lade das Installationsprogramm für dein System herunter, öffne es und folge den Schritten.</p></div>
+<div class="easy-grid">
+<div class="easy-os"><h3>Windows</h3><small>x86_64 .exe</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">Installationsprogramm herunterladen</a></div>
+<div class="easy-os"><h3>Linux</h3><small>x86_64</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-linux-x86_64" target="_blank" rel="noopener">Installationsprogramm herunterladen</a></div>
+<div class="easy-os"><h3>macOS</h3><small>Apple Silicon / Intel</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-aarch64.dmg" target="_blank" rel="noopener">Installationsprogramm herunterladen<span>Apple Silicon</span></a><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-x86_64.dmg" target="_blank" rel="noopener">Installationsprogramm herunterladen<span>Intel</span></a></div>
+</div>
+<p class="easy-all"><a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">Alle Downloads und Prüfsummen</a></p>
+</section>
 <div class="install"><div class="tabs" data-tabs>
 <div role="tablist" aria-label="Dein System"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
 <div role="tabpanel" id="i-p0" aria-labelledby="i-t0"><p style="margin:4px 0 6px"><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">Für Windows herunterladen</a></p><p style="margin:0 0 14px;font-size:15px;color:var(--soft)">Installationsprogramm für 64-Bit-Windows · <a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">Alle Downloads und Prüfsummen</a></p><p>Öffne die Datei und folge dem Installationsprogramm. Weil es nicht signiert ist, meldet Windows vielleicht, dass es deinen PC geschützt hat. Wähle <b>Weitere Informationen</b> und dann <b>Trotzdem ausführen</b>.</p><h3>Oder über die Befehlszeile</h3><ol><li>Drück die Windows-Taste, tippe <b>cmd</b> und drück die Eingabetaste. Ein schwarzes Fenster öffnet sich.</li><li>Kopiere diese Zeile, füge sie mit einem Rechtsklick in das Fenster ein und drück die Eingabetaste.

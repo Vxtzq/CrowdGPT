@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../../static/site.css?v=1f3561481ff8">
+<link rel="stylesheet" href="../../static/site.css?v=2cf1bfafbed4">
 </head>
 <body class="install-page">
 <a class="skip" href="#main">跳到正文</a>
@@ -24,6 +24,15 @@
 <a class="talk" href="../../zh/console/index.html" target="_blank" rel="noopener">控制台</a></header>
 <main id="main"><div class="page"><h1>安装 CrowdGPT</h1>
 <p class="lead">安装程序几乎会替你做完所有事。它会下载大约 2.5 GB，所以要多久取决于你的网速。</p>
+<section class="easy" aria-labelledby="easy-title">
+<div class="easy-head"><h2 id="easy-title">简易安装</h2><p>下载适合你系统的安装程序，打开后按步骤操作。</p></div>
+<div class="easy-grid">
+<div class="easy-os"><h3>Windows</h3><small>x86_64 .exe</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">下载安装程序</a></div>
+<div class="easy-os"><h3>Linux</h3><small>x86_64</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-linux-x86_64" target="_blank" rel="noopener">下载安装程序</a></div>
+<div class="easy-os"><h3>macOS</h3><small>Apple Silicon / Intel</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-aarch64.dmg" target="_blank" rel="noopener">下载安装程序<span>Apple Silicon</span></a><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-x86_64.dmg" target="_blank" rel="noopener">下载安装程序<span>Intel</span></a></div>
+</div>
+<p class="easy-all"><a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">全部下载和校验和</a></p>
+</section>
 <div class="install"><div class="tabs" data-tabs>
 <div role="tablist" aria-label="你的系统"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
 <div role="tabpanel" id="i-p0" aria-labelledby="i-t0"><p style="margin:4px 0 6px"><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">下载 Windows 版</a></p><p style="margin:0 0 14px;font-size:15px;color:var(--soft)">适用于 64 位 Windows 的安装程序 · <a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">全部下载和校验和</a></p><p>打开文件，按安装程序的提示操作。它没有签名，所以 Windows 可能会提示已保护你的电脑。点<b>更多信息</b>，再点<b>仍要运行</b>。</p><h3>或者用命令行</h3><ol><li>按 Windows 键，输入 <b>cmd</b>，再按回车。会打开一个黑色窗口。</li><li>复制这一行，在那个窗口里点右键粘贴，然后按回车。

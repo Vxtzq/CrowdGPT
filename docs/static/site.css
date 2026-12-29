@@ -273,3 +273,12 @@ figure.arch{container-type:inline-size}
 .toc .rel-toc-head{margin:18px 0 2px;font:700 13px/1.4 var(--text);text-transform:uppercase;letter-spacing:.07em;color:var(--soft)}.rel-toc-count{font-variant-numeric:tabular-nums;opacity:.75}
 .rel-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px}.rel-tab{font:600 15px/1 var(--text);padding:9px 18px;border-radius:999px;border:1px solid var(--rule);color:var(--soft);text-decoration:none}.rel-tab:hover{color:var(--ink)}.rel-panel{scroll-margin-top:70px}.rel-panel+.rel-panel{margin-top:40px}.rel-intro{color:var(--soft);margin:0 0 8px}
 @supports selector(:has(a)){.rel-panel+.rel-panel{margin-top:0}main:not(:has(#server:target,#server :target)) #server,main:not(:has(#server:target,#server :target)) .toc .rel-toc-server,.toc .rel-toc-label,main:has(#server:target,#server :target) #client,main:has(#server:target,#server :target) .toc li:not(.rel-toc-server){display:none}main:not(:has(#server:target,#server :target)) .rel-tab[href="#client"],main:has(#server:target,#server :target) .rel-tab[href="#server"]{color:var(--ink);background:var(--wash)}}
+
+.easy{margin:22px 0 34px;padding:clamp(18px,2.5vw,28px);border:1px solid var(--rule);border-radius:var(--r);background:var(--wash)}
+.easy-head{max-width:46em}.easy-head h2{font-size:clamp(27px,3vw,38px);margin-bottom:6px}.easy-head p{margin:0;color:var(--soft)}
+.easy-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:18px}
+.easy-os{display:flex;flex-direction:column;gap:10px;min-width:0;padding:16px;border:1px solid var(--rule);border-radius:10px;background:var(--paper)}
+.easy-os h3{font-size:22px;margin:0}.easy-os small{color:var(--soft);font-size:14px;line-height:1.35}
+.easy-os .press{flex-direction:column;gap:2px;width:calc(100% - 4px);min-height:48px;padding:0 12px;margin:0 4px 4px 0;font-size:15px;line-height:1.15;text-align:center}
+.easy-os .press span{font-size:12px;font-weight:400;opacity:.85}.easy-all{margin:14px 0 0;font-size:15px;color:var(--soft)}
+@media(max-width:700px){.easy-grid{grid-template-columns:minmax(0,1fr)}}
