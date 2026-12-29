@@ -635,6 +635,28 @@ class V2ReleaseTests(unittest.TestCase):
         self.assertEqual(Path(chk.call_args.args[0]), dst)
         self.assertEqual(dst.read_bytes(), b"existing-offline-binary")
 
+    def test_line_parser_smooths_live_loss_and_resets_between_tasks(self):
+        losses = []
+        p = burn_backend._LineParser(
+            lambda ev, d: losses.append(d["loss"]) if ev == "stats" else None,
+            "v1.7",
+            emit_synthetic_tasks=True,
+            loss_window=4,
+        )
+        p.handle("[status] training")
+        for idx, raw in enumerate((2.0, 4.0, 2.0, 4.0, 2.0, 2.0), start=1):
+            p.handle(f"[train] step {idx}/16 loss={raw:.4f} tps=8000 left=0.50m")
+        self.assertAlmostEqual(losses[0], 2.0, places=4)
+        self.assertAlmostEqual(losses[1], 3.0, places=4)
+        self.assertAlmostEqual(losses[3], 3.0, places=4)
+        self.assertAlmostEqual(losses[4], 3.0, places=4)
+        self.assertAlmostEqual(losses[5], 2.5, places=4)
+
+        # New task resets the rolling window so old task loss does not bleed into step 1
+        p.handle('[task] {"taskId":"t-next","steps":32,"round":2}')
+        p.handle("[train] step 1/32 loss=1.5000 tps=8100 left=0.40m")
+        self.assertAlmostEqual(losses[-1], 1.5, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()
