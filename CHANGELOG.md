@@ -4,6 +4,14 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.66 - 2026-12-29
+
+### Changed
+- Release 4.66.
+
+### Fixed
+- CrowdGPT v2 (v0.1.4): use compact 8-bit GPU AdamW on 12-16 GB GPUs to stop periodic optimizer stalls and CPU spikes (with safer 8 GB VRAM budgeting), prune old Hugging Face weight blobs cleanly across multi-GPU setups, and wire live model previews plus task events into the dashboard predictions panel and activity timeline (#564).
+
 ## 4.65 - 2026-12-28
 
 ### Changed
