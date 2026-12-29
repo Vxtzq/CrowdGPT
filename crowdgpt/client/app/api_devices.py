@@ -65,7 +65,14 @@ class DeviceSettings:
         if len(picked) > 1: gpu_pin._save_saved_gpu_idx(picked[0], picked)
         else: gpu_pin._save_saved_gpu_idx(picked[0])
         busy = self.thread is not None and self.thread.is_alive()
-        if busy: self._hw_changed = True   # _rs sets the device up again before the next round
+        if busy:
+            if (burn_backend.is_v2_backend(getattr(self, "selected_backend", ""))
+                    and hasattr(self, "_restart_training")):
+                self.emit('log', f"GPU → {picked[0]} (restarting {burn_backend.engine_name(self.selected_backend)})")
+                self._restart_training()
+                self.get_backends()
+                return
+            self._hw_changed = True   # _rs sets the device up again before the next round
         self.emit('log', f"GPU{'s' if len(picked) > 1 else ''} → {names}" + (" (applies from the next round)" if busy else ""))
         self.get_backends()
 

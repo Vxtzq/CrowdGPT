@@ -23,8 +23,8 @@ import threading
 import time
 from pathlib import Path
 
-from crowdgpt.client.core import launcher, storage, training_opts
-from crowdgpt.client.device import rs_release, v2_release
+from crowdgpt.client.core import device_id, launcher, storage, training_opts
+from crowdgpt.client.device import gpu_pin, rs_release, v2_release
 from crowdgpt.client.model import tokenizer
 from crowdgpt.client.transfer import hf_cache
 
@@ -655,9 +655,15 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
         emit('log', missing_bin_message(backend_name))
         return 3
     device = _DEVICES.get(str(backend_name or "").strip().lower(), "vulkan")
+    device_arg = device
+    gpu_idx = None
+    if v2 and device in ("cuda", "rocm", "vulkan"):
+        gpu_idx = gpu_pin._load_saved_gpu_idx()
+        if gpu_idx is not None:
+            device_arg = f"{device}:{int(gpu_idx)}"
     layout = burn_layout(device, vram_gb)
     cmd = [burn_bin, "run", "--server", str(server or "").rstrip("/"),
-           "--no-tui", "--device", device, "--layout", layout]
+           "--no-tui", "--device", device_arg, "--layout", layout]
     if max_rounds:
         cmd += ["--rounds", str(int(max_rounds))]
     if vram_gb and float(vram_gb) > 0:
@@ -684,11 +690,16 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
         cmd += ["--state-dir", str(storage.CHECKPOINT_DIR)]
         # The server sees this client's version, not the one built into the binary.
         env["CROWDGPT_CLIENT_VERSION"] = str(launcher.CLIENT_VERSION)
+    if v2 and storage._GPU_PIN is not None and getattr(device_id, "DEVICE_ID", None):
+        # Forward the per-GPU derived coordinator device ID so multi-GPU `--gpu N` workers share
+        # CHECKPOINT_DIR (HF weight cache + auth token) while keeping distinct X-Client-Device IDs.
+        env["CROWDGPT_DEVICE_ID"] = str(device_id.DEVICE_ID)
     if v2 and getattr(training_opts, "effective_async_peer", lambda: False)():
         env.setdefault("CROWDGPT_ASYNC_PEER", "1")
     if v2:
         burn_dir = storage.CHECKPOINT_DIR / "crowdgpt-v2"
-        log_path = burn_dir / "v2.log"
+        log_name = f"v2-gpu{int(storage._GPU_PIN)}.log" if storage._GPU_PIN is not None else "v2.log"
+        log_path = burn_dir / log_name
     else:
         burn_dir = storage.CHECKPOINT_DIR / ("crowdgpt-rs" if rs else "crowdgpt-burn")
         log_path = burn_dir / ("rs.log" if rs else "burn.log")

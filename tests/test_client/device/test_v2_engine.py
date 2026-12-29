@@ -157,13 +157,77 @@ class V2OptInEngineTests(unittest.TestCase):
         self.assertTrue(log_text.startswith("$ /bin/crowdgpt-v2 run"))
         self.assertNotIn("secret-tok-123", log_text)
 
-    def test_v2_arguments_and_gpu_pinning_exclusion(self):
+    def test_v2_arguments_and_gpu_pinning(self):
         for key in ("v2-cuda", "v2-rocm", "v2-vulkan", "v2-metal"):
             with mock.patch("sys.argv", ["client.py", "--backend", key]):
                 self.assertEqual(client.arguments.parse_args().backend, key)
-        with mock.patch("sys.argv", ["client.py", "--headless", "--gpu", "0", "--backend", "v2-cuda"]), \
+        # Single-GPU `--gpu N` is supported for indexed v2 GPU backends (cuda, rocm, vulkan)
+        for key in ("v2-cuda", "v2-rocm", "v2-vulkan"):
+            with mock.patch("sys.argv", ["client.py", "--headless", "--gpu", "1", "--backend", key]):
+                parsed = client.arguments.parse_args()
+                self.assertEqual(parsed.gpu, 1)
+                self.assertEqual(parsed.backend, key)
+        # Single unified Metal GPU rejects `--gpu`
+        with mock.patch("sys.argv", ["client.py", "--headless", "--gpu", "0", "--backend", "v2-metal"]), \
              mock.patch("sys.stderr"), self.assertRaises(SystemExit):
             client.arguments.parse_args()
+        # Multi-GPU single-slot `--gpus` remains rejected for v2 (use one `--gpu N` worker per GPU)
+        with mock.patch("sys.argv", ["client.py", "--headless", "--gpus", "0,1", "--backend", "v2-cuda"]), \
+             mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            client.arguments.parse_args()
+
+    def test_v2_multi_gpu_pin_forwards_indexed_device_device_id_and_per_gpu_log(self):
+        gpu_pin = client.gpu_pin
+        storage = client.storage
+        device_id = client.device_id
+        saved_pin, saved_tag, saved_part = storage._GPU_PIN, storage._GPU_TAG, storage._PART_SUFFIX
+        saved_did = device_id.DEVICE_ID
+        try:
+            # Verify fallback index pinning works even when PyTorch exposes no GPUs (e.g. Vulkan/Flash)
+            with mock.patch.object(gpu_pin, "_gpu_devices", return_value=[]), \
+                 mock.patch.object(device_id, "_load_or_create_device_id", return_value="abcdef0123456789"):
+                pinned_id = gpu_pin._pin_gpu(1, "v2-rocm")
+            self.assertEqual(storage._GPU_PIN, 1)
+            self.assertTrue(pinned_id.startswith("abcdef0123456789-"))
+            self.assertLessEqual(len(pinned_id), 32)
+
+            with mock.patch.object(burn_backend, "find_v2_bin", return_value="/bin/crowdgpt-v2"), \
+                 mock.patch.object(burn_backend.subprocess, "Popen", side_effect=OSError("test")) as popen:
+                burn_backend.run_session(
+                    "v2-rocm",
+                    server="http://coord.example/",
+                    token="tok",
+                    anon=False,
+                    stop_event=None,
+                    emit=lambda *_a: None,
+                )
+            cmd = popen.call_args.args[0]
+            env = popen.call_args.kwargs["env"]
+            self.assertEqual(cmd[cmd.index("--device") + 1], "rocm:1")
+            self.assertEqual(env.get("CROWDGPT_DEVICE_ID"), pinned_id)
+            self.assertTrue((Path(self._tmp.name) / "crowdgpt-v2" / "v2-gpu1.log").exists())
+
+            # Out-of-range GPU index still fails cleanly when PyTorch DOES enumerate GPUs
+            with mock.patch.object(gpu_pin, "_gpu_devices", return_value=[(0, "GPU0", "aa"), (1, "GPU1", "bb")]):
+                with self.assertRaises(RuntimeError):
+                    gpu_pin._pin_gpu(3, "v2-cuda")
+        finally:
+            storage._GPU_PIN, storage._GPU_TAG, storage._PART_SUFFIX = saved_pin, saved_tag, saved_part
+            device_id.DEVICE_ID = saved_did
+
+        # Switching GPU in the desktop UI while a v2 backend is running restarts the worker
+        api = client.api_devices.DeviceSettings()
+        api.selected_backend = "v2-cuda"
+        api.vram_gb = 0.0
+        api.thread = mock.Mock(is_alive=mock.Mock(return_value=True))
+        api._restart_training = mock.Mock()
+        ev = _Events()
+        api.emit = ev
+        with mock.patch.object(api, "get_backends"), \
+             mock.patch.object(gpu_pin, "_save_saved_gpu_idx") as save_gpu:
+            api.set_gpu(1)
+        save_gpu.assert_called_once_with(1)
+        api._restart_training.assert_called_once()
 
 
 class V2ReleaseTests(unittest.TestCase):
