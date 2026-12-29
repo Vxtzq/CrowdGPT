@@ -34,19 +34,19 @@ from crowdgpt.client.core import launcher, storage
 log = logging.getLogger("client")
 
 RELEASE_REPO = "seneca-lm/crowdgpt-v2"
-RELEASE_TAG = "v0.1.4-v17-optin"
+RELEASE_TAG = "v0.1.6-v17-optin"
 DEFAULT_RELEASE_URL = f"https://github.com/{RELEASE_REPO}/releases/download/{RELEASE_TAG}/"
 MAX_BYTES = 384 * 1024 * 1024
 CHECK_TIMEOUT_S = 300
 
-# Built-in SHA-256 pins for RELEASE_TAG assets (from CI SHA256SUMS.txt of v0.1.4-v17-optin).
+# Built-in SHA-256 pins for RELEASE_TAG assets (from CI SHA256SUMS.txt of v0.1.6-v17-optin).
 # A signed client manifest (`crowdgpt-v2 <target>: <sha256>`) overrides these pins.
 PINNED_SHA256: dict[str, str] = {
-    "linux-x86_64": "924b5aad70048c281c9505ed23d72dcb11fdd13f93f5de721feb6a586ffd0fb5",
-    "linux-x86_64-cuda": "5d4ecd846b005c0048555c6ecf1db8c5fd44594adf1010a91ad836848ad6b8d6",
-    "linux-x86_64-rocm": "f1935cbd8ceedb308fa56ff91e72b8a4adb55a9d985878f731b5ce06e4ee6768",
-    "windows-x86_64": "97318601e09ca62b86391a43d275d7b137c4669cef37760ea421fefa87f0ed9e",
-    "windows-x86_64-cuda": "9e27c11a4d1efe8a9d00cf048f5c48d5a0cd8cca95cee835dad90605a88ad13c",
+    "linux-x86_64": "447c1b974ac970647ccbf87f3c0b48f97afe42a681a08a501faa57b24ec26805",
+    "linux-x86_64-cuda": "c4cf018beb7aafdc7e9d62a1f01a369dff653b9cca3f62de5991952caed49581",
+    "linux-x86_64-rocm": "a4d55d07b336d4265e12d037fb23868446012a7b2f805cb3033b54a1415936e6",
+    "windows-x86_64": "e763e6cb617331d4f61acdee03a4eaa1e0d4f79aa21ec00981da5f399d8e7edb",
+    "windows-x86_64-cuda": "1a0ea0fcf48167338bff5c4e29277806d67203aa8f3583885061bf8661c7ba21",
     "macos-aarch64": "a421dcd829601d2fbf3ad17b8f60f638b8660914384ab6e18f37269b5d060bf6",
 }
 
@@ -248,10 +248,13 @@ def ensure_binary(backend_or_device, *, base=None, manifest=None, fetch=None, em
                 emit("log", msg)
             return None
 
+        upgrading = dst.is_file()
         url = release_url() + asset
-        _set_status("downloading", f"Downloading {asset}…")
+        action = "Updating" if upgrading else "Downloading"
+        _set_status("downloading", f"{action} {asset}…")
         if emit:
-            emit("log", f"CrowdGPT v2: downloading verified binary {asset}…")
+            verb = "updating" if upgrading else "downloading"
+            emit("log", f"CrowdGPT v2: {verb} verified binary {asset} ({RELEASE_TAG})…")
         try:
             data = (fetch or _download)(url)
         except Exception as e:
@@ -283,7 +286,8 @@ def ensure_binary(backend_or_device, *, base=None, manifest=None, fetch=None, em
             finally:
                 tmp.unlink(missing_ok=True)
         except OSError as e:
-            msg = f"CrowdGPT v2: could not write {dst} ({e})."
+            hint = " (binary may be in use by another running worker; keeping existing copy)" if upgrading else ""
+            msg = f"CrowdGPT v2: could not write {dst} ({e}){hint}."
             log.warning(msg)
             _set_status("error", msg)
             if emit:
@@ -291,9 +295,10 @@ def ensure_binary(backend_or_device, *, base=None, manifest=None, fetch=None, em
             return None
 
         mb = len(data) / (1024 * 1024)
-        log.info(f"CrowdGPT v2: installed {asset} ({mb:.1f} MB, sha256 {want[:12]})")
+        done_verb = "updated" if upgrading else "installed"
+        log.info(f"CrowdGPT v2: {done_verb} {asset} ({mb:.1f} MB, sha256 {want[:12]})")
         if emit:
-            emit("log", f"CrowdGPT v2: installed {asset} ({mb:.1f} MB, sha256 {want[:12]}).")
+            emit("log", f"CrowdGPT v2: {done_verb} {asset} ({mb:.1f} MB, sha256 {want[:12]}).")
         return dst
 
 
@@ -513,13 +518,16 @@ def target_devices_for_machine(
     return devs
 
 
-def prepare(has_nvidia: bool, has_amd: bool, darwin: bool, *, emit=None) -> list[str]:
-    """Download & verify CrowdGPT v2 binaries for this machine's GPUs. Blocks; call off UI thread."""
+def prepare(has_nvidia: bool, has_amd: bool, darwin: bool, *, base=None, emit=None) -> list[str]:
+    """Download, upgrade stale pins, & verify CrowdGPT v2 binaries for this machine's GPUs. Blocks."""
     ready: list[str] = []
     with _PREPARE_LOCK:
         devices = target_devices_for_machine(has_nvidia, has_amd, darwin)
         for dev in devices:
-            exe = find_v2_bin(dev) or ensure_binary(dev, emit=emit)
+            # Always run `ensure_binary` first so upgrading the client automatically replaces
+            # stale on-disk binaries whose SHA-256 no longer matches the pinned release (while
+            # respecting CROWDGPT_V2*_BIN overrides and falling back to an existing binary offline).
+            exe = ensure_binary(dev, base=base, emit=emit) or find_v2_bin(dev, base=base)
             if not exe:
                 continue
             ok, reason = check(exe, dev)
@@ -763,9 +771,16 @@ def scan_dependencies(*, system=None, machine=None, base=None) -> dict:
     for key in ("v2-cuda", "v2-vulkan", "v2-metal", "v2-rocm"):
         found = find_v2_bin(key, base=base)
         if found:
+            info = target_info(key, system=system, machine=machine)
+            want = expected_sha256(info[0]) if info else None
+            try:
+                up_to_date = want is None or _sha256(Path(found)) == want
+            except OSError:
+                up_to_date = False
             binaries[key] = {
                 "path": found,
                 "checked": check_passed(key, found),
+                "up_to_date": up_to_date,
             }
 
     missing = [c["label"] for c in checks if c["status"] == "missing"]
