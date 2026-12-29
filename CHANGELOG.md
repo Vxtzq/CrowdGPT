@@ -4,6 +4,12 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.68 - 2026-12-29
+
+### Changed
+- Updated the opt-in CrowdGPT v2 Rust engine to `v0.1.7-v17-optin` across all six platforms (including macOS arm64), adding INT8 saved-activation compression and BF16-residual 8-bit GPU AdamW for 8–24 GB GPUs. Added `--gpu` and desktop GPU-selector support for `v2-cuda`, `v2-rocm`, and `v2-vulkan` on multi-GPU hosts (#572).
+- Release 4.68.
+
 ## 4.67 - 2026-12-29
 
 ### Changed
