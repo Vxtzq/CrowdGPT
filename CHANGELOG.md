@@ -4,6 +4,15 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.67 - 2026-12-29
+
+### Changed
+- Release 4.67.
+
+### Fixed
+- If the coordinator restarts while a finished task is being uploaded, the client starts the upload again straight away instead of retrying for 15 minutes and losing the task (#567).
+- CrowdGPT v2 (v0.1.6): automatically replace outdated v2 binaries on client updates, move heartbeat polling off the GPU training loop, enable persistent kernel caching, recover activation caching on 16 GB and 32 GB GPUs, and report pure next-token cross-entropy loss (#569).
+
 ## 4.66 - 2026-12-29
 
 ### Changed
