@@ -6,7 +6,7 @@ from crowdgpt.client.transfer import accounts, task_fetch, upload
 from crowdgpt.client.model import tokenizer
 from crowdgpt.client.device import hwprobe, vram_budget, backend_setup, low_vram, burn_backend
 from crowdgpt.client.app import update_policy, tui, run_control
-from crowdgpt.client.training import rounds
+from crowdgpt.client.training import broker_verify, rounds
 
 log = logging.getLogger("client")
 
@@ -187,7 +187,8 @@ def _run_headless(args, emit, dashboard=None, control=None):
         if not backend_setup._gpu_preflight(args.vram_gb, stop_event, emit): break
         round_count += 1; vram_budget.apply_vram_override(args.vram_gb)
         log.info(f"Round {round_count}" + (f"/{max_rounds}" if max_rounds else ""))
-        try: rounds.run_single_round_wrapper(args.server, auth_token, stop_event, emit, stop_after=sac)
+        _round_result = None
+        try: _round_result = rounds.run_single_round_wrapper(args.server, auth_token, stop_event, emit, stop_after=sac)
         except errors.AuthRejected:
             _drain_upload(); return 2
         except errors.CoordinatorRejected as e:
@@ -233,6 +234,13 @@ def _run_headless(args, emit, dashboard=None, control=None):
         if control.pause_event.is_set():
             control.wait_while_paused()
             if control.quit_event.is_set(): break
+            continue
+        if _round_result in (broker_verify.VERIFY_ROUND_RESULT, broker_verify.VERIFY_ROUND_FAILED):
+            # A lightweight forward-only broker verification job does not consume a
+            # training round (`--rounds`) or wait through the 10 s inter-round pause.
+            round_count -= 1
+            if _round_result == broker_verify.VERIFY_ROUND_FAILED:
+                stop_event.wait(timeout=1.0)
             continue
         if max_rounds and round_count >= max_rounds: break
         if not args.no_update: update_policy._check_updates_between_rounds(emit, lambda: stop_event.is_set() or sac.is_set())

@@ -9,7 +9,7 @@ from crowdgpt.client.transfer import (
 from crowdgpt.client.device import device_state, memory_probe, accel, hardware, optim_capability, batch_sizing, placement, offload_plan
 from crowdgpt.client.model import tokenizer, crowd_v17
 from crowdgpt.client.training import (
-    degrade_ladder, trainstep, model_build, multigpu, offload_adamw, adamw, solo_adamw, unit_checkpoint, gradients,
+    broker_verify, degrade_ladder, trainstep, model_build, multigpu, offload_adamw, adamw, solo_adamw, unit_checkpoint, gradients,
     projection, guard, heap, learning_rate, task_meta, round_autocast, loss_summary, r9700,
 )
 
@@ -47,6 +47,10 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     try:
         emit('log', "Fetching task metadata..."); md = task_fetch.fetch_task_metadata(srv, h, se, emit, hb=hb, stop_after=stop_after)
         if md is None: return
+        if isinstance(md, dict) and md.get("taskType") == "verify_delta":
+            timing_handoff = True
+            ok = broker_verify.run_verify_task(srv, h, md, se, emit, timing=timing)
+            return broker_verify.VERIFY_ROUND_RESULT if ok else broker_verify.VERIFY_ROUND_FAILED
         tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = task_meta._parse_task_meta(md, emit)
         cc_lr, cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=emit)
         cc_warmup, cc_warmup_from_srv = learning_rate._parse_target_warmup_steps(md, emit=emit)

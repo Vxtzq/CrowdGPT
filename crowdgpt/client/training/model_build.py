@@ -8,7 +8,8 @@ from crowdgpt.client.training import mtp_hook, paradigm_hook
 
 def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
                  u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False,
-                 autocast=None, model_cfg=None, deltanet_kernel=None, allow_bf16_saved_acts=True):
+                 autocast=None, model_cfg=None, deltanet_kernel=None, allow_bf16_saved_acts=True,
+                 compile_blocks=True):
     # autocast: what the round trains with (None = this backend's native choice). The compile
     # warm-up must use it: a cohort that forces fp32 would otherwise warm up a bf16 graph.
     # Before the weights land on the device, so the check has memory to spare. Cached per device.
@@ -37,13 +38,14 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
         emit("log", f"[CrowdV17] Low VRAM: processing batch {bs} one {sl}-token row at a time "
                     f"(loss chunk {model.loss_chunk_hint}).")
         bs = 1  # Warm up the shape actually used by training.
-    compiling._apply_block_compile(model, bs, sl, accel._pick_autocast(bn) if autocast is None else autocast, emit)
+    if compile_blocks:
+        compiling._apply_block_compile(model, bs, sl, accel._pick_autocast(bn) if autocast is None else autocast, emit)
     return model
 
 
 def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, predegrade, offload, cohort_mode, cc_bs, autocast=None,
                          model_cfg=None, deltanet_kernel=None, allow_bf16_saved_acts=True,
-                         fallback_predegrade=None):
+                         fallback_predegrade=None, compile_blocks=True):
     """Build the model, halving the batch size on out-of-memory unless the pool fixes it.
 
     Returns (model, batch size). The model is None when the round has to be skipped.
@@ -58,6 +60,7 @@ def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, 
                 force_head_cpu=predegrade, optim_offload=offload, autocast=autocast,
                 model_cfg=model_cfg, deltanet_kernel=deltanet_kernel,
                 allow_bf16_saved_acts=allow_bf16_saved_acts,
+                compile_blocks=compile_blocks,
             )
             break
         except RuntimeError as e:

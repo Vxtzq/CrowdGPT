@@ -10,6 +10,15 @@ from crowdgpt.client.model import compiling, crowd_v17
 _LAST_AUTOCAST = None   # "bf16"/"fp32" as last reported to the coordinator, once a backend is set up
 
 
+def broker_verify_client_enabled(env=None) -> bool:
+    """Single source of truth for whether broker-verify-v1 is enabled on this client."""
+    src = os.environ if env is None else env
+    raw = str(src.get("CROWDGPT_BROKER_VERIFY_CLIENT", "1")).strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return bool(config.USE_HF_WEIGHTS)
+
+
 def _hardware_headers(force_mode=None):
     try: bs = batch_sizing.recommend_batch_size(config.MAX_SEQ_LEN, force_mode=force_mode)
     except Exception: bs = 1
@@ -53,6 +62,9 @@ def _hardware_headers(force_mode=None):
         "X-Client-Engram":    "1" if config.ENGRAM_ACTIVE else "0",
         "X-Client-Checkpoint-Diff": (
             "xor-zlib-v1" if config.USE_HF_WEIGHTS and os.getenv("CROWDGPT_CHECKPOINT_DIFF", "1") != "0" else ""),
+        # Tells the coordinator this client can run fast forward-only broker-GPU
+        # verification jobs (`taskType="verify_delta"`) between training tasks.
+        "X-Client-Broker-Verify": "broker-verify-v1" if broker_verify_client_enabled() else "",
         # Tells the coordinator this client can ship a sparse base block. A deployment that
         # requires sparse refuses clients that do not advertise it, at /fl/task time, rather
         # than after a 1.3 GB upload it would throw away.
