@@ -1,5 +1,5 @@
-CrowdGPT Client v4.57 changelog:
+CrowdGPT Client v4.68 changelog:
 - Speed fixes
-- Burn fixes
-- QOL fixes
+- New pool system
+- Merged PRs
 Check GitHub or Discord for more info
