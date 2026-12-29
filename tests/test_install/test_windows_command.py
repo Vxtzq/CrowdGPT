@@ -250,15 +250,18 @@ class WindowsInstallIntegrationTests(unittest.TestCase):
             self.assertIn("a$b", ps)
             self.assertNotIn(f'"{tricky_app}"', ps)
             if os.name == "nt":
+                script_path = self.root / "shortcut-to-parse.ps1"
+                script_path.write_text(ps, encoding="utf-8-sig")
                 parse_cmd = (
-                    "$errs = $null; "
-                    "$src = [Console]::In.ReadToEnd(); "
-                    "[void][System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$errs); "
+                    "$ErrorActionPreference = 'Stop'; $tokens = $null; $errs = $null; "
+                    "[void][System.Management.Automation.Language.Parser]::ParseFile("
+                    "$env:CROWDGPT_TEST_PS_SCRIPT, [ref]$tokens, [ref]$errs); "
                     "if ($errs.Count -gt 0) { $errs | ForEach-Object { $_.Message }; exit 1 }"
                 )
                 proc = subprocess.run(
-                    ["powershell", "-NoProfile", "-Command", parse_cmd],
-                    input=ps, capture_output=True, text=True, timeout=30,
+                    ["powershell", "-NoProfile", "-NonInteractive", "-Command", parse_cmd],
+                    env={**os.environ, "CROWDGPT_TEST_PS_SCRIPT": str(script_path)},
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
                 )
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
