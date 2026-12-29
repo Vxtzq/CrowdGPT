@@ -519,6 +519,58 @@ class V2ReleaseTests(unittest.TestCase):
         p.handle("[status] training")
         self.assertEqual(prunes, [1])
 
+    def test_prepare_and_backend_setup_auto_update_stale_binary(self):
+        base = Path(self._tmp.name) / "install"
+        managed = base / "crowdgpt-v2"
+        managed.mkdir(parents=True)
+        asset = "crowdgpt-client-windows-x86_64-cuda.exe"
+        dst = managed / asset
+        dst.write_bytes(b"stale-v0.1.2-binary")
+        new_payload = b"fresh-v0.1.6-binary"
+        new_sha = hashlib.sha256(new_payload).hexdigest()
+        downloads = []
+
+        def _fake_download(url):
+            downloads.append(url)
+            return new_payload
+
+        with mock.patch.object(v2_release, "target_devices_for_machine", return_value=["cuda"]), \
+             mock.patch.object(v2_release, "target_info", return_value=("windows-x86_64-cuda", asset)), \
+             mock.patch.dict(v2_release.PINNED_SHA256, {"windows-x86_64-cuda": new_sha}), \
+             mock.patch.object(v2_release, "_download", side_effect=_fake_download), \
+             mock.patch.object(v2_release, "check", return_value=(True, "")) as chk:
+            ready = v2_release.prepare(True, False, False, base=base)
+        self.assertEqual(ready, ["v2-cuda"])
+        self.assertEqual(len(downloads), 1)
+        self.assertEqual(dst.read_bytes(), new_payload)
+        self.assertEqual(Path(chk.call_args.args[0]), dst)
+
+        # `_do_backend_setup` must also call `ensure_binary` even when an older binary is already on disk
+        events = []
+        with mock.patch.object(burn_backend, "engine_bin", return_value=str(dst)), \
+             mock.patch.object(v2_release, "ensure_binary", return_value=dst) as ens:
+            backend_setup._do_backend_setup("v2-cuda", 0.0, lambda ev, d: events.append((ev, d)))
+        ens.assert_called_once()
+
+    def test_prepare_falls_back_to_existing_binary_when_update_download_fails(self):
+        base = Path(self._tmp.name) / "install_offline"
+        managed = base / "crowdgpt-v2"
+        managed.mkdir(parents=True)
+        asset = "crowdgpt-client-linux-x86_64-cuda"
+        dst = managed / asset
+        dst.write_bytes(b"existing-offline-binary")
+        new_sha = hashlib.sha256(b"unreachable-newer-binary").hexdigest()
+
+        with mock.patch.object(v2_release, "target_devices_for_machine", return_value=["cuda"]), \
+             mock.patch.object(v2_release, "target_info", return_value=("linux-x86_64-cuda", asset)), \
+             mock.patch.dict(v2_release.PINNED_SHA256, {"linux-x86_64-cuda": new_sha}), \
+             mock.patch.object(v2_release, "_download", side_effect=OSError("offline")), \
+             mock.patch.object(v2_release, "check", return_value=(True, "")) as chk:
+            ready = v2_release.prepare(True, False, False, base=base)
+        self.assertEqual(ready, ["v2-cuda"])
+        self.assertEqual(Path(chk.call_args.args[0]), dst)
+        self.assertEqual(dst.read_bytes(), b"existing-offline-binary")
+
 
 if __name__ == "__main__":
     unittest.main()
