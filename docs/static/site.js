@@ -431,7 +431,20 @@ const news = $('.news'); if (news) {
 if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'status/', contributors: 'people/', leaderboard: 'leaderboard/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to + 'index.html') }
 // ---- languages: the menu opens under its button, and a choice made there is kept for the next pages (see the start of each page)
 const pick = $('.lang-open'); if (pick) {
-  const box = $('#langs'); box.addEventListener('beforetoggle', e => { if (e.newState !== 'open') return; const b = pick.getBoundingClientRect(); box.style.top = b.bottom + 6 + 'px'; box.style.right = root.clientWidth - b.right + 'px' })
+  const box = $('#langs');
+  const place = () => {
+    const pad = 8, b = pick.getBoundingClientRect(), vw = root.clientWidth;
+    const w = Math.min(vw - pad * 2, box.getBoundingClientRect().width || 190);
+    const left = Math.max(pad, Math.min(b.right - w, vw - w - pad));
+    const top = Math.max(pad, b.bottom + 6);
+    box.style.top = top + 'px';
+    box.style.left = left + 'px';
+    box.style.right = 'auto';
+    box.style.maxHeight = 'calc(100dvh - ' + (top + pad) + 'px)';
+  };
+  box.addEventListener('beforetoggle', e => { if (e.newState === 'open') place() });
+  box.addEventListener('toggle', e => { if (e.newState === 'open') place() });
+  addEventListener('resize', () => { if (box.matches(':popover-open')) place() });
   for (const a of $$('[data-lang]')) a.addEventListener('click', () => { store.set('lang', a.dataset.lang); if (location.hash && a.dataset.offer !== undefined) a.hash = location.hash })
 }
 $('#menu').addEventListener('click', e => { if (e.target.closest('a') && e.currentTarget.matches(':popover-open')) e.currentTarget.hidePopover() })
