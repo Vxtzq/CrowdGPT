@@ -156,6 +156,13 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         if is_v17:
             batch_sizing._BS_STATE["declared_v17"] = int(_bs_est)
         batch_sizing._BS_STATE["downscales"] = 0
+        canonical_layout = (cc_steps, cc_bs, cc_accum)
+        if cohort_mode and not envvars._paradigm_name():
+            cc_steps, cc_bs, cc_accum = task_meta._cohort_batch_layout(
+                md, *canonical_layout, _bs_est, os.getenv("CROWDGPT_COHORT_MICROBATCH", ""))
+        repacked = (cc_steps, cc_bs, cc_accum) != canonical_layout
+        if repacked:
+            emit('log', f"[COHORT] Local layout: bs={cc_bs} accum={cc_accum} micro-steps={cc_steps}")
         bs = int(cc_bs) if (cohort_mode and cc_bs and int(cc_bs) > 0) else _bs_est
 
         offload = offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit, model_cfg=model_cfg)
@@ -182,6 +189,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                                                          allow_bf16_saved_acts=_allow_bf16_saved_acts,
                                                          fallback_predegrade=std_predegrade)
         if model is None: return
+        if repacked and (bs != cc_bs or getattr(model, "paradigm_obj", None) is not None):
+            raise errors.CohortAbort("The model could not preserve the selected cohort batch layout.")
         r9700.configure(model, bs, sl, (ua, ad), optim_mode, emit)
         # Host-RAM guard (dde7e3f; its call sites were lost in upstream's merge c78fea1). Release the
         # model-build transient (CPU-side construction copies freed by the device moves) before
@@ -229,7 +238,9 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                         else (oe.param_groups[0]["lr"] if getattr(oe, "param_groups", None) else _peak_base_lr))
         if any(isinstance(o, offload_adamw._OffloadAdamW) and not o.pinned for o in ob.opts):
             emit('log', "[OFFLOAD] page-locked RAM unavailable; using plain RAM (slower optimizer step)")
-        uck = unit_checkpoint.UnitCheckpoint.from_env(tid)
+        # A checkpoint's micro-step cursor is only meaningful with its original layout.
+        resume_id = f"{tid}-bs{cc_bs}-accum{cc_accum}" if repacked else tid
+        uck = unit_checkpoint.UnitCheckpoint.from_env(resume_id)
         _resumed = uck.load(model, [ob, oe])
         if _resumed:
             micro_step = int(_resumed.get("micro_step", 0))

@@ -1,7 +1,8 @@
-"""Compare CUDA or ROCm training peaks offline in two fresh processes.
+"""Compare CUDA or ROCm training peaks offline, using a fresh process per sweep candidate.
 
     python -m scripts.bench_cohort_vram v1.6 --budget 9
     python -m scripts.bench_cohort_vram v1.7 --budget 9
+    python -m scripts.bench_cohort_vram v1.7 --budget 29 --batches 1,2,4,8
     python -m scripts.bench_cohort_vram v1.7 --budget 29 --precision bf16 --deltanet fla --checkpoint-dir ./step11 --tokens ./sample.bin
 
 Use the same budget in GiB and an otherwise idle GPU. The budget guides
@@ -17,6 +18,8 @@ import argparse
 import json
 import math
 from pathlib import Path
+import subprocess
+import sys
 import time
 
 import torch
@@ -45,11 +48,29 @@ def _read_batches(path, batches, bs, sl):
     return torch.from_numpy(tokens.astype(np.int64)).view(batches, bs, sl + 1)
 
 
+def _run_sweep(args, batches):
+    samples_per_update = args.batch * args.accum
+    command = [sys.executable, "-m", "scripts.bench_cohort_vram", args.version]
+    for name in ("budget", "windows", "precision", "optim", "deltanet", "checkpoint_dir", "tokens"):
+        value = getattr(args, name)
+        if value is not None:
+            command.extend((f"--{name.replace('_', '-')}", str(value)))
+    succeeded = 0
+    for batch in batches:
+        accum = samples_per_update // batch
+        result = subprocess.run([*command, "--batch", str(batch), "--accum", str(accum)], check=False)
+        print(json.dumps(dict(batch=batch, accum=accum, exitCode=result.returncode)), flush=True)
+        succeeded += result.returncode == 0
+    return 0 if succeeded else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", choices=("v1.6", "v1.7"))
     parser.add_argument("--budget", type=float, required=True, help="placement budget in GiB")
+    parser.add_argument("--batch", type=int, default=2)
     parser.add_argument("--accum", type=int, default=8)
+    parser.add_argument("--batches", help="comma-separated micro-batch sizes, holding --batch * --accum fixed")
     parser.add_argument("--windows", type=int, default=2, help="first window warms up the optimiser")
     parser.add_argument("--precision", choices=("fp32", "bf16"), default="fp32")
     parser.add_argument("--optim", choices=("adamw32", "adamw8bit"), default="adamw32")
@@ -64,8 +85,16 @@ def main():
         parser.error("strict FLA requires --precision bf16")
     if not torch.cuda.is_available():
         parser.error("this comparison needs a CUDA or ROCm device")
-    if args.windows < 2 or args.accum < 1 or not math.isfinite(args.budget) or args.budget <= 0:
-        parser.error("use at least two windows and a positive budget and accumulation")
+    if args.windows < 2 or min(args.batch, args.accum) < 1 or not math.isfinite(args.budget) or args.budget <= 0:
+        parser.error("use at least two windows and a positive budget, batch size and accumulation")
+    if args.batches is not None:
+        try:
+            batches = list(dict.fromkeys(int(value) for value in args.batches.split(",")))
+        except ValueError:
+            parser.error("--batches requires a comma-separated list of integers")
+        if any(size < 1 or args.batch * args.accum % size != 0 for size in batches):
+            parser.error("each sweep batch size must be a positive divisor of --batch * --accum")
+        return _run_sweep(args, batches)
 
     import client as c
 
@@ -78,7 +107,7 @@ def main():
         parser.error(f"choose a budget within the client limit ({cap} GiB)")
     c.device_state.memory_config["ram_gb"] = args.budget
     torch.manual_seed(7)
-    bs, sl = 2, 4096 if v17 else c.config.MAX_SEQ_LEN
+    bs, sl = args.batch, 4096 if v17 else c.config.MAX_SEQ_LEN
     batches = _read_batches(args.tokens, args.windows * args.accum, bs, sl) if args.tokens else None
     if args.deltanet == "fla" and not c.crowd_v17._v17_fla_compatible_for_device(device):
         parser.error("strict FLA unavailable on this device")
@@ -165,4 +194,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

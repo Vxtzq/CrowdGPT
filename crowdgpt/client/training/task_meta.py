@@ -7,6 +7,24 @@ from crowdgpt.client.device import device_state, optim_capability
 from crowdgpt.client.training import learning_rate
 
 
+def _cohort_batch_layout(md, steps, batch, accum, recommended, requested):
+    """Repack the same ordered samples into the same optimizer windows."""
+    if (md.get("crossCheck") or {}).get("flexibleMicrobatch") is not True:
+        return steps, batch, accum
+    if not all(type(value) is int and value > 0 for value in (steps, batch, accum)):
+        return steps, batch, accum
+    samples_per_update = batch * accum
+    total_samples = batch * steps
+    if requested == "auto":
+        candidates = [size for size in config.ALLOWED_BATCH_SIZES if size <= recommended]
+    else:
+        candidates = [int(requested)] if requested in {str(size) for size in config.ALLOWED_BATCH_SIZES} else []
+    for size in reversed(candidates):
+        if samples_per_update % size == 0 and total_samples % size == 0:
+            return total_samples // size, size, samples_per_update // size
+    return steps, batch, accum
+
+
 def _cpu_calibration_batch(x, y, full_sl):
     try: limit = int(os.environ.get("CROWDGPT_CPU_CAL_TOKENS", "32"))
     except (TypeError, ValueError): limit = 32
