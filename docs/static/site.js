@@ -108,7 +108,7 @@ const find = () => {
   for (const [i, { e }] of found.entries()) {
     const near = Math.max(0, e.x.toLowerCase().indexOf(words[0]) - 40), k = near ? e.x.indexOf(' ', near) + 1 : 0, text = (k ? '…' : '') + e.x.slice(k, k + 150).replace(e.x.length > k + 150 ? /\s\S*$/ : /$^/, '').trim() + (e.x.length > k + 150 ? '…' : ''), p = el('p'), re = new RegExp('(' + words.map(w => w.replace(/[^\w]/g, '\\$&')).join('|') + ')', 'gi')
     text.split(re).forEach((s, j) => p.append(j % 2 ? el('mark', { textContent: s }) : s))
-    const [path, hash] = e.u.slice(1).split('#'), a = el('a', { href: UP + path + (path === '' || path.endsWith('/') ? 'index.html' : '') + (hash ? '#' + hash : '') }, el('b', { textContent: e.h || e.t }), el('small', { textContent: e.h ? e.t : e.s }), p)
+    const [path, hash] = e.u.slice(1).split('#'), a = el('a', { href: UP + path + (hash ? '#' + hash : '') }, el('b', { textContent: e.h || e.t }), el('small', { textContent: e.h ? e.t : e.s }), p)
     a.setAttribute('role', 'option'); a.setAttribute('aria-selected', !i); a.onclick = () => dlg.close(); hits.append(a)
   }
   hint.textContent = found.length ? tr('Arrow keys to move, Enter to open.') : tr('Nothing in the docs mentions “{q}”.', { q: q.value.trim() })
@@ -453,7 +453,7 @@ const news = $('.news'); if (news) {
 { const on = $('.side [aria-current]'), box = on?.closest('.side'); if (box && box.scrollHeight > box.clientHeight) box.scrollTop += on.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3 }
 
 // ---- addresses of the previous site
-if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'status/', contributors: 'people/', leaderboard: 'leaderboard/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to + 'index.html') }
+if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'status/', contributors: 'people/', leaderboard: 'leaderboard/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to) }
 // ---- languages: the menu opens under its button, and a choice made there is kept for the next pages (see the start of each page)
 const pick = $('.lang-open'); if (pick) {
   const box = $('#langs');
