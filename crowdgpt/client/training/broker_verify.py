@@ -34,26 +34,24 @@ from crowdgpt.client.core import config, errors
 from crowdgpt.client.device import accel, device_state, hardware
 from crowdgpt.client.model import crowd_v17, param_layout
 from crowdgpt.client.training import cross_entropy, heap, model_build
-from crowdgpt.client.transfer import dataset, hf_cache, sparse, spk2, spk3, transport, weights
+from crowdgpt.client.transfer import client_headers, dataset, hf_cache, sparse, spk2, spk3, transport, weights
 
 log = logging.getLogger("client")
 
 PROTOCOL = "broker-verify-v1"
 BVD1_MAGIC = b"BVD1"
+VERIFY_ROUND_RESULT = "verify_delta_ok"
+VERIFY_ROUND_FAILED = "verify_delta_failed"
 
 # Per-process LRU cache of base-model held-out per-window losses keyed by
-# (revision, chunkIdx, seed, tuple(windowIndices), backend, precision).
+# (revision, chunkIdx, sliceSlot, seed, tuple(windowIndices), backend, precision).
 _BASE_LOSS_CACHE: OrderedDict = OrderedDict()
 _BASE_LOSS_CACHE_MAX = 8
 
 
 def client_enabled(env=None) -> bool:
-    """True when this client should advertise broker-verify-v1 capability."""
-    src = os.environ if env is None else env
-    raw = str(src.get("CROWDGPT_BROKER_VERIFY_CLIENT", "1")).strip().lower()
-    if raw in ("0", "false", "no", "off"):
-        return False
-    return bool(config.USE_HF_WEIGHTS)
+    """True when this client should advertise and run broker-verify-v1 jobs."""
+    return client_headers.broker_verify_client_enabled(env)
 
 
 def _decode_spk3_flat(raw: bytes, model_size: int) -> tuple[torch.Tensor, torch.Tensor]:
@@ -218,12 +216,13 @@ def apply_decoded_delta_inplace(model, decoded: dict, *, sign: float = 1.0) -> i
 
 def fetch_eval_windows(eval_spec: dict, auth_token=None) -> list[tuple[torch.Tensor, torch.Tensor]]:
     """Fetch the exact deterministic held-out ``(inp, tgt)`` windows specified by the coordinator."""
+    slice_slot = int(eval_spec["sliceSlot"]) if "sliceSlot" in eval_spec else int(eval_spec.get("seed", 0))
     ds = dataset.StreamingShardDataset(
         eval_spec.get("repoId", config.DATASET_REPO_ID),
         int(eval_spec["chunkIdx"]),
         int(eval_spec.get("subChunkSize", 10 * 1024 * 1024)),
         int(eval_spec.get("tokensPerSample", int(eval_spec.get("seqLen", 4096)) + 1)),
-        int(eval_spec.get("seed", 0)),
+        slice_slot,
         auth_token,
         cohort_mode=False,
         token_bytes=int(eval_spec.get("tokenBytes", 2)),
@@ -242,12 +241,13 @@ def fetch_eval_windows(eval_spec: dict, auth_token=None) -> list[tuple[torch.Ten
 
 def fetch_train_eval_windows(train_spec: dict, auth_token=None) -> list[tuple[torch.Tensor, torch.Tensor]]:
     """Fetch the exact cohort-order probe windows from the trainer's assigned shard."""
+    slice_slot = int(train_spec["sliceSlot"]) if "sliceSlot" in train_spec else int(train_spec.get("slot", 0))
     ds = dataset.StreamingShardDataset(
         train_spec.get("repoId", config.DATASET_REPO_ID),
         int(train_spec["chunkIdx"]),
         int(train_spec.get("subChunkSize", 10 * 1024 * 1024)),
         int(train_spec.get("tokensPerSample", int(train_spec.get("seqLen", 4096)) + 1)),
-        int(train_spec.get("slot", 0)),
+        slice_slot,
         auth_token,
         cohort_mode=bool(train_spec.get("cohortMode", True)),
         steps=int(train_spec.get("steps", 500)),
@@ -326,9 +326,10 @@ def _download_bvd1(srv: str, h: dict, delta_meta: dict, se, emit) -> tuple[bytes
 
 def _release_job(srv: str, h: dict, job_id: str, se, emit) -> None:
     try:
-        transport._post_with_failover(
-            srv, "/fl/verify/release", json={"verifyJobId": job_id},
-            headers=h, timeout=10, emit=emit, se=se,
+        transport._post_json_with_retry(
+            f"{srv.rstrip('/')}/fl/verify/release",
+            {"verifyJobId": job_id},
+            h, emit, se, timeout=10, retries=2, srv=srv,
         )
     except Exception:
         pass
@@ -345,6 +346,17 @@ def run_verify_task(srv: str, h: dict, md: dict, se, emit, timing=None) -> bool:
     model_cfg = md.get("modelConfig") or {}
     rev = str(wcfg.get("revision") or "")
     seq_len = int(eval_spec.get("seqLen") or model_cfg.get("maxSeqLen") or 4096)
+    timing_done = False
+    timing_err = "verify_failed"
+
+    if not client_enabled():
+        emit("log", f"⏭️ [BROKER] Broker verification disabled locally; releasing {job_id}.")
+        if job_id:
+            _release_job(srv, h, job_id, se, emit)
+        if timing is not None:
+            timing.finish(ok=False, error="broker_verify_disabled")
+        return False
+
     emit("status", "preparing")
     emit("log", f"🔎 [BROKER] Verifying sparse delta {job_id} ({eval_spec.get('windowCount', 0)} held-out windows"
                 + (f" + {train_spec.get('windowCount', 0)} train probe windows" if train_spec else "")
@@ -371,7 +383,7 @@ def run_verify_task(srv: str, h: dict, md: dict, se, emit, timing=None) -> bool:
         eval_windows = fetch_eval_windows(eval_spec, auth_token=auth_tok)
         train_windows = fetch_train_eval_windows(train_spec, auth_token=auth_tok) if train_spec else None
 
-        # 3. Build eval-only model (batch=1, no optimizers, minimal VRAM).
+        # 3. Build eager eval-only model (batch=1, no torch.compile warm-up, no optimizers).
         ua, ad = accel._pick_autocast(device_state.train_backend)
         prec_label = "bf16" if ua else "fp32"
         is_v17 = crowd_v17._is_v17_model_cfg(model_cfg)
@@ -382,15 +394,18 @@ def run_verify_task(srv: str, h: dict, md: dict, se, emit, timing=None) -> bool:
             predegrade=False, offload=False, cohort_mode=False, cc_bs=1,
             autocast=(ua, ad), model_cfg=model_cfg, deltanet_kernel=dn_kernel,
             allow_bf16_saved_acts=True, fallback_predegrade=False,
+            compile_blocks=False,
         )
         iw = ie = None
         if model is None:
             raise RuntimeError("Could not build eval model for broker verify")
 
-        # 4. Evaluate base model (using per-revision cache for held-out windows).
+        # 4. Evaluate base model (using per-revision cache for matching held-out windows).
+        eval_slot = int(eval_spec["sliceSlot"]) if "sliceSlot" in eval_spec else int(eval_spec.get("seed", 0))
         cache_key = (
             rev,
             int(eval_spec.get("chunkIdx", 0)),
+            eval_slot,
             int(eval_spec.get("seed", 0)),
             tuple(int(i) for i in eval_spec.get("windowIndices", ())),
             (device_state.train_backend or "UNKNOWN").upper(),
@@ -434,8 +449,9 @@ def run_verify_task(srv: str, h: dict, md: dict, se, emit, timing=None) -> bool:
             body["trainBaseLosses"] = train_base_losses
             body["trainCandLosses"] = train_cand_losses
 
-        r = transport._post_with_failover(
-            srv, "/fl/verify/submit", json=body, headers=h, timeout=30, emit=emit, se=se,
+        r = transport._post_json_with_retry(
+            f"{srv.rstrip('/')}/fl/verify/submit",
+            body, h, emit, se, timeout=30, retries=3, srv=srv,
         )
         submitted = True
         d_ho = (sum(cand_losses) - sum(base_losses)) / max(1, len(base_losses))
@@ -453,14 +469,18 @@ def run_verify_task(srv: str, h: dict, md: dict, se, emit, timing=None) -> bool:
                         f"(dLoss={d_ho:+.5f}{d_tr_msg}, verdict={res_json.get('outcome', 'ok')})")
             if timing is not None:
                 timing.finish(ok=True)
+                timing_done = True
             return True
+        timing_err = f"verify_submit_http_{r.status_code}"
         emit("log", f"⚠️ [BROKER] Submit {job_id} returned HTTP {r.status_code}: {transport._http_detail(r)}")
         return False
-    except (KeyboardInterrupt, errors.AuthRejected, errors.CoordinatorRejected):
+    except (KeyboardInterrupt, errors.AuthRejected, errors.CoordinatorRejected) as exc:
+        timing_err = type(exc).__name__
         if job_id and not submitted:
             _release_job(srv, h, job_id, se, emit)
         raise
     except Exception as exc:
+        timing_err = type(exc).__name__
         emit("log", f"⚠️ [BROKER] Verification {job_id} failed ({exc}); releasing lease")
         if job_id and not submitted:
             _release_job(srv, h, job_id, se, emit)
@@ -474,3 +494,5 @@ def run_verify_task(srv: str, h: dict, md: dict, se, emit, timing=None) -> bool:
             hf_cache.prune_hf_cache()
         except Exception:
             pass
+        if timing is not None and not timing_done:
+            timing.finish(ok=False, error=timing_err)

@@ -48,9 +48,9 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         emit('log', "Fetching task metadata..."); md = task_fetch.fetch_task_metadata(srv, h, se, emit, hb=hb, stop_after=stop_after)
         if md is None: return
         if isinstance(md, dict) and md.get("taskType") == "verify_delta":
-            broker_verify.run_verify_task(srv, h, md, se, emit, timing=timing)
             timing_handoff = True
-            return
+            ok = broker_verify.run_verify_task(srv, h, md, se, emit, timing=timing)
+            return broker_verify.VERIFY_ROUND_RESULT if ok else broker_verify.VERIFY_ROUND_FAILED
         tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = task_meta._parse_task_meta(md, emit)
         cc_lr, cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=emit)
         cc_warmup, cc_warmup_from_srv = learning_rate._parse_target_warmup_steps(md, emit=emit)

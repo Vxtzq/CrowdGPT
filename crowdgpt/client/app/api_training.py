@@ -4,7 +4,7 @@ from crowdgpt.client.core import errors, storage
 from crowdgpt.client.device import device_state, hwprobe, vram_budget, autopause, backend_setup, low_vram, burn_backend
 from crowdgpt.client.model import tokenizer
 from crowdgpt.client.app import update_policy
-from crowdgpt.client.training import rounds
+from crowdgpt.client.training import broker_verify, rounds
 
 
 class TrainingControl:
@@ -176,7 +176,8 @@ class TrainingControl:
             if pending(): self.emit('log', "⏹ Stopping as requested (stop after current task)."); break
             round_count += 1; vram_budget.apply_vram_override(self.vram_gb)
             self.emit('log', f"{'='*40}\nStarting Round Cycle #{round_count}\n{'='*40}")
-            try: rounds.run_single_round_wrapper(self.server_url, self.auth_token, self.stop_event, self.emit, stop_after=sac)
+            _round_result = None
+            try: _round_result = rounds.run_single_round_wrapper(self.server_url, self.auth_token, self.stop_event, self.emit, stop_after=sac)
             except errors.AuthRejected:
                 self.auth_token = None; self.emit('status', 'idle'); self.emit('log', "🔒 Session expired — please log in again.")
                 try: storage.AUTH_TOKEN_FILE.unlink(missing_ok=True)
@@ -212,9 +213,21 @@ class TrainingControl:
                 for ln in tb.splitlines()[-14:]: self.emit('log', ln)
                 self.emit('log', f"Round failed: {e}")
                 fails += 1
-            else: fails = 0
+            else:
+                if _round_result == broker_verify.VERIFY_ROUND_FAILED:
+                    pass
+                else:
+                    fails = 0
             if self.stop_event.is_set(): break
             if pending(): self.emit('log', "⏹ Stopping after the current task (as requested)."); break
+            if _round_result in (broker_verify.VERIFY_ROUND_RESULT, broker_verify.VERIFY_ROUND_FAILED):
+                # Do not count a 2-4s forward-only broker verify job against max_rounds
+                # or stall the volunteer through the 10s inter-round countdown.
+                round_count -= 1
+                self._check_updates_between_rounds(); self.emit('status', 'waiting')
+                if _round_result == broker_verify.VERIFY_ROUND_FAILED and not self.stop_event.is_set():
+                    time.sleep(1)
+                continue
             if self._round_cap_reached(round_count): break
             wait_s = 10 if not fails else min(10 * 2 ** (fails - 1), 300)     # back off on repeated failures: each retry re-downloads the weights
             self._check_updates_between_rounds(); self.emit('status', 'waiting')
