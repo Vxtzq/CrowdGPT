@@ -33,6 +33,28 @@ for (const t of $$('[data-tabs]')) {
   const want = [store.get('system'), own].map(n => tabs.find(b => b.dataset.name === n)).find(Boolean); if (want) pick(want)
 }
 
+// ---- easy install: one button for the detected system, every installer behind a checkbox
+{ const easy = $('[data-easy]'); if (easy) {
+  const files = { win: 'https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe', linux: 'https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-linux-x86_64', macArm: 'https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-aarch64.dmg', macX86: 'https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-x86_64.dmg' }, names = { win: 'Windows (64-bit)', linux: 'Linux (x86_64)', macArm: 'macOS (Apple Silicon)', macX86: 'macOS (Intel)' }
+  const primary = $('[data-easy-download]', easy), system = $('[data-easy-system]', easy), panel = $('[data-easy-all]', easy), toggle = $('[data-easy-toggle]', easy)
+  const pick = key => { if (!files[key]) return false; primary.href = files[key]; $('span', primary).textContent = names[key]; if (system) system.textContent = names[key]; return true }
+  if (toggle && panel) toggle.onchange = () => { panel.hidden = !toggle.checked }
+  const phone = /Android|iPhone|iPad|Mobile/.test(ua)
+  ;(async () => {
+    let key = ''
+    if (!phone) {
+      if (own === 'Windows') key = 'win'
+      else if (own === 'Linux') key = 'linux'
+      else if (own === 'macOS') {
+        let arch = ''
+        try { arch = String((await navigator.userAgentData?.getHighEntropyValues?.(['architecture']))?.architecture || '').toLowerCase() } catch {}
+        key = /x86|amd64/.test(arch) ? 'macX86' : 'macArm'
+      }
+    }
+    if (!key || !pick(key)) { primary.hidden = true; if (toggle) { toggle.checked = true; toggle.disabled = true } if (panel) panel.hidden = false }
+  })()
+}}
+
 // ---- does this computer's card work? The browser gives the name; nothing is sent
 const mine = $('#mine'); if (mine) {
   const win = own === 'Windows', SAY = {

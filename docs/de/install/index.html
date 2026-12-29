@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../../static/site.css?v=2cf1bfafbed4">
+<link rel="stylesheet" href="../../static/site.css?v=f19cadc874c5">
 </head>
 <body class="install-page">
 <a class="skip" href="#main">Zum Text springen</a>
@@ -24,14 +24,15 @@
 <a class="talk" href="../../de/console/index.html" target="_blank" rel="noopener">Konsole</a></header>
 <main id="main"><div class="page"><h1>CrowdGPT installieren</h1>
 <p class="lead">Das Installationsprogramm erledigt fast alles für dich. Mit dem Rust-Backend lädt es nur etwa 200 MB herunter, höchstens etwa 2,5 GB, die Dauer hängt also von deiner Verbindung ab.</p>
-<section class="easy" aria-labelledby="easy-title">
-<div class="easy-head"><h2 id="easy-title">Einfache Installation</h2><p>Lade das Installationsprogramm für dein System herunter, öffne es und folge den Schritten.</p></div>
-<div class="easy-grid">
-<div class="easy-os"><h3>Windows</h3><small>x86_64 .exe</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">Installationsprogramm herunterladen</a></div>
-<div class="easy-os"><h3>Linux</h3><small>x86_64</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-linux-x86_64" target="_blank" rel="noopener">Installationsprogramm herunterladen</a></div>
-<div class="easy-os"><h3>macOS</h3><small>Apple Silicon / Intel</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-aarch64.dmg" target="_blank" rel="noopener">Installationsprogramm herunterladen<span>Apple Silicon</span></a><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-x86_64.dmg" target="_blank" rel="noopener">Installationsprogramm herunterladen<span>Intel</span></a></div>
-</div>
-<p class="easy-all"><a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">Alle Downloads und Prüfsummen</a></p>
+<section class="easy" data-easy aria-labelledby="easy-title">
+<div class="easy-main"><div class="easy-say"><h2 id="easy-title">Einfache Installation</h2><p>Wir haben <b data-easy-system>dein System</b> erkannt.</p></div><a class="press easy-primary" data-easy-download href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">Installationsprogramm herunterladen<span>Windows (64-bit)</span></a></div>
+<div class="easy-foot"><label class="easy-more"><input type="checkbox" data-easy-toggle><span>Alle Installationsprogramme anzeigen</span></label><a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">Alle Downloads und Prüfsummen</a></div>
+<div class="easy-all" data-easy-all hidden><p>Wähle das Installationsprogramm, das zu deinem Computer passt.</p><ul class="easy-list">
+<li><div><b>Windows (64-bit)</b><small>Für 64-Bit-Windows. Windows kann warnen, dass es nicht signiert ist.</small></div><a class="press line" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">Herunterladen</a></li>
+<li><div><b>Linux (x86_64)</b><small>Für 64-Bit-Linux.</small></div><a class="press line" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-linux-x86_64" target="_blank" rel="noopener">Herunterladen</a></li>
+<li><div><b>macOS (Apple Silicon)</b><small>Für Macs mit Apple Silicon (M1, M2, M3 und neuer).</small></div><a class="press line" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-aarch64.dmg" target="_blank" rel="noopener">Herunterladen</a></li>
+<li><div><b>macOS (Intel)</b><small>Für Macs mit Intel-Prozessor.</small></div><a class="press line" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-x86_64.dmg" target="_blank" rel="noopener">Herunterladen</a></li>
+</ul></div>
 </section>
 <div class="install"><div class="tabs" data-tabs>
 <div role="tablist" aria-label="Dein System"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
@@ -82,6 +83,6 @@
 <nav aria-label="Projekt"><h2>Projekt</h2><a href="../../de/roadmap/index.html">Fahrplan</a><a href="../../de/changelog/index.html">Änderungsprotokoll</a><a href="../../de/contact/index.html">Kontakt</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">Code des Programms</a><a href="https://github.com/Vxtzq/CrowdGPT-Server" target="_blank" rel="noopener">Code des Servers</a><a href="https://huggingface.co/CrowdGPT/Crowd-v1.7" target="_blank" rel="noopener">Modell auf Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT" target="_blank" rel="noopener">Trainingstext auf Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx" target="_blank" rel="noopener">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/" target="_blank" rel="noopener">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="Suchen"><form method="dialog"><input id="q" type="search" placeholder="Dokumentation durchsuchen" autocomplete="off" spellcheck="false" aria-label="Dokumentation durchsuchen" aria-controls="hits"><button class="close" value="close">Schließen</button></form><div id="hits" role="listbox" aria-label="Ergebnisse"></div><p class="hint" aria-live="polite"></p></dialog>
 <script src="../../static/lang/de.js?v=501289c82976"></script>
-<script src="../../static/site.js?v=435dd0b384d6"></script>
+<script src="../../static/site.js?v=920ab026f36d"></script>
 </body>
 </html>

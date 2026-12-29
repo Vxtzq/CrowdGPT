@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../../static/site.css?v=2cf1bfafbed4">
+<link rel="stylesheet" href="../../static/site.css?v=f19cadc874c5">
 </head>
 <body class="install-page">
 <a class="skip" href="#main">跳到正文</a>
@@ -24,14 +24,15 @@
 <a class="talk" href="../../zh/console/index.html" target="_blank" rel="noopener">控制台</a></header>
 <main id="main"><div class="page"><h1>安装 CrowdGPT</h1>
 <p class="lead">安装程序几乎会替你做完所有事。使用 Rust 后端时只需下载约 200 MB，最多约 2.5 GB，所以要多久取决于你的网速。</p>
-<section class="easy" aria-labelledby="easy-title">
-<div class="easy-head"><h2 id="easy-title">简易安装</h2><p>下载适合你系统的安装程序，打开后按步骤操作。</p></div>
-<div class="easy-grid">
-<div class="easy-os"><h3>Windows</h3><small>x86_64 .exe</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">下载安装程序</a></div>
-<div class="easy-os"><h3>Linux</h3><small>x86_64</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-linux-x86_64" target="_blank" rel="noopener">下载安装程序</a></div>
-<div class="easy-os"><h3>macOS</h3><small>Apple Silicon / Intel</small><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-aarch64.dmg" target="_blank" rel="noopener">下载安装程序<span>Apple Silicon</span></a><a class="press" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-x86_64.dmg" target="_blank" rel="noopener">下载安装程序<span>Intel</span></a></div>
-</div>
-<p class="easy-all"><a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">全部下载和校验和</a></p>
+<section class="easy" data-easy aria-labelledby="easy-title">
+<div class="easy-main"><div class="easy-say"><h2 id="easy-title">简易安装</h2><p>检测到：<b data-easy-system>你的系统</b>。</p></div><a class="press easy-primary" data-easy-download href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">下载安装程序<span>Windows (64-bit)</span></a></div>
+<div class="easy-foot"><label class="easy-more"><input type="checkbox" data-easy-toggle><span>显示所有安装程序</span></label><a href="https://github.com/Vxtzq/CrowdGPT/releases/tag/CrowdGPT-app" target="_blank" rel="noopener">全部下载和校验和</a></div>
+<div class="easy-all" data-easy-all hidden><p>选择适合你电脑的安装程序。</p><ul class="easy-list">
+<li><div><b>Windows (64-bit)</b><small>适用于 64 位 Windows。Windows 可能会提示它没有签名。</small></div><a class="press line" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe" target="_blank" rel="noopener">下载</a></li>
+<li><div><b>Linux (x86_64)</b><small>适用于 64 位 Linux。</small></div><a class="press line" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-linux-x86_64" target="_blank" rel="noopener">下载</a></li>
+<li><div><b>macOS (Apple Silicon)</b><small>适用于 Apple Silicon Mac（M1、M2、M3 及更新机型）。</small></div><a class="press line" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-aarch64.dmg" target="_blank" rel="noopener">下载</a></li>
+<li><div><b>macOS (Intel)</b><small>适用于 Intel Mac。</small></div><a class="press line" href="https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-x86_64.dmg" target="_blank" rel="noopener">下载</a></li>
+</ul></div>
 </section>
 <div class="install"><div class="tabs" data-tabs>
 <div role="tablist" aria-label="你的系统"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
@@ -82,6 +83,6 @@
 <nav aria-label="项目"><h2>项目</h2><a href="../../zh/roadmap/index.html">路线图</a><a href="../../zh/changelog/index.html">更新记录</a><a href="../../zh/contact/index.html">联系</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener">程序代码</a><a href="https://github.com/Vxtzq/CrowdGPT-Server" target="_blank" rel="noopener">服务器代码</a><a href="https://huggingface.co/CrowdGPT/Crowd-v1.7" target="_blank" rel="noopener">Hugging Face 上的模型</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT" target="_blank" rel="noopener">Hugging Face 上的训练文本</a><a href="https://discord.gg/2Shwqj3Xpx" target="_blank" rel="noopener">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/" target="_blank" rel="noopener">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="搜索"><form method="dialog"><input id="q" type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档" aria-controls="hits"><button class="close" value="close">关闭</button></form><div id="hits" role="listbox" aria-label="搜索结果"></div><p class="hint" aria-live="polite"></p></dialog>
 <script src="../../static/lang/zh.js?v=10ae1e660591"></script>
-<script src="../../static/site.js?v=435dd0b384d6"></script>
+<script src="../../static/site.js?v=920ab026f36d"></script>
 </body>
 </html>
