@@ -11,8 +11,10 @@ default on a device where its check passed, and Burn everywhere else.
 """
 from __future__ import annotations
 
+from collections import deque
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -23,8 +25,8 @@ import threading
 import time
 from pathlib import Path
 
-from crowdgpt.client.core import launcher, storage, training_opts
-from crowdgpt.client.device import rs_release, v2_release
+from crowdgpt.client.core import device_id, launcher, storage, training_opts
+from crowdgpt.client.device import gpu_pin, rs_release, v2_release
 from crowdgpt.client.model import tokenizer
 from crowdgpt.client.transfer import hf_cache
 
@@ -371,7 +373,7 @@ class _LineParser:
     _LINE_RE = re.compile(r"^\d\d:\d\d:\d\d\s+\[(\w+)\]\s+(.*)$")
 
     def __init__(self, emit, model_version="v1.6", on_state_change=None,
-                 emit_synthetic_tasks=False, on_training_start=None):
+                 emit_synthetic_tasks=False, on_training_start=None, loss_window=8):
         self.emit = emit
         self.model_version = model_version
         if model_version == "v1.7":
@@ -394,6 +396,12 @@ class _LineParser:
         self._upload_task_ids = []
         self._pending_chunk = None
         self._pending_steps = None
+        self._loss_window = deque(maxlen=max(1, int(loss_window)))
+        self._last_train_step = 0
+
+    def _reset_loss_window(self):
+        self._loss_window.clear()
+        self._last_train_step = 0
 
     def _maybe_start_synthetic_task(self, *, steps=None):
         if not self._emit_synthetic_tasks or self._task_open:
@@ -477,12 +485,14 @@ class _LineParser:
                         self._upload_task_ids.append(self._current_task_id)
                         self._task_open = False
                         self._current_task_id = None
-                elif st in ("waiting", "idle"):
-                    self._task_open = False
-                    self._explicit_task = False
-                    self._current_task_id = None
-                    self._pending_chunk = None
-                    self._pending_steps = None
+                elif st in ("waiting", "idle", "downloading", "preparing"):
+                    self._reset_loss_window()
+                    if st in ("waiting", "idle"):
+                        self._task_open = False
+                        self._explicit_task = False
+                        self._current_task_id = None
+                        self._pending_chunk = None
+                        self._pending_steps = None
                 with self._lock:
                     if st in self._ACTIVE_STATUSES:
                         self.in_task = True
@@ -501,15 +511,26 @@ class _LineParser:
         m = self._TRAIN_RE.search(msg)
         if m:
             step, target, loss, tps, left = m.groups()
+            step_i = int(step)
             if self.round == 0:
                 self.round = 1
+            if step_i <= self._last_train_step:
+                self._reset_loss_window()
+            self._last_train_step = step_i
+            raw_loss = float(loss)
+            if math.isfinite(raw_loss):
+                self._loss_window.append(raw_loss)
+            smooth_loss = (
+                sum(self._loss_window) / len(self._loss_window)
+                if self._loss_window else raw_loss
+            )
             self._maybe_start_synthetic_task(steps=int(target))
             with self._lock:
                 self.in_task = True
                 self.between_since = None
                 self.between_wait = 0.0
             self.emit('stats', {
-                'step': int(step), 'target': int(target), 'loss': float(loss),
+                'step': step_i, 'target': int(target), 'loss': smooth_loss,
                 'tps': float(tps), 'time_left': float(left), 'round': self.round,
             })
             return
@@ -539,6 +560,7 @@ class _LineParser:
                     self._current_task_id = payload.get("taskId")
                     self._pending_chunk = None
                     self._pending_steps = None
+                    self._reset_loss_window()
                     self._notify_state()
                     self.emit("task", payload)
             except Exception:
@@ -655,9 +677,15 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
         emit('log', missing_bin_message(backend_name))
         return 3
     device = _DEVICES.get(str(backend_name or "").strip().lower(), "vulkan")
+    device_arg = device
+    gpu_idx = None
+    if v2 and device in ("cuda", "rocm", "vulkan"):
+        gpu_idx = gpu_pin._load_saved_gpu_idx()
+        if gpu_idx is not None:
+            device_arg = f"{device}:{int(gpu_idx)}"
     layout = burn_layout(device, vram_gb)
     cmd = [burn_bin, "run", "--server", str(server or "").rstrip("/"),
-           "--no-tui", "--device", device, "--layout", layout]
+           "--no-tui", "--device", device_arg, "--layout", layout]
     if max_rounds:
         cmd += ["--rounds", str(int(max_rounds))]
     if vram_gb and float(vram_gb) > 0:
@@ -684,11 +712,16 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
         cmd += ["--state-dir", str(storage.CHECKPOINT_DIR)]
         # The server sees this client's version, not the one built into the binary.
         env["CROWDGPT_CLIENT_VERSION"] = str(launcher.CLIENT_VERSION)
+    if v2 and storage._GPU_PIN is not None and getattr(device_id, "DEVICE_ID", None):
+        # Forward the per-GPU derived coordinator device ID so multi-GPU `--gpu N` workers share
+        # CHECKPOINT_DIR (HF weight cache + auth token) while keeping distinct X-Client-Device IDs.
+        env["CROWDGPT_DEVICE_ID"] = str(device_id.DEVICE_ID)
     if v2 and getattr(training_opts, "effective_async_peer", lambda: False)():
         env.setdefault("CROWDGPT_ASYNC_PEER", "1")
     if v2:
         burn_dir = storage.CHECKPOINT_DIR / "crowdgpt-v2"
-        log_path = burn_dir / "v2.log"
+        log_name = f"v2-gpu{int(storage._GPU_PIN)}.log" if storage._GPU_PIN is not None else "v2.log"
+        log_path = burn_dir / log_name
     else:
         burn_dir = storage.CHECKPOINT_DIR / ("crowdgpt-rs" if rs else "crowdgpt-burn")
         log_path = burn_dir / ("rs.log" if rs else "burn.log")

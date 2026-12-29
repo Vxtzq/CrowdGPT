@@ -38,16 +38,22 @@ def _pin_gpu(idx, backend=None):
     follows the card, not its slot), else by the index. Raises RuntimeError naming the visible devices when N is
     not one of them."""
     devs = _gpu_devices(backend)
-    if not any(i == idx for i, _n, _u in devs):
+    by_idx = {i: (n, u) for i, n, u in devs}
+    if idx in by_idx:
+        name, u = by_idx[idx]
+        uuids = [uu for _i, _n, uu in devs]
+        key = f"uuid:{u}" if u.strip("0") and uuids.count(u) == 1 else f"index:{idx}"   # blank or shared UUIDs: index
+    elif not devs and backend in ("v2-cuda", "v2-rocm", "v2-vulkan"):
+        # Flash/Vulkan-only install without PyTorch GPU enumeration: pin by explicit numeric index.
+        name, key = f"GPU {idx}", f"index:{idx}"
+    else:
         seen = ", ".join(f"{i} = {n}" for i, n, _u in devs) or "none (no CUDA, ROCm or XPU device is visible)"
         raise RuntimeError(f"--gpu {idx}: there is no GPU {idx}. Available: {seen}")
-    uuids = [u for _i, _n, u in devs]; u = uuids[idx]
-    key = f"uuid:{u}" if u.strip("0") and uuids.count(u) == 1 else f"index:{idx}"   # blank or shared UUIDs: index
     device_id.DEVICE_ID = _gpu_worker_id(device_id._load_or_create_device_id(), key)
     storage._GPU_PIN, storage._GPU_TAG = idx, device_id.DEVICE_ID.rsplit("-", 1)[1]
     storage._PART_SUFFIX = f".gpu-{storage._GPU_TAG}.part"
     storage._state_dir().mkdir(parents=True, exist_ok=True)
-    log.info(f"[device] GPU {idx} ({devs[idx][1]}): id={device_id.DEVICE_ID[:8]}…-{storage._GPU_TAG} (by {key.split(':')[0]}), files in {storage._state_dir().name}/")
+    log.info(f"[device] GPU {idx} ({name}): id={device_id.DEVICE_ID[:8]}…-{storage._GPU_TAG} (by {key.split(':')[0]}), files in {storage._state_dir().name}/")
     return device_id.DEVICE_ID
 
 
