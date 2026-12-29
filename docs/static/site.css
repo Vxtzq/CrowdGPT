@@ -296,3 +296,5 @@ figure.arch{container-type:inline-size}
 
 .easy-thanks-copy{min-width:0}.easy-guide{display:inline-block;margin-top:4px;color:var(--both);font-size:14px;font-weight:500;text-decoration-color:var(--both)}
 .easy-guide:hover{color:var(--dark);text-decoration-color:var(--dark)}#guide{scroll-margin-top:84px}
+
+.guide-wrong{margin:6px 0 18px;font-size:15px;color:var(--soft)}.guide-wrong a{color:var(--both);font-weight:500}.guide-wrong a[data-current]{color:var(--ink);text-decoration:none;font-weight:600}

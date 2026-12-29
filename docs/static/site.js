@@ -60,9 +60,17 @@ for (const t of $$('[data-tabs]')) {
 
 // ---- installation guide: show the steps for the visitor's system
 { const guide = $('[data-os-guide]'); if (guide) {
-  const panels = $$('[data-os-guide-os]', guide), show = name => { for (const p of panels) p.hidden = p.dataset.osGuideOs !== name }
+  const panels = $$('[data-os-guide-os]', guide), picks = $$('[data-guide-pick]', guide)
+  const show = name => {
+    for (const p of panels) p.hidden = p.dataset.osGuideOs !== name
+    for (const a of picks) a.toggleAttribute('data-current', a.dataset.guidePick === name)
+  }
   const saved = store.get('system'); show(['Windows', 'macOS', 'Linux'].includes(saved) ? saved : own)
   addEventListener('systemchange', e => show(e.detail))
+  for (const a of picks) a.addEventListener('click', () => {
+    const tab = $$('[role=tab]').find(b => b.dataset.name === a.dataset.guidePick)
+    if (tab) tab.click(); else show(a.dataset.guidePick)
+  })
 }}
 
 // ---- does this computer's card work? The browser gives the name; nothing is sent
