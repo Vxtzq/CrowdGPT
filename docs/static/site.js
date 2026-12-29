@@ -55,6 +55,9 @@ for (const t of $$('[data-tabs]')) {
   })()
 }}
 
+// ---- easy install: show a small thank-you notice after any installer download starts
+{ const thanks = $('[data-easy-thanks]'); if (thanks) for (const a of $$('a[href*="/releases/download/CrowdGPT-app/"]')) a.addEventListener('click', () => { thanks.hidden = false }) }
+
 // ---- does this computer's card work? The browser gives the name; nothing is sent
 const mine = $('#mine'); if (mine) {
   const win = own === 'Windows', SAY = {
