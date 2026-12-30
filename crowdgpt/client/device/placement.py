@@ -24,6 +24,32 @@ def _min_round_vram_gb(bs=2, sl=config.MAX_SEQ_LEN, act_bytes=4):
     chunk 32. The defaults are an fp32 pool at the usual cohort batch, since a pool can force fp32."""
     return (_placement_fixed_bytes(bs, sl, 32, act_bytes) + config.VOCAB_SIZE * config.DIM * act_bytes * 2) / 1024 ** 3
 
+def _select_placement(spec, budget_gb, cd, opt_b, fixed_cost, loss_chunk, min_loss_chunk, backend_name):
+    """Shared greedy placement: keep head + as many blocks resident as fit within budget_gb."""
+    GB = 1024 ** 3
+    budget = int(max(0.0, float(budget_gb)) * GB)
+    blk_res = spec.per_block_params * (4 + 4 + opt_b)
+    head_res = spec.head_params * (4 + 4 + opt_b)
+    head_stream = spec.head_params * cd * 2
+    lc = loss_chunk
+    while lc > min_loss_chunk and budget - fixed_cost(lc) <= head_stream:
+        lc //= 2
+    remaining = budget - fixed_cost(lc)
+    head_gpu, n = False, 0
+    if remaining > head_stream:
+        n = max(0, min(spec.n_phys_layers, int((remaining - head_stream) // blk_res)))
+        if n == spec.n_phys_layers and remaining >= spec.n_phys_layers * blk_res + head_res:
+            head_gpu = True
+        elif remaining >= head_res + blk_res:
+            # Keeping the head on the GPU is cheaper than offloading it and
+            # copying it back every step; stream the blocks that do not fit.
+            n = max(0, min(spec.n_phys_layers - 1, int((remaining - head_res) // blk_res)))
+            head_gpu = True
+    if backend_name == "DIRECTML":
+        head_gpu, n = False, min(n, 2)
+    return head_gpu, n, lc
+
+
 def _plan_placement(device, backend_name, budget_gb, bs=1, sl=config.MAX_SEQ_LEN,
                     u8=False, loss_chunk=config.LOSS_CHUNK, act_bytes=None, offload=False):
     if backend_name == "ROCM":
@@ -31,23 +57,36 @@ def _plan_placement(device, backend_name, budget_gb, bs=1, sl=config.MAX_SEQ_LEN
         except ValueError: rocm_chunk = 128
         loss_chunk = min(loss_chunk, rocm_chunk)
     if device is None or device.type == "cpu": return False, 0, loss_chunk
-    GB = 1024 ** 3
+    spec = memory_estimate.ModelSpec.from_config(None)
     cd = act_bytes if act_bytes is not None else (2 if device.type in ("cuda", "xpu") else 4)
-    budget = int(max(0.0, budget_gb) * GB); per_block = memory_estimate._bytes_per_block_params(); head_params = config.VOCAB_SIZE * config.DIM
     opt_b = 0 if offload else (2 if u8 else 8)   # offload: Adam state lives in host RAM
     def fixed_cost(lc): return _placement_fixed_bytes(bs, sl, lc, cd)
-    blk_res = per_block * (4 + 4 + opt_b); head_res = head_params * (4 + 4 + opt_b); head_stream = head_params * cd * 2
-    lc = loss_chunk
-    while lc > 32 and budget - fixed_cost(lc) <= head_stream: lc //= 2
-    fixed = fixed_cost(lc); remaining = budget - fixed; head_gpu, n = False, 0
-    if remaining > head_stream:
-        n = int((remaining - head_stream) // blk_res); n = max(0, min(config.N_LAYERS, n))
-        if n == config.N_LAYERS and remaining >= config.N_LAYERS * blk_res + head_res:
-            head_gpu = True
-        elif remaining >= head_res + blk_res:
-            # Keeping the head on the GPU is cheaper than offloading it and
-            # copying it back every step; stream the blocks that do not fit.
-            n = max(0, min(config.N_LAYERS - 1, int((remaining - head_res) // blk_res)))
-            head_gpu = True
-    if backend_name == "DIRECTML": head_gpu, n = False, min(n, 2)
-    return head_gpu, n, lc
+    return _select_placement(spec, budget_gb, cd, opt_b, fixed_cost, loss_chunk, 32, backend_name)
+
+
+def _v17_plan_placement(cfg, device, backend_name, budget_gb, bs=1, sl=4096,
+                        u8=False, loss_chunk=1024, act_bytes=None, offload=False):
+    """VRAM placement planner for Crowd-v1.7 (20 physical blocks + 65k tied embedding)."""
+    raw_cfg = cfg if isinstance(cfg, dict) else {}
+    spec = memory_estimate.ModelSpec.from_config({**raw_cfg, "architecture": "CrowdV17"})
+    lc = int(raw_cfg.get("chunkedCeTokens", loss_chunk) or loss_chunk)
+    if backend_name == "ROCM":
+        lc = min(lc, 512)
+    if device is None or device.type == "cpu":
+        return False, 0, min(lc, 256)
+    GB = 1024 ** 3
+    cd = act_bytes if act_bytes is not None else (2 if device.type in ("cuda", "xpu") else 4)
+    opt_b = 0 if offload else (2 if u8 else 8)
+    extra_res = spec.extra_params * (4 + 4 + opt_b)
+
+    def fixed_cost(chunk_tok):
+        return (
+            spec.n_eff_layers * bs * sl * spec.dim * cd
+            + bs * sl * (spec.dim * 10 + spec.mlp_hidden * 2) * cd
+            + spec.per_block_params * cd * 2
+            + extra_res
+            + chunk_tok * spec.vocab_size * 4 * 2
+            + int(config.ALLOCATOR_RESERVE_GB * GB)
+        )
+
+    return _select_placement(spec, budget_gb, cd, opt_b, fixed_cost, lc, 128, backend_name)

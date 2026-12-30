@@ -5,6 +5,7 @@ without importing the training app. No torch, device operations, model, file wri
 The illustrative 18.5 GiB ceiling is local to this fixture.
 """
 import ast
+from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
@@ -20,13 +21,18 @@ def estimates():
     package = ROOT / "crowdgpt" / "client"
     config = SimpleNamespace(**run_path(str(package / "core" / "config.py")))
     path = package / "device" / "memory_estimate.py"
-    helpers = {"_bytes_per_block_params", "estimate_vram_bytes",
-               "_checkpoint_extra_bytes", "_can_disable_checkpoint"}
+    helpers = {"_is_v17_cfg", "_bytes_per_block_params", "estimate_vram_bytes_for_spec",
+               "estimate_vram_bytes", "_checkpoint_extra_bytes", "_can_disable_checkpoint"}
+    classes = {"ModelSpec"}
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in helpers]
-    ns = {"config": config, "N_LAYERS": config.N_LAYERS}
+    body = [
+        n for n in tree.body
+        if (isinstance(n, ast.FunctionDef) and n.name in helpers)
+        or (isinstance(n, ast.ClassDef) and n.name in classes)
+    ]
+    ns = {"config": config, "N_LAYERS": config.N_LAYERS, "dataclass": dataclass}
     exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), ns)
-    assert helpers <= ns.keys()
+    assert (helpers | classes) <= ns.keys()
     return ns
 
 
