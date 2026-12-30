@@ -25,7 +25,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import stub_client as tcr  # noqa: E402
 from support.client_files import REPO  # noqa: E402
-from support.release_signing import PUBLIC_KEY, keep_release, kept_version, release_files, signed_release  # noqa: E402
+from support.release_signing import OTHER_SEED, PUBLIC_KEY, keep_release, kept_version, manifest_bytes, release_files, sign, signed_release  # noqa: E402
 
 client = tcr.client   # the loader's temporary folder is removed by the loader's own atexit hook
 
@@ -236,6 +236,44 @@ class ManifestUnreachableTest(FetchCase):
                     self.assert_gives_up("signed release could not be read")
                 self.assertEqual(asked, [client.VERSION_URL] * (len(DELAYS) + 1))
                 self.assertEqual(self.on_disk(), self.pending)
+
+    def test_a_signature_refusal_from_the_real_fetch_reports_refusal_not_network(self):
+        body = manifest_bytes(client, "99.0", self.pins)
+        bad_sig = sign(OTHER_SEED, body).encode("ascii")
+        def get(url, timeout=None):
+            data = bad_sig if url == client.VERSION_SIG_URL else body
+            return mock.Mock(content=data, text=data.decode("utf-8"), raise_for_status=lambda: None)
+        with mock.patch.object(client.requests, "get", get), \
+             mock.patch.object(client, "_fetch_remote_version", REAL_FETCH), \
+             mock.patch.object(client, "_LAST_REFUSAL", ""), \
+             self.assertLogs("client", level="WARNING"):
+            with self.assertRaises(RuntimeError) as cm:
+                client._ensure_package()
+        msg = str(cm.exception)
+        self.assertIn("was refused", msg)
+        self.assertIn("signature", msg)
+        self.assertIn("Download the latest CrowdGPT release", msg)
+        self.assertNotIn("no network", msg)
+        self.assertEqual(self.sleeps, list(DELAYS))
+        self.assertEqual(self.on_disk(), self.pending)
+
+    def test_empty_pubkeys_refusal_reports_signature_action_not_network(self):
+        with mock.patch.object(client, "UPDATE_PUBKEYS", []), \
+             mock.patch.object(client, "_fetch_remote_version", REAL_FETCH), \
+             mock.patch.object(client, "_LAST_REFUSAL", ""), \
+             self.assertLogs("client", level="WARNING"):
+            with self.assertRaises(RuntimeError) as cm:
+                client._ensure_package()
+        msg = str(cm.exception)
+        self.assertIn("no update key", msg)
+        self.assertIn("Download the latest CrowdGPT release", msg)
+        self.assertEqual(client._update_reason_key(msg), "reason_signature")
+
+    def test_stale_last_refusal_does_not_leak_into_a_plain_missing_release(self):
+        self.manifest_up = False
+        with mock.patch.object(client, "_LAST_REFUSAL", "the signature of the release manifest does not verify with the keys in client.py"):
+            e = self.assert_gives_up("signed release could not be read")
+        self.assertNotIn("was refused", str(e))
 
 
 class DownloadFailureTest(FetchCase):

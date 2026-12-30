@@ -86,7 +86,9 @@ class LabTests(unittest.TestCase):
         self.assertFalse(any(k.startswith('lab_') for k in web_app.WEB_API_METHODS))
         for mode,minutes,consent in [('speed',60,False),('unknown',60,True),('pilot',0,True),
                 ('pilot',True,True),('pilot',60,False),('controls',60,True),('all',60,True),
-                ('pilot_direct',60,False),('pilot_optimize',60,False),('pilot_unknown',60,True),
+                ('pilot_direct',60,False),('pilot_optimize',60,False),('pilot_peer',60,False),('pilot_unknown',60,True),
+                ('pilot_direct_cpu',60,False),('pilot_peer_fp32',60,1),('pilot_peer_mps',60,False),
+                ('speed_cpu',60,True),('pilot_optimize_mps',60,True),('pilot_peer_auto',60,True),
                 ('reference',60,False),('reference',60,1),('reference',0,True)]:
             self.api.lab_queue(mode,'now',minutes,False,consent)
             self.assertFalse(self.job.busy())
@@ -256,6 +258,12 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(stream.read(5), b'abcd')
         self.assertEqual((events[-1]['phase'], events[-1]['size']), ('sample', 4))
 
+    def test_parallel_kit_keeps_its_own_progress_counter(self):
+        original = mock.Mock()
+        client = SimpleNamespace(history=original, PARALLEL_HISTORY=True)
+        lab_desktop.observe_history(client, mock.Mock())
+        self.assertIs(client.history, original)
+
     def test_cached_snapshot_and_partial_update_do_not_inflate_speed(self):
         events = []
         def request(path, *args, **kwargs):
@@ -304,6 +312,9 @@ class RunnerTests(unittest.TestCase):
                 "import desktop\n"
                 "app.invoke('failed',relay=None)\n"
                 "desktop.event('profile_failed')\n"
+                "app.invoke('kernel_fallback',relay=None)\n"
+                "desktop.event('profile_failed')\n"
+                "desktop.event('block_failed',phase='kernel_fallback',case='triton_driver',stderr='private')\n"
                 "app.invoke('oom',relay=True)\n"
                 "app.invoke('runtime_exit',relay=True)\n"
                 "desktop.event('profile_failed')\n", encoding='ascii')
@@ -313,10 +324,12 @@ class RunnerTests(unittest.TestCase):
                 outcome = lab_runner.run('pilot_optimize', 1, threading.Event(), events.append)
             self.assertEqual(outcome, 'block_failed')
             self.assertEqual(events, [dict(event='profile_failed'),
+                                      dict(event='block_failed', phase='kernel_fallback'),
+                                      dict(event='block_failed', phase='kernel_fallback',case='triton_driver'),
                                       dict(event='block_failed', phase='runtime_exit')])
 
     def test_async_startup_reaches_the_pinned_launcher(self):
-        for mode in ('pilot','pilot_direct','pilot_optimize'):
+        for mode in ('pilot','pilot_direct','pilot_optimize','pilot_peer'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as work:
                 root = Path(work)
                 script = root/'child.py'
@@ -326,7 +339,82 @@ class RunnerTests(unittest.TestCase):
                 with mock.patch.object(Path,'home',return_value=root), \
                         mock.patch.object(lab_runner,'package',return_value=self.desktop_entry(script)):
                     self.assertEqual(lab_runner.run(mode,1,threading.Event(),lambda _:None),'done')
-                    self.assertEqual(lab_runner.preferred_startup(),mode)
+                    self.assertEqual(lab_runner.preferred_startup(),'pilot' if mode=='pilot_peer' else mode)
+
+    def test_fp32_modes_keep_device_and_peer_consent_in_the_child_only(self):
+        for mode in ('pilot_direct', 'pilot_peer'):
+            for target in ('fp32', 'mps', 'cpu'):
+                with self.subTest(mode=mode, target=target), tempfile.TemporaryDirectory() as work:
+                    root = Path(work)
+                    entry = self.desktop_entry(root/'child.py')
+                    (root/'full_client.py').write_text('history=None\nstudy_folder=None\n')
+                    (root/'setup_env.py').write_text("""
+def choose_async(work, target, *, install):
+    assert install is False
+    return target
+def async_profile(exe):
+    return 'torch-'+exe
+""")
+                    (root/'desktop.py').write_text("""
+import os, json, setup_env
+def event(name,**kw):
+    print('LAB '+json.dumps(dict(event=name,**kw)))
+def execute(*, target):
+    assert setup_env.choose_async(None, target)==target
+    assert 'SENECA_LAB_ATTN' not in os.environ
+    if target in ('cpu','mps'):
+        for name in ('HIP_VISIBLE_DEVICES','CUDA_VISIBLE_DEVICES','ROCR_VISIBLE_DEVICES'):
+            assert os.environ[name]==''
+    if target=='cpu':
+        assert 'SENECA_DESKTOP_CAP' not in os.environ
+    else:
+        assert float(os.environ['SENECA_DESKTOP_CAP'])==12
+    event('stage',case='torch-'+target)
+    event('done')
+def main(app,args):
+    assert args==['"""+mode+"""','existing','repeat-v1']
+    execute()
+""")
+                    events = []
+                    with mock.patch.object(Path,'home',return_value=root), \
+                            mock.patch.object(lab_runner,'package',return_value=entry):
+                        status = lab_runner.run(mode+'_'+target,1,threading.Event(),events.append,
+                                                vram_gb=12,repeat=True,attention='cudnn')
+                        self.assertEqual(status, 'done')
+                        self.assertEqual(events[0], dict(event='stage',case='torch-'+target))
+                        self.assertEqual(lab_runner.preferred_startup(), 'pilot')
+                        self.assertFalse((root/'.cache/crowdgpt-lab/startup.txt').exists())
+
+    def test_missing_or_unexpected_device_cannot_fall_back_to_another(self):
+        choose = mock.Mock(return_value='exe')
+        setup = SimpleNamespace(choose_async=choose,
+                                async_profile=mock.Mock(return_value='torch-cpu'))
+        with mock.patch.dict('sys.modules', setup_env=setup):
+            lab_desktop.select_fp32(SimpleNamespace(execute=mock.Mock()), 'fp32')
+            self.assertIsNone(setup.choose_async(None, 'fp32'))
+            with self.assertRaises(ValueError):
+                setup.choose_async(None, 'cpu')
+            choose.side_effect = RuntimeError('missing runtime')
+            self.assertIsNone(setup.choose_async(None, 'fp32'))
+
+    def test_device_tickets_are_separate_and_latest_receipt_is_visible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def original(root, start, *, peer=False):
+                return root/('full-peer' if peer else 'full-long')
+            seen = set()
+            for target in (None, 'fp32', 'mps', 'cpu'):
+                client = SimpleNamespace(study_folder=original)
+                lab_desktop.device_folders(client, target)
+                for peer in (False, True):
+                    folder = client.study_folder(root, True, peer=peer)
+                    self.assertNotIn(folder, seen)
+                    seen.add(folder)
+                    folder.mkdir()
+                    ticket = folder/'session.token'
+                    ticket.touch()
+                    os.utime(ticket, (1000*len(seen),)*2)
+                    self.assertEqual(client.study_folder(root, False),folder)
 
     def test_reference_uses_private_folders_and_preserves_stage_lengths(self):
         # Simulate the pinned kit in the real isolated subprocess. No network or GPU.
@@ -449,6 +537,32 @@ def main(app, args):
         self.assertIsNone(lab_runner.message(b'plain log'))
         self.assertEqual(lab_runner.message(b'LAB {"event":"progress","token":"hidden","speed":800,"loss":NaN}'),
                          {'event':'progress','speed':800})
+
+    def test_lab_forwards_only_opted_in_attention(self):
+        training_opts=lab.training_opts
+        def env_for_job():
+            return lab_runner.environment(attention=training_opts.effective_attn())
+        with mock.patch.object(training_opts,'load',return_value={'attn':'cudnn'}):
+            with mock.patch.dict(os.environ, {'CROWDGPT_ATTN':'', 'CROWDGPT_TOKEN':'private'}):
+                env=env_for_job()
+                self.assertEqual(env["SENECA_LAB_ATTN"],"cudnn")
+                self.assertNotIn("CROWDGPT_TOKEN",env)
+                self.assertNotIn("CROWDGPT_ATTN",env)
+            for value in ('auto', 'fastest', 'bad'):
+                with mock.patch.dict(os.environ, {'CROWDGPT_ATTN':value,'SENECA_LAB_ATTN':'cudnn'}):
+                    self.assertNotIn('SENECA_LAB_ATTN',env_for_job())
+        with mock.patch.dict(os.environ, {'CROWDGPT_ATTN':'CuDNN'}):
+            self.assertEqual(env_for_job()['SENECA_LAB_ATTN'],'cudnn')
+
+    def test_lab_displays_only_recognised_kernel_events(self):
+        def msg(**kw):
+            return lab_runner.message(b'LAB '+json.dumps(kw).encode())
+        self.assertEqual(msg(event='progress',attention='cudnn',private='private'),
+                         dict(event='progress',attention='cudnn'))
+        self.assertEqual(msg(event='result',attention='efficient',fallback=True),
+                         dict(event='result',attention='efficient',attentionFallback=True))
+        for value in ('<script>', 'private', {}, []):
+            self.assertEqual(msg(event='result',attention=value,fallback=True),dict(event='result'))
 
     def test_cancel_closes_real_child_pipe_and_stops_before_success(self):
         cancel = threading.Event()

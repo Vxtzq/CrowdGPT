@@ -14,7 +14,10 @@ bundled ``libnvrtc`` + ``libcuda`` / ``nvcuda.dll`` — zero ``nvcc`` and zero T
   - **v2 Exact FP32 path (used for FP32 inputs, Turing ``sm_75``, or
     ``CROWDGPT_GDN_CUDA_FP32=1``):** matches pure-PyTorch FP32 to ``~3e-7`` relative error
     with thread-safe scoped ``allow_tf32 = False`` around internal FP32 ``torch.bmm`` calls.
-  - Never overrides ``deltanet_kernel == "fla"`` (strict ``fla`` cohorts stay untouched).
+  - On Ampere+ (sm_80+) BF16, preferred over ``fla-core`` (including inside ``"fla"`` cohorts)
+    when custom CUDA kernels are opted in, delivering 1.53x faster DeltaNet, ~1.8 GiB lower VRAM,
+    zero Triton autotune OOM spikes, and 0.9474 600-step SPK3 parity with ``fla-core``.
+    Disable via ``CROWDGPT_GDN_CUDA=0`` to restore ``fla-core`` / PyTorch.
   - Exposed via ``torch.library.custom_op`` + ``register_fake`` + ``register_autograd`` so
     ``torch.compile`` compiles all 28 Crowd-v1.7 blocks with zero graph breaks.
 

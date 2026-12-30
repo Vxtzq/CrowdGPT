@@ -353,6 +353,36 @@ Code: `_repair` in [client.py](../../client.py#L959).
 Nothing a client runs comes from anywhere but a file whose hash a signed manifest gives, except in
 a development build, which runs the files its developer put there.
 
+## SENECA Lab desktop updates
+
+The client pins a separate Ed25519 public key in `crowdgpt/client/app/lab_update.py`.
+It can authorise executable Lab packages that run with the user's permissions.
+Only the desktop v1 Lab verifier accepts this delegation. Keep the key out of
+`client.py` and the CrowdGPT release key list. Permanent CrowdGPT keys retain
+their existing Lab authority. Temporary keys remain excluded.
+
+Before shipping a client that adds or changes the key, confirm its fingerprint
+with the SENECA maintainer through an independent channel. The SHA-256 of the
+32 raw public key bytes is `0ac3e402f2a1ab0a47d56babfac8798fb3958ffd80a02e40e8a380b9c0573f47`.
+Rotation or revocation requires a signed CrowdGPT client release. Updated clients
+recheck cached manifests and fall back to a trusted package if a key is removed.
+Older clients keep their original trust list.
+
+For each compatible Lab release, review the code, test the desktop bridge and
+publish `SENECA-Lab.zip` at the matching tag in `seneca-lm/seneca-lm`. Download it
+again and compare its SHA-256 with the tested package. For example, for
+`lab-v1.0.0-beta.4.15`, run this from a reviewed client checkout with
+`cryptography` installed and an encrypted PEM stored outside both repositories.
+
+```sh
+python -I scripts/sign_lab_update.py 4.15 SENECA-Lab.zip --key /secure/lab.pem
+```
+
+The offline tool signs and verifies the manifest. Publish only `desktop-v1.json`
+at the root of the SENECA repository's `lab-updates` branch. Renew the manifest
+within 30 days using the same ZIP bytes. Any change to the package requires a
+higher version, including a rollback to earlier code.
+
 ## What has and has not been exercised
 
 - The real `sign_release.py release` and `verify` were run with a throwaway key on a copy of the

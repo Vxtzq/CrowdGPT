@@ -330,6 +330,35 @@ class CudaCheckpointPlannerTest(unittest.TestCase):
             plan(22.0, is_cuda=False),
         )
 
+        # In a 'fla' cohort with deltanet_cuda v3 BF16-TC active, planner uses the leaner v3
+        # budget (<= fla's budget) rather than over-checkpointing for fla's larger saved acts.
+        c_fla_only, _ = plan(21.5, dn="fla", cuda_lean_swiglu=True)
+        c_fla_v3, _ = plan(21.5, dn="fla", cuda_gdn=True, cuda_gdn_bf16=True, cuda_lean_swiglu=True)
+        self.assertLessEqual(c_fla_v3, c_fla_only)
+
+    def test_fla_cohort_prefers_deltanet_cuda_v3_on_sm80_bf16_and_falls_back_when_disabled(self):
+        cfg = {"dim": 4 * 96, "nHeads": 4, "headDim": 96, "deltanetChunkSize": 64, "rmsNormEps": 1e-6}
+        mod = crowd_v17._v17_GatedDeltaNetAttention(cfg, deltanet_kernel="fla").to(torch.bfloat16)
+        h = torch.randn(1, 64, cfg["dim"], dtype=torch.bfloat16)
+        fake_out = torch.zeros_like(h)
+
+        # 1. Opted in on sm_80+ BF16: deltanet_cuda.forward runs even in a strict 'fla' cohort.
+        with mock.patch.object(deltanet_cuda, "can_use", return_value=True), \
+             mock.patch.object(deltanet_cuda, "_can_use_bf16_tc", return_value=True), \
+             mock.patch.object(deltanet_cuda, "forward", return_value=fake_out) as m_gdn, \
+             mock.patch.object(crowd_v17, "_v17_run_fla_gated_delta_rule") as m_fla:
+            y = mod(h)
+        self.assertEqual(tuple(y.shape), tuple(h.shape))
+        m_gdn.assert_called_once()
+        m_fla.assert_not_called()
+
+        # 2. Without sm_80+ BF16-TC (or when deltanet_cuda disabled): strict 'fla' still enforces fla / aborts.
+        with mock.patch.object(deltanet_cuda, "can_use", return_value=True), \
+             mock.patch.object(deltanet_cuda, "_can_use_bf16_tc", return_value=False), \
+             mock.patch.object(crowd_v17, "_v17_fla_compatible_for_device", return_value=False):
+            with self.assertRaises(crowd_v17.errors.CohortKernelAbort):
+                mod(h)
+
 
 @_ON_CUDA
 class CudaZerolangGpuParityTest(unittest.TestCase):

@@ -1,6 +1,7 @@
 """Run the reviewed SENECA package as a separate desktop child. No coordinator configuration."""
 import hashlib
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -15,15 +16,22 @@ import urllib.request
 import zipfile
 
 # The installer and the final fallback always use this client release's pin.
-URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.11/SENECA-Lab.zip"
-DIGEST = "ae78947a644a0cb09e6602fd4832a159c51c7b3aca8905421a04385ea2c689ad"
+URL = "https://github.com/seneca-lm/seneca-lm/releases/download/lab-v1.0.0-beta.4.17/SENECA-Lab.zip"
+DIGEST = "05464960c93d453d73121988de9713c8bfc1f821c414b51fd3176d8ec3b6e1b6"
 MAXIMUM = 8 * 1024**2
-ASYNC = ("pilot", "pilot_direct", "pilot_optimize")
+# Keep device consent scoped to one job. FP32 always uses a single profile.
+PREFERENCES = ("pilot", "pilot_direct", "pilot_optimize")
+FP32_MODES = {
+    f"{mode}_{target}": (mode, target)
+    for mode in ("pilot_direct", "pilot_peer")
+    for target in ("fp32", "mps", "cpu")
+}
+ASYNC = (*PREFERENCES, "pilot_peer", *FP32_MODES)
 MODES = ("speed", *ASYNC, "receipt", "reference")
 EVENTS = ("setup", "download", "transfer", "stage", "progress", "result", "skipped", "submitted", "full_checks", "upload",
           "offer","installing","torch_only","recommended","checks","checks_unavailable","no_runtime",
           "encode_failed",
-          "session", "verification", "finishing", "paused", "enrollment_limit",
+          "session", "verification", "peer_role", "peer_unavailable", "finishing", "paused", "enrollment_limit",
           "incomplete", "saved", "done", "cancelled", "unavailable", "profile_failed", "block_failed", "failed")
 
 
@@ -31,14 +39,14 @@ def preferred_startup():
     try:
         with (Path.home()/".cache"/"crowdgpt-lab"/"startup.txt").open(encoding="ascii") as f:
             mode = f.read(32)
-        if mode in ASYNC:
+        if mode in PREFERENCES:
             return mode
     except (OSError, UnicodeError):
         pass
     return "pilot"
 
 
-def environment(vram_gb=0):
+def environment(vram_gb=0, attention=None):
     """Pass only the local machine configuration needed by Python, CUDA and ROCm."""
     allowed = {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE",
                "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
@@ -46,6 +54,10 @@ def environment(vram_gb=0):
                "ROCM_PATH", "HIP_PATH", "CUDA_PATH", "CUDA_HOME", "VIRTUAL_ENV",
                "CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"}
     env = {k:v for k,v in os.environ.items() if k.upper() in allowed}
+    # Never pass the client's environment or its settings file into the Lab.
+    # The worker probes cuDNN only when explicitly selected on compatible CUDA.
+    if attention == "cudnn":
+        env["SENECA_LAB_ATTN"] = "cudnn"
     if vram_gb:
         limit = float(vram_gb)
         if not math.isfinite(limit) or limit < 0:
@@ -145,6 +157,12 @@ def message(line):
     if not isinstance(data, dict) or data.get("event") not in EVENTS:
         return None
     clean = {"event": data["event"]}
+    if data["event"] in ("progress", "result") and data.get("attention") in (
+            "checking", "cudnn", "efficient", "flash", "math", "mixed", "sdpa", "sdpa_expanded",
+            "sdpa_host", "sdpa_chunkbwd", "chunked", "flash_metal", "mlx_metal", "mx250", "legacy"):
+        clean["attention"] = data["attention"]
+        if data.get("fallback") is True:
+            clean["attentionFallback"] = True
     if data["event"] == "transfer":
         # A snapshot plus update packets can exceed the normal 1e9 metric limit.
         if data.get("phase") not in ("sample", "model", "updates"):
@@ -156,7 +174,7 @@ def message(line):
                 1 <= data["index"] <= data["count"] <= 32):
             return None
         return {k: data[k] for k in ("event", "phase", *fields)}
-    for key in ("speed","reserved","loss","steps","total","lag","weight","failed","pending","space","cosine","ratio","accepted","rejected","delayed","session","eta"):
+    for key in ("speed","reserved","loss","steps","total","lag","weight","failed","pending","space","cosine","ratio","accepted","rejected","delayed","session","eta","matched","disputed"):
         value = data.get(key)
         low, high = (-1,1) if key=="cosine" else (0,1e9)
         if type(value) in (float,int) and math.isfinite(value) and low <= value <= high:
@@ -222,7 +240,7 @@ def terminate(proc):
                 pass
 
 
-def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False):
+def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False, attention=None):
     if (mode not in MODES or type(minutes) is not int or not 1 <= minutes <= 1440
             or type(repeat) is not bool or (repeat and mode not in ASYNC)):
         raise ValueError("Invalid lab request")
@@ -247,7 +265,7 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False):
             check()
             entry = package(Path(tmp),cache,check,notify)
             check()
-            if mode in ASYNC:
+            if mode in PREFERENCES:
                 # Only the startup profile persists. No enrollment or restart permissions.
                 try:
                     choice = Path(tmp)/"startup.txt"
@@ -257,10 +275,16 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False):
                     pass
             setup = "ask" if replies is not None and mode!="receipt" else "existing"
             bridge = Path(__file__).with_name("lab_desktop.py").resolve()
+            job, target = FP32_MODES.get(mode, (mode, None))
             cmd = [sys.executable, "-I", "-B", "-u", "-X", "utf8", str(bridge), str(entry),
-                   "--desktop", "pilot_receipt" if mode == "receipt" else mode,
+                   "--desktop", "pilot_receipt" if job == "receipt" else job,
                    setup, "repeat-v1" if repeat else "consent-v1"]
-            with subprocess.Popen(cmd,cwd=entry.parent,env=environment(vram_gb),stdin=subprocess.PIPE,
+            if target:
+                cmd.append(target)
+            env = environment(0 if target == "cpu" else vram_gb, None if target else attention)
+            if target in ("cpu", "mps"):
+                env.update(CUDA_VISIBLE_DEVICES="", HIP_VISIBLE_DEVICES="", ROCR_VISIBLE_DEVICES="")
+            with subprocess.Popen(cmd,cwd=entry.parent,env=env,stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                                   start_new_session=os.name!="nt",
                                   creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
@@ -305,7 +329,14 @@ def run(mode, minutes, cancel, notify, vram_gb=0, replies=None, repeat=False):
                     terminate(proc)
                     reader.join(timeout=3)
                 check()
-                if last and last[0] in ("unavailable","incomplete","cancelled","no_runtime","profile_failed","block_failed","enrollment_limit"):
+                if proc.returncode and (not last or last[0] not in (
+                        "cancelled","enrollment_limit","unavailable","peer_unavailable")):
+                    # The child may print local paths or tokens. Keep only the
+                    # exit code and the allowlisted event in the client log.
+                    logging.getLogger(__name__).warning(
+                        "SENECA Lab exited with code %s (last event %s)",
+                        proc.returncode, last[0] if last else "none")
+                if last and last[0] in ("unavailable","peer_unavailable","incomplete","cancelled","no_runtime","profile_failed","block_failed","enrollment_limit"):
                     return last[0]
                 if proc.returncode==0 and last and last[0] in ("done","saved","paused"):
                     return last[0]

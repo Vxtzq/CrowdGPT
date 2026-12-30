@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import queue
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -377,6 +379,29 @@ class BurnBackendTest(unittest.TestCase):
         self.assertEqual(len(stop_calls), 1)
         logs = [data for ev, data in events if ev == "log"]
         self.assertTrue(any("Stopping Burn at the next safe step" in m for m in logs))
+
+    def test_engine_output_is_read_as_utf8_whatever_the_system_encoding_is(self):
+        # The engines write UTF-8. A Chinese Windows would decode their output as cp936, which has no
+        # such sequence as the "…," of the first line, and the reader died there.
+        line = "Training on RTX 3060 (BURN-CUDA), device id 1a2b3c4d…, coordinator http://localhost"
+        code = f"import sys; sys.stdout.buffer.write({(line + chr(10)).encode('utf-8')!r} + b'bad \\xff byte\\n')"
+        real_popen = subprocess.Popen
+
+        def popen_on_chinese_windows(_cmd, **kwargs):
+            kwargs.setdefault("encoding", "cp936")
+            return real_popen([sys.executable, "-c", code], **kwargs)
+
+        events = []
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(burn_backend, "find_burn_bin", return_value="/bin/burn"), \
+             mock.patch.object(burn_backend.storage, "CHECKPOINT_DIR", Path(tmp)), \
+             mock.patch.object(burn_backend.subprocess, "Popen", side_effect=popen_on_chinese_windows):
+            rc = burn_backend.run_session("burn-cuda", server="http://localhost", anon=True, stop_event=None,
+                                          emit=lambda ev, data: events.append((ev, data)))
+        self.assertEqual(rc, 0)
+        logs = [data for ev, data in events if ev == "log"]
+        self.assertIn(line, logs)
+        self.assertIn("bad \ufffd byte", logs)      # a stray byte is replaced, it does not end the session
 
 
 if __name__ == "__main__":

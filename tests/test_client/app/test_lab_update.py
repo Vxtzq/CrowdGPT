@@ -1,4 +1,5 @@
 """SENECA trust, offline fallback, interruption and bridge checks with throwaway keys."""
+import base64
 import hashlib
 import io
 import json
@@ -35,13 +36,21 @@ DATA_URL = FOLDER = {name!r}
     return data.getvalue()
 
 
-def descriptor(data, version="4.12", seed=signing.SEED, **extra):
+def descriptor(data, version="9.12", seed=signing.SEED, **extra):
     now = int(time.time())
     fields = dict(channel=update.CHANNEL, version=version, size=len(data),
                   issued=now - 10, expires=now + 3600, sha256=hashlib.sha256(data).hexdigest())
     fields.update(extra)
     signature = signing.sign(seed, update.message(fields))
     return json.dumps({"signed": fields, "signature": signature}).encode()
+
+
+class LabKeyScope(unittest.TestCase):
+    def test_lab_key_is_separate_from_client_release_keys(self):
+        public = base64.b64decode(update.LAB_PUBKEY, validate=True)
+        self.assertEqual(len(public), 32)
+        self.assertNotIn(update.LAB_PUBKEY, client.UPDATE_PUBKEYS)
+        self.assertNotIn(update.LAB_PUBKEY, client.UPDATE_PUBKEY_EXPIRES)
 
 
 class SignedLab(unittest.TestCase):
@@ -69,7 +78,7 @@ class SignedLab(unittest.TestCase):
         reply.geturl = lambda: url
         return reply
 
-    def serve(self, version="4.12", data=None, **extra):
+    def serve(self, version="9.12", data=None, **extra):
         data = data or self.data
         self.remote = {update.FEED: descriptor(data, version, **extra), update.RELEASE.format(version): data}
 
@@ -80,57 +89,92 @@ class SignedLab(unittest.TestCase):
         self.assertTrue(entry.is_file())
         return entry.read_bytes()
 
+    def test_cached_update_becomes_the_new_pin(self):
+        self.serve()
+        self.choose("9.12")
+        self.remote.clear()
+        with mock.patch.object(update, "PIN", "9.12"):
+            # A different cached ZIP with the same version cannot replace the pin.
+            self.assertIn(b"'pin'", self.choose("9.12", True))
+            with mock.patch.object(runner, "DIGEST", hashlib.sha256(self.data).hexdigest()):
+                self.assertIn(b"'test'", self.choose("9.12", True))
+
+    def test_lab_signer_can_upgrade_the_lab_only(self):
+        delegated = signing.public_key(signing.OTHER_SEED)
+        self.serve(seed=signing.OTHER_SEED)
+        with mock.patch.object(update, "LAB_PUBKEY", delegated):
+            self.assertIn(b"'test'", self.choose("9.12"))
+            release = signing.manifest_bytes(client, "9.12", {})
+            signature = signing.sign(signing.OTHER_SEED, release)
+            self.assertFalse(client._verify_manifest(release, signature))
+            self.assertEqual(client.UPDATE_PUBKEYS, (signing.PUBLIC_KEY,))
+        # A client release removing the delegation invalidates existing cached kits too.
+        self.remote.clear()
+        self.assertIn(b"'pin'", self.choose(update.PIN, True))
+
+    def test_temporary_signer_is_excluded_even_before_expiry(self):
+        temporary = signing.public_key(signing.OTHER_SEED)
+        with mock.patch.object(client, "UPDATE_PUBKEYS", (signing.PUBLIC_KEY, temporary)), \
+                mock.patch.object(client, "UPDATE_PUBKEY_EXPIRES", {temporary: None}):
+            self.assertNotIn(temporary, update.trusted_keys())
+            self.serve(seed=signing.OTHER_SEED)
+            self.choose(update.PIN, True)
+            with mock.patch.object(update, "LAB_PUBKEY", temporary):
+                self.assertEqual(update.trusted_keys(), (signing.PUBLIC_KEY,))
+        with mock.patch.object(client, "UPDATE_PUBKEYS", ()):
+            self.assertEqual(update.trusted_keys(), ())
+
     def test_signed_upgrade_then_offline_and_reuse(self):
         self.serve()
-        first = self.choose("4.12")
+        first = self.choose("9.12")
         self.assertIn(b"'test'", first)
         self.assertEqual(self.http.call_count, 2)
-        self.assertEqual(self.choose("4.12"), first)
+        self.assertEqual(self.choose("9.12"), first)
         self.assertEqual(self.http.call_count, 3)
         self.remote.clear()
         with mock.patch.object(update.time, "time", return_value=time.time() + 100000):
-            self.assertEqual(self.choose("4.12", True), first)
+            self.assertEqual(self.choose("9.12", True), first)
         with mock.patch.object(client, "UPDATE_PUBKEYS", (signing.public_key(signing.OTHER_SEED),)):
-            self.assertIn(b"'pin'", self.choose("4.11", True))
+            self.assertIn(b"'pin'", self.choose(update.PIN, True))
 
     def test_expired_future_wrong_protocol_invalid_and_unsigned(self):
         now = int(time.time())
         for fields in (dict(expires=now - 1), dict(issued=now + 500), dict(expires=now + 99*86400),
                        dict(size=True), dict(size=update.MAX_PACKAGE + 1), dict(channel="other"),
-                       dict(version="4.9"), dict(version="4.11"), dict(version="4.011"),
-                       dict(version="../4.12"), dict(seed=signing.OTHER_SEED),
+                       dict(version="4.9"), dict(version=update.PIN), dict(version="4.011"),
+                       dict(version="../9.12"), dict(seed=signing.OTHER_SEED),
                        dict(url="https://example.invalid/")):
             with self.subTest(fields=fields):
                 self.serve(**fields)
-                self.choose("4.11", True)
-        for raw in (b"{}", b"x"*4097, descriptor(self.data).replace(b"4.12", b"4.13")):
+                self.choose(update.PIN, True)
+        for raw in (b"{}", b"x"*4097, descriptor(self.data).replace(b"9.12", b"9.13")):
             self.remote[update.FEED] = raw
-            self.choose("4.11", True)
+            self.choose(update.PIN, True)
         self.assertTrue(all(c.args == (update.FEED,) for c in self.http.call_args_list))
 
     def test_rollback_and_replaced_version(self):
-        self.serve("4.20")
-        first = self.choose("4.20")
-        for version in ("4.12", "4.20"):
+        self.serve("9.20")
+        first = self.choose("9.20")
+        for version in ("9.12", "9.20"):
             self.serve(version, kit("changed"))
-            self.assertEqual(self.choose("4.20", True), first)
+            self.assertEqual(self.choose("9.20", True), first)
         self.assertEqual(self.http.call_count, 4)
 
     def test_failed_upgrade_does_not_replace_working_copy(self):
         self.serve()
-        first = self.choose("4.12")
+        first = self.choose("9.12")
         for corrupt in (self.data[:-1], self.data + b"X", b"!" + self.data[1:]):
-            self.serve("4.13")
-            self.remote[update.RELEASE.format("4.13")] = corrupt
-            self.assertEqual(self.choose("4.12", True), first)
+            self.serve("9.13")
+            self.remote[update.RELEASE.format("9.13")] = corrupt
+            self.assertEqual(self.choose("9.12", True), first)
         for bad in (b"not a zip", kit("bad", broken=True)):
-            self.serve("4.13", bad)
-            self.assertEqual(self.choose("4.12", True), first)
+            self.serve("9.13", bad)
+            self.assertEqual(self.choose("9.12", True), first)
         self.remote.clear()
-        self.assertEqual(self.choose("4.12", True), first)
+        self.assertEqual(self.choose("9.12", True), first)
 
     def test_previous_cache_and_repair(self):
-        for version in ("4.12", "4.13", "4.14"):
+        for version in ("9.12", "9.13", "9.14"):
             self.serve(version, kit(version))
             self.choose(version)
         db = sqlite3.connect(self.root / "desktop-v1.sqlite3")
@@ -140,41 +184,41 @@ class SignedLab(unittest.TestCase):
             db.execute("UPDATE kits SET payload=? WHERE number=(SELECT MAX(number) FROM kits)", (self.pin,))
         online = self.remote
         self.remote = {}
-        self.assertIn(b"'4.13'", self.choose("4.13", True))
+        self.assertIn(b"'9.13'", self.choose("9.13", True))
         self.remote = online
-        self.assertIn(b"'4.14'", self.choose("4.14"))
+        self.assertIn(b"'9.14'", self.choose("9.14"))
 
     def test_cached_manifest_rechecked_and_invalid_pin_never_runs(self):
         self.serve()
-        self.choose("4.12")
+        self.choose("9.12")
         db = sqlite3.connect(self.root / "desktop-v1.sqlite3")
         self.addCleanup(db.close)
         with db:
             db.execute("UPDATE kits SET descriptor=?", (descriptor(self.data, seed=signing.OTHER_SEED),))
         self.remote.clear()
-        self.choose("4.11", True)
+        self.choose(update.PIN, True)
         (self.root / (runner.DIGEST + ".zip")).write_bytes(self.data)
         self.remote[runner.URL] = self.data
         with self.assertRaises(ValueError):
-            self.choose("4.11", True)
+            self.choose(update.PIN, True)
 
     def test_cancel_during_probe_and_fetch(self):
         self.serve()
         with mock.patch.object(runner, "_probe", side_effect=InterruptedError):
             with self.assertRaises(InterruptedError):
-                self.choose("4.12")
+                self.choose("9.12")
         with self.assertRaises(InterruptedError):
-            self.choose("4.12", check=mock.Mock(side_effect=InterruptedError))
+            self.choose("9.12", check=mock.Mock(side_effect=InterruptedError))
         self.assertFalse(self.events)
         self.remote.clear()
-        self.choose("4.11", True)
+        self.choose(update.PIN, True)
 
     def test_installer_only_caches_pin_and_disabled_channel_never_fetches(self):
         self.serve()
         with mock.patch.object(runner, "_probe") as probe:
             runner.package(self.root, self.root, lambda: None)
             with mock.patch.object(client, "UPDATE_PUBKEY_EXPIRES", {signing.PUBLIC_KEY: None}):
-                self.choose("4.11")
+                self.choose(update.PIN)
             probe.assert_not_called()
         self.http.assert_not_called()
 
