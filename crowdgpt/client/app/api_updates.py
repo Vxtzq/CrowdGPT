@@ -26,8 +26,9 @@ class UpdateActions:
         if saved != "off" and not (self.thread is not None and self.thread.is_alive()):
             threading.Thread(target=lambda: self._check_updates_between_rounds(), daemon=True, name="update-check").start()
 
-    def update_now(self):
-        """'Update now' from the notice: idle -> install and restart; training -> install at the end of the round."""
+    def update_now(self, version=None):
+        """'Update now' from the notice: idle -> install and restart; training -> install at the end of the round.
+        `version` is the one the notice showed. Only that version installs at the end of the round."""
         if self.no_update:
             return
         if getattr(self, "_lab", None) and self._lab.busy():
@@ -35,7 +36,7 @@ class UpdateActions:
             return
         training = self.thread is not None and self.thread.is_alive()
         if training:
-            update_policy._UPDATE_APPROVED.set()
+            update_policy._approve_update(version)
             self.emit('log', "Update approved: it installs when the current round ends."); return
         if update_policy._REPAIR_RUNNING.locked():
             self.emit('log', "Update refused: a repair is running."); return
@@ -48,7 +49,7 @@ class UpdateActions:
                     self.emit('log', "Update refused: a repair is running.")
                     return
                 if self.thread is not None and self.thread.is_alive():
-                    update_policy._UPDATE_APPROVED.set()
+                    update_policy._approve_update(version)
                     self.emit('log', "Update approved: it installs when the current round ends.")
                     return
                 if launcher.check_for_update():

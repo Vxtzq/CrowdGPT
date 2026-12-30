@@ -1,0 +1,1 @@
+With the update policy on "ask", pressing "Update now" during a round now installs only the version the notice showed, and a failed install asks again instead of installing later releases unasked. CROWDGPT_ROCM_AUTOUPDATE=0 on ROCm now also keeps client.py from replacing itself when the package fails to load.

@@ -1470,7 +1470,7 @@ document.querySelectorAll('#upd-choices .upd-opt').forEach(button=>button.addEve
 }));
 document.getElementById('upd-close').addEventListener('click',updHidePolicy);
 document.getElementById('upd-now').addEventListener('click',async()=>{
-    try { await invokeApi('update_now'); }
+    try { await invokeApi('update_now', _updAvail&&_updAvail.version); }
     catch(error) { showActionError('update_now',error); }
     finally { document.getElementById('upd-avail').classList.remove('show'); }
 });
