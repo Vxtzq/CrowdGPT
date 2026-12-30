@@ -105,6 +105,15 @@ class BrokenPackage(unittest.TestCase):
         self.fix(); self.untouched(); self.assertEqual(self.asked, ["manifest"]); client._restart_self.assert_not_called()
         self.assertIn("could not be read", self.said[-1])
 
+    def test_an_invalid_signature_says_why_no_fix_was_applied(self):
+        refusal = "the signature of the release manifest does not verify with the keys in client.py"
+        with mock.patch.object(client, "_fetch_remote_version",
+                               lambda: client._Release((None, None, None), refusal=refusal)):
+            self.fix()
+        self.untouched(); client._restart_self.assert_not_called()
+        self.assertIn("could not be read", self.said[-1])
+        self.assertIn(refusal, self.said[-1])
+
     def test_a_release_that_cannot_be_downloaded_or_applied_leaves_the_error(self):
         with mock.patch.object(client, "_download_new_client", return_value=None):
             self.fix()

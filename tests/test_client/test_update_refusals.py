@@ -56,6 +56,10 @@ class ReadingTheManifest(_Case):
     def test_a_bad_signature_is_refused(self):
         with self._read(sig="badsignature"):
             self.assertRefused(client._fetch_remote_version, "signature")
+        with self._read(sig="badsignature"), self.assertLogs("client", level="WARNING"):
+            rel = client._fetch_remote_version()
+        self.assertEqual(rel, (None, None, None))
+        self.assertIn("signature", getattr(rel, "refusal", ""))
 
     def test_a_manifest_without_valid_hashes_is_refused(self):
         body = b"99.0\nsha256_clientpy: nothex\n"

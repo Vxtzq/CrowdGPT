@@ -4,6 +4,88 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.68 - 2026-12-29
+
+### Changed
+- Updated the opt-in CrowdGPT v2 Rust engine to `v0.1.7-v17-optin` across all six platforms (including macOS arm64), adding INT8 saved-activation compression and BF16-residual 8-bit GPU AdamW for 8–24 GB GPUs. Added `--gpu` and desktop GPU-selector support for `v2-cuda`, `v2-rocm`, and `v2-vulkan` on multi-GPU hosts (#572).
+- Release 4.68.
+
+## 4.67 - 2026-12-29
+
+### Changed
+- Release 4.67.
+
+### Fixed
+- If the coordinator restarts while a finished task is being uploaded, the client starts the upload again straight away instead of retrying for 15 minutes and losing the task (#567).
+- CrowdGPT v2 (v0.1.6): automatically replace outdated v2 binaries on client updates, move heartbeat polling off the GPU training loop, enable persistent kernel caching, recover activation caching on 16 GB and 32 GB GPUs, and report pure next-token cross-entropy loss (#569).
+
+## 4.66 - 2026-12-29
+
+### Changed
+- Release 4.66.
+
+### Fixed
+- CrowdGPT v2 (v0.1.4): use compact 8-bit GPU AdamW on 12-16 GB GPUs to stop periodic optimizer stalls and CPU spikes (with safer 8 GB VRAM budgeting), prune old Hugging Face weight blobs cleanly across multi-GPU setups, and wire live model previews plus task events into the dashboard predictions panel and activity timeline (#564).
+
+## 4.65 - 2026-12-28
+
+### Changed
+- Release 4.65.
+
+### Fixed
+- When a release signature is refused during an update, the update screen, terminal output, and repair commands now explain the signature failure instead of reporting a network error. If retries run out, the client advises downloading the latest CrowdGPT release rather than saying nothing needs to be repaired (#556).
+- Updated the opt-in CrowdGPT v2 Rust engine to `v0.1.2-v17-optin`, fixing HTTP 400 submission refusals on `SPK2` coordinators by negotiating `SPK3` from `controlCodec`, and added verified native Linux AMD ROCm BF16 (`v2-rocm`) downloads and dependency checks (#561).
+
+## 4.64 - 2026-12-28
+
+### New
+- Added an opt-in experimental CrowdGPT v2 pure-Rust engine for Crowd-v1.7 in Settings (or via `--backend v2-cuda`, `v2-vulkan`, `v2-metal` or `v2-rocm`) with SHA-256 verified downloads, automatic venv CUDA/cuDNN 9 detection, a dependency checker in Settings and `--doctor`, and `embproj1`/`SPK3` parity for unified pools. It stays off by default (#559).
+
+### Changed
+- Release 4.64.
+
+## 4.63 - 2026-12-27
+
+### Changed
+- Release 4.63.
+
+### Fixed
+- SENECA Lab explains why a GPU check failed and suggests what to try next. It also shows when Async reuses a saved FP32 Adam setting in system memory (#555).
+
+## 4.62 - 2026-12-27
+
+### New
+- You can now run SENECA Lab Async training and peer checks in FP32 on compatible older GPUs, Apple Silicon or a CPU. Choose the device in the desktop app or the authenticated Web UI. GPU BF16 remains the default (#554).
+
+### Changed
+- Release 4.62.
+
+## 4.61 - 2026-12-27
+
+### New
+- SENECA Lab now offers optional peer cross-checks in Async on desktop and in the signed-in web interface. You can see when your GPU checks another block and whether the results agree. The client also accepts Lab updates signed with SENECA's dedicated key. This key can authorise executable Lab packages only (#553).
+
+### Changed
+- Release 4.61.
+
+## 4.60 - 2026-12-27
+
+### New
+- Added opt-in runtime-compiled CUDA/PTX kernels for Crowd-v1.7 on NVIDIA GPUs (compute capability 6.0+), gated behind CROWDGPT_CUDA_KERNELS=1 and a Settings → Training toggle, with calibrated checkpoint planning and 600-step SPK3 cross-check verification (#545).
+- SENECA Lab 4.13 honors the cuDNN setting, shows the attention kernel during tests and hides extra Python windows on Windows. Async downloads use parallel transfers, a verified local cache and a private Hugging Face mirror (#548).
+
+### Changed
+- Release 4.60.
+
+### Fixed
+- Chunked attention now scales scores by the input head dimension and chunked cross-entropy uses the active vocabulary size instead of v1.6 constants, preventing silent divergence or shape errors on models with different dimensions (#534).
+- Fixed MOSAIC head recalibration learning rate, device placement, and local head preservation across slices, honoured the configured chunk size for multi-token prediction loss, and stopped paradigm cross-entropy from dropping the final token in each sequence (#535).
+- Isolated overview dashboard endpoint failures so a slow or failing coordinator request no longer blocks the remaining metrics or skips backoff, and indexed local journal lookups to keep dashboard snapshots fast over long histories (#536).
+- Streamed large weight tensors in 16 MB slices during sparse delta encoding, cutting the temporary host-RAM spike while keeping uploaded deltas bit-identical (#537).
+- On Linux with Wayland, the window now fills the space the desktop gives it. On tiling desktops such as Hyprland the dashboard used to stay at 1040x800 in a corner of a bigger, empty window (#543).
+- Pre-Ampere NVIDIA GPUs (compute capability below 8.0, including Pascal and Turing) now default to FP32 instead of software-emulated BF16, avoiding math-SDPA out-of-memory errors and slower emulated DeltaNet kernels (#544).
+- The installer no longer offers Flash on systems without a published Rust trainer, so Windows installs stop failing with a 404, and Full stays available on PCs that have an NVIDIA card next to an integrated Radeon (#547).
+
 ## 4.59 - 2026-12-26
 
 ### New

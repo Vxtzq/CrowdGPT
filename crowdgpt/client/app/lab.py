@@ -7,6 +7,7 @@ import secrets
 from crowdgpt.client.app import lab_runner, update_policy
 from crowdgpt.client.transfer import upload
 from crowdgpt.client.device import burn_backend
+from crowdgpt.client.core import training_opts
 
 
 class Lab:
@@ -172,7 +173,7 @@ class Lab:
                 torch.cuda.empty_cache()
             result = lab_runner.run(mode,minutes,self.cancel,self.publish,
                                     vram_gb=getattr(self.api, "vram_gb", 0),replies=self.replies,
-                                    repeat=self.repeat)
+                                    repeat=self.repeat,attention=training_opts.effective_attn())
         except Exception:
             result = "failed"
         finally:

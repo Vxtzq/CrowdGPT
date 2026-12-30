@@ -55,13 +55,13 @@ struct Params { M: u32, N: u32, K: u32, ta: u32, tb: u32, accum: u32 };
 @group(0) @binding(1) var<storage, read> a: array<f32>;
 @group(0) @binding(2) var<storage, read> b: array<f32>;
 @group(0) @binding(3) var<storage, read_write> out: array<f32>;
-var<workgroup> tileA: array<vec4<f32>, 256>;
-var<workgroup> tileB: array<vec4<f32>, 256>;
+var<workgroup> tileA: array<f32, 1024>;
+var<workgroup> tileB: array<f32, 1024>;
 fn setTileA(k: u32, r: u32, val: f32) {
-  tileA[k * 16u + (r >> 2u)][r & 3u] = val;
+  tileA[k * 64u + r] = val;
 }
 fn setTileB(k: u32, c: u32, val: f32) {
-  tileB[k * 16u + (c >> 2u)][c & 3u] = val;
+  tileB[k * 64u + c] = val;
 }
 @compute @workgroup_size(16, 16)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
@@ -100,10 +100,10 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) lid:
     }
     workgroupBarrier();
     for (var kk = 0u; kk < 16u; kk = kk + 1u) {
-      let xv = tileA[kk * 16u + ty];
-      let yv = tileB[kk * 16u + tx];
-      let x0 = xv.x; let x1 = xv.y; let x2 = xv.z; let x3 = xv.w;
-      let y0 = yv.x; let y1 = yv.y; let y2 = yv.z; let y3 = yv.w;
+      let aBase = kk * 64u + ty * 4u;
+      let bBase = kk * 64u + tx * 4u;
+      let x0 = tileA[aBase]; let x1 = tileA[aBase + 1u]; let x2 = tileA[aBase + 2u]; let x3 = tileA[aBase + 3u];
+      let y0 = tileB[bBase]; let y1 = tileB[bBase + 1u]; let y2 = tileB[bBase + 2u]; let y3 = tileB[bBase + 3u];
       a00 = a00 + x0 * y0; a01 = a01 + x0 * y1; a02 = a02 + x0 * y2; a03 = a03 + x0 * y3;
       a10 = a10 + x1 * y0; a11 = a11 + x1 * y1; a12 = a12 + x1 * y2; a13 = a13 + x1 * y3;
       a20 = a20 + x2 * y0; a21 = a21 + x2 * y1; a22 = a22 + x2 * y2; a23 = a23 + x2 * y3;
@@ -136,18 +136,18 @@ struct Params { M: u32, N: u32, K: u32, ta: u32, tb: u32, pad: u32 };
 @group(0) @binding(1) var<storage, read> a: array<f32>;
 @group(0) @binding(2) var<storage, read> b_words: array<u32>;
 @group(0) @binding(3) var<storage, read_write> out: array<f32>;
-var<workgroup> tileA: array<vec4<f32>, 256>;
-var<workgroup> tileB: array<vec4<f32>, 256>;
+var<workgroup> tileA: array<f32, 1024>;
+var<workgroup> tileB: array<f32, 1024>;
 fn bf16_at(idx: u32) -> f32 {
   let word = b_words[idx >> 1u];
   let bits = select(word & 0xFFFF0000u, word << 16u, (idx & 1u) == 0u);
   return bitcast<f32>(bits);
 }
 fn setTileA(k: u32, r: u32, val: f32) {
-  tileA[k * 16u + (r >> 2u)][r & 3u] = val;
+  tileA[k * 64u + r] = val;
 }
 fn setTileB(k: u32, c: u32, val: f32) {
-  tileB[k * 16u + (c >> 2u)][c & 3u] = val;
+  tileB[k * 64u + c] = val;
 }
 @compute @workgroup_size(16, 16)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
@@ -186,10 +186,10 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) lid:
     }
     workgroupBarrier();
     for (var kk = 0u; kk < 16u; kk = kk + 1u) {
-      let xv = tileA[kk * 16u + ty];
-      let yv = tileB[kk * 16u + tx];
-      let x0 = xv.x; let x1 = xv.y; let x2 = xv.z; let x3 = xv.w;
-      let y0 = yv.x; let y1 = yv.y; let y2 = yv.z; let y3 = yv.w;
+      let aBase = kk * 64u + ty * 4u;
+      let bBase = kk * 64u + tx * 4u;
+      let x0 = tileA[aBase]; let x1 = tileA[aBase + 1u]; let x2 = tileA[aBase + 2u]; let x3 = tileA[aBase + 3u];
+      let y0 = tileB[bBase]; let y1 = tileB[bBase + 1u]; let y2 = tileB[bBase + 2u]; let y3 = tileB[bBase + 3u];
       a00 = a00 + x0 * y0; a01 = a01 + x0 * y1; a02 = a02 + x0 * y2; a03 = a03 + x0 * y3;
       a10 = a10 + x1 * y0; a11 = a11 + x1 * y1; a12 = a12 + x1 * y2; a13 = a13 + x1 * y3;
       a20 = a20 + x2 * y0; a21 = a21 + x2 * y1; a22 = a22 + x2 * y2; a23 = a23 + x2 * y3;
@@ -644,18 +644,18 @@ struct Params { M: u32, N: u32, K: u32, ta: u32, pad: u32, pad2: u32 };
 @group(0) @binding(1) var<storage, read> a: array<f32>;
 @group(0) @binding(2) var<storage, read> b_words: array<u32>;
 @group(0) @binding(3) var<storage, read_write> out: array<f32>;
-var<workgroup> tileA: array<vec4<f32>, 256>;
-var<workgroup> tileB: array<vec4<f32>, 256>;
+var<workgroup> tileA: array<f32, 1024>;
+var<workgroup> tileB: array<f32, 1024>;
 fn bf16_at(idx: u32) -> f32 {
   let word = b_words[idx >> 1u];
   let bits = select(word & 0xFFFF0000u, word << 16u, (idx & 1u) == 0u);
   return bitcast<f32>(bits);
 }
 fn setTileA(k: u32, r: u32, val: f32) {
-  tileA[k * 16u + (r >> 2u)][r & 3u] = val;
+  tileA[k * 64u + r] = val;
 }
 fn setTileB(k: u32, c: u32, val: f32) {
-  tileB[k * 16u + (c >> 2u)][c & 3u] = val;
+  tileB[k * 64u + c] = val;
 }
 @compute @workgroup_size(16, 16)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
@@ -693,10 +693,10 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) lid:
     }
     workgroupBarrier();
     for (var kk = 0u; kk < 16u; kk = kk + 1u) {
-      let xv = tileA[kk * 16u + ty];
-      let yv = tileB[kk * 16u + tx];
-      let x0 = xv.x; let x1 = xv.y; let x2 = xv.z; let x3 = xv.w;
-      let y0 = yv.x; let y1 = yv.y; let y2 = yv.z; let y3 = yv.w;
+      let aBase = kk * 64u + ty * 4u;
+      let bBase = kk * 64u + tx * 4u;
+      let x0 = tileA[aBase]; let x1 = tileA[aBase + 1u]; let x2 = tileA[aBase + 2u]; let x3 = tileA[aBase + 3u];
+      let y0 = tileB[bBase]; let y1 = tileB[bBase + 1u]; let y2 = tileB[bBase + 2u]; let y3 = tileB[bBase + 3u];
       a00 = a00 + x0 * y0; a01 = a01 + x0 * y1; a02 = a02 + x0 * y2; a03 = a03 + x0 * y3;
       a10 = a10 + x1 * y0; a11 = a11 + x1 * y1; a12 = a12 + x1 * y2; a13 = a13 + x1 * y3;
       a20 = a20 + x2 * y0; a21 = a21 + x2 * y1; a22 = a22 + x2 * y2; a23 = a23 + x2 * y3;

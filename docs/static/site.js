@@ -29,9 +29,49 @@ for (const b of $$('.copy')) b.onclick = async () => {
 const ua = navigator.userAgent, own = /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'macOS' : 'Linux'
 for (const t of $$('[data-tabs]')) {
   const tabs = $$('[role=tab]', t), pick = (b, focus) => { for (const x of tabs) { const on = x === b; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; document.getElementById(x.getAttribute('aria-controls')).hidden = !on } if (focus) b.focus() }
-  for (const [i, b] of tabs.entries()) { b.onclick = () => { pick(b); store.set('system', b.dataset.name) }; b.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); pick(tabs[(i + d + tabs.length) % tabs.length], true) } } }
+  for (const [i, b] of tabs.entries()) { b.onclick = () => { pick(b); store.set('system', b.dataset.name); dispatchEvent(new CustomEvent('systemchange', { detail: b.dataset.name })) }; b.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); pick(tabs[(i + d + tabs.length) % tabs.length], true) } } }
   const want = [store.get('system'), own].map(n => tabs.find(b => b.dataset.name === n)).find(Boolean); if (want) pick(want)
 }
+
+// ---- easy install: one button for the detected system, every installer behind a checkbox
+{ const easy = $('[data-easy]'); if (easy) {
+  const files = { win: 'https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-windows-x86_64.exe', linux: 'https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-linux-x86_64', macArm: 'https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-aarch64.dmg', macX86: 'https://github.com/Vxtzq/CrowdGPT/releases/download/CrowdGPT-app/CrowdGPT-Installer-darwin-x86_64.dmg' }, names = { win: 'Windows (64-bit)', linux: 'Linux (x86_64)', macArm: 'macOS (Apple Silicon)', macX86: 'macOS (Intel)' }
+  const primary = $('[data-easy-download]', easy), system = $('[data-easy-system]', easy), panel = $('[data-easy-all]', easy), toggle = $('[data-easy-toggle]', easy)
+  const pick = key => { if (!files[key]) return false; primary.href = files[key]; $('span', primary).textContent = names[key]; if (system) system.textContent = names[key]; return true }
+  if (toggle && panel) toggle.onchange = () => { panel.hidden = !toggle.checked }
+  const phone = /Android|iPhone|iPad|Mobile/.test(ua)
+  ;(async () => {
+    let key = ''
+    if (!phone) {
+      if (own === 'Windows') key = 'win'
+      else if (own === 'Linux') key = 'linux'
+      else if (own === 'macOS') {
+        let arch = ''
+        try { arch = String((await navigator.userAgentData?.getHighEntropyValues?.(['architecture']))?.architecture || '').toLowerCase() } catch {}
+        key = /x86|amd64/.test(arch) ? 'macX86' : 'macArm'
+      }
+    }
+    if (!key || !pick(key)) { primary.hidden = true; if (toggle) { toggle.checked = true; toggle.disabled = true } if (panel) panel.hidden = false }
+  })()
+}}
+
+// ---- easy install: show a small thank-you notice after any installer download starts
+{ const thanks = $('[data-easy-thanks]'); if (thanks) for (const a of $$('a[href*="/releases/download/CrowdGPT-app/"]')) a.addEventListener('click', () => { thanks.hidden = false }) }
+
+// ---- installation guide: show the steps for the visitor's system
+{ const guide = $('[data-os-guide]'); if (guide) {
+  const panels = $$('[data-os-guide-os]', guide), picks = $$('[data-guide-pick]', guide)
+  const show = name => {
+    for (const p of panels) p.hidden = p.dataset.osGuideOs !== name
+    for (const a of picks) a.toggleAttribute('data-current', a.dataset.guidePick === name)
+  }
+  const saved = store.get('system'); show(['Windows', 'macOS', 'Linux'].includes(saved) ? saved : own)
+  addEventListener('systemchange', e => show(e.detail))
+  for (const a of picks) a.addEventListener('click', () => {
+    const tab = $$('[role=tab]').find(b => b.dataset.name === a.dataset.guidePick)
+    if (tab) tab.click(); else show(a.dataset.guidePick)
+  })
+}}
 
 // ---- does this computer's card work? The browser gives the name; nothing is sent
 const mine = $('#mine'); if (mine) {
@@ -83,7 +123,7 @@ const find = () => {
   for (const [i, { e }] of found.entries()) {
     const near = Math.max(0, e.x.toLowerCase().indexOf(words[0]) - 40), k = near ? e.x.indexOf(' ', near) + 1 : 0, text = (k ? '…' : '') + e.x.slice(k, k + 150).replace(e.x.length > k + 150 ? /\s\S*$/ : /$^/, '').trim() + (e.x.length > k + 150 ? '…' : ''), p = el('p'), re = new RegExp('(' + words.map(w => w.replace(/[^\w]/g, '\\$&')).join('|') + ')', 'gi')
     text.split(re).forEach((s, j) => p.append(j % 2 ? el('mark', { textContent: s }) : s))
-    const [path, hash] = e.u.slice(1).split('#'), a = el('a', { href: UP + path + (path === '' || path.endsWith('/') ? 'index.html' : '') + (hash ? '#' + hash : '') }, el('b', { textContent: e.h || e.t }), el('small', { textContent: e.h ? e.t : e.s }), p)
+    const [path, hash] = e.u.slice(1).split('#'), a = el('a', { href: UP + path + (hash ? '#' + hash : '') }, el('b', { textContent: e.h || e.t }), el('small', { textContent: e.h ? e.t : e.s }), p)
     a.setAttribute('role', 'option'); a.setAttribute('aria-selected', !i); a.onclick = () => dlg.close(); hits.append(a)
   }
   hint.textContent = found.length ? tr('Arrow keys to move, Enter to open.') : tr('Nothing in the docs mentions “{q}”.', { q: q.value.trim() })
@@ -112,42 +152,86 @@ const refresh = async () => {
   }
 }
 
-// ---- tasks finished in each hour: last 24 hours or all time
-const hours = $('#hours'); if (hours) {
-  const pic = hours.appendChild(svg('svg', { role: 'img', tabindex: 0 })), H = 240, T = 14, B = 30, L = 34; let n = [], k = -1, slot = 0, W = 0, Y, from = i => i, range = ($('#hours-range input:checked') || {}).value || 'day'
+// ---- tasks and tokens finished in each hour: last 24 hours or all time
+const hours = $('.chart#hours'); if (hours) {
+  const key = hours.appendChild(el('ul', { className: 'hours-key' })); key.setAttribute('aria-hidden', 'true')
+  const pic = hours.appendChild(svg('svg', { role: 'img', tabindex: 0 })), H = 240, T = 14, B = 30
+  let n = [], tok = [], hasTokens = false, k = -1, slot = 0, W = 0, L = 34, R = 0, Y, Ytok, span = 3600, from = i => i, range = ($('#hours-range input:checked') || {}).value || 'day'
   const hour = t => new Date(t * 1000).toLocaleTimeString(EN ? 'en-GB' : LANG, { hour: '2-digit', minute: '2-digit' })
-  const dayLabel = t => new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short' })
-  const collect = d => {
-    if (range !== 'all') { const a = Array(24).fill(0); for (const p of d.pools) { const h = Math.floor((d.at - p.ts) / 3600); if (h >= 0 && h < 24) a[23 - h]++ } return { n: a, from: i => d.at - (24 - i) * 3600 } }
-    const rs = (d.rounds || []).filter(r => r && r.ts).sort((a, b) => a.ts - b.ts); if (!rs.length) return { n: [], from: i => 0 }
-    const start = rs[0].ts - 3 * 3600, end = d.at, first = Math.floor(start / 86400) * 86400, last = Math.floor((end - 1) / 86400) * 86400, len = Math.max(1, Math.round((last - first) / 86400) + 1), a = Array(len).fill(0), base = first / 86400
-    let prev = start
-    for (const r of rs) { const a0 = Math.max(prev, start), a1 = Math.min(r.ts, end), tasks = Math.max(0, Number(r.deltas) || 0) / 2
-      if (a1 > a0 && tasks) for (let day = Math.floor(a0 / 86400); day <= Math.floor((a1 - 1) / 86400); day++) { const lo = Math.max(a0, day * 86400), hi = Math.min(a1, (day + 1) * 86400), i = day - base; if (i >= 0 && i < len) a[i] += tasks * (hi - lo) / (a1 - a0) }
-      prev = Math.max(prev, r.ts) }
-    return { n: a.map(v => Math.round(v)), from: i => first + i * 86400 }
-  }
+  const dayLabel = t => new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short', timeZone: 'UTC' })
+  const fmtTok = (v, axis = false) => window.CrowdRates.compactTokens(v, num, axis)
   const render = () => {
-    W = hours.clientWidth; if (!W || !D) return
-    const got = collect(D); n = got.n; from = got.from; const N = n.length, most = Math.max(...n, 1), step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find(s => most / s <= 4) || 1000, top = Math.ceil(most / step) * step; slot = N ? (W - L) / N : 0; Y = v => T + (1 - v / top) * (H - T - B)
+    W = hours.clientWidth; if (!W || !D || !window.CrowdRates?.activity) return
+    const got = window.CrowdRates.activity(D.pools, D.rounds, D.at, range)
+    n = got.tasks; tok = got.tokens; hasTokens = got.hasTokens; from = got.from; span = got.span; k = -1
+    const N = n.length, most = Math.max(...n, 1), tokMost = hasTokens ? Math.max(...tok, 0) : 0
+    const scale = window.CrowdRates.dualScale(most, tokMost)
+    const leftLabels = Array.from({ length: scale.rows + 1 }, (_, j) => num(j * scale.taskStep))
+    const rightLabels = hasTokens ? Array.from({ length: scale.rows + 1 }, (_, j) => fmtTok(j * scale.tokenStep, true)) : []
+    L = Math.max(34, Math.ceil(12 + Math.max(...leftLabels.map(s => s.length)) * 8.2))
+    R = hasTokens ? Math.max(46, Math.ceil(12 + Math.max(...rightLabels.map(s => s.length)) * 8.6)) : 0
+    const plotW = Math.max(1, W - L - R); slot = N ? plotW / N : 0
+    Y = v => T + (1 - v / scale.taskTop) * (H - T - B)
+    Ytok = v => T + (1 - v / scale.tokenTop) * (H - T - B)
+    hours.classList.toggle('dual', hasTokens)
+    key.replaceChildren(
+      el('li', {}, el('i', { className: 'k-tasks' }), tr(range === 'all' ? 'Tasks/day' : 'Tasks/hr')),
+      ...(hasTokens ? [el('li', {}, el('i', { className: 'k-tokens' }), tr(range === 'all' ? 'Tokens/day' : 'Tokens/hr'))] : [])
+    )
     pic.setAttribute('viewBox', `0 0 ${W} ${H}`)
-    pic.setAttribute('aria-label', range === 'all'
-      ? tr('Tasks finished each day since the beginning, between {a} and {b} a day. Use the arrow keys to read each day.', { a: num(N ? Math.min(...n) : 0), b: num(most) })
-      : tr('Tasks finished in each of the last 24 hours, between {a} and {b} an hour. Use the arrow keys to read each hour.', { a: num(N ? Math.min(...n) : 0), b: num(most) }))
+    pic.setAttribute('aria-label', hasTokens
+      ? (range === 'all'
+        ? tr('Tasks and tokens finished each day since the beginning, between {a} and {b} tasks and {c} to {d} tokens a day. Use the arrow keys to read each day.', { a: num(N ? Math.min(...n) : 0), b: num(most), c: fmtTok(N ? Math.min(...tok) : 0), d: fmtTok(tokMost) })
+        : tr('Tasks and tokens finished in each of the last 24 hours, between {a} and {b} tasks and {c} to {d} tokens an hour. Use the arrow keys to read each hour.', { a: num(N ? Math.min(...n) : 0), b: num(most), c: fmtTok(N ? Math.min(...tok) : 0), d: fmtTok(tokMost) }))
+      : (range === 'all'
+        ? tr('Tasks finished each day since the beginning, between {a} and {b} a day. Use the arrow keys to read each day.', { a: num(N ? Math.min(...n) : 0), b: num(most) })
+        : tr('Tasks finished in each of the last 24 hours, between {a} and {b} an hour. Use the arrow keys to read each hour.', { a: num(N ? Math.min(...n) : 0), b: num(most) })))
     pic.replaceChildren()
-    for (let v = 0; v <= top; v += step) pic.append(svg('line', { class: 'grid', x1: L, x2: W, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) + 5 }, v))
+    for (let j = 0; j <= scale.rows; j++) {
+      const y = Y(j * scale.taskStep)
+      pic.append(svg('line', { class: 'grid', x1: L, x2: W - R, y1: y, y2: y }), svg('text', { ...(hasTokens ? { class: 'ax-tasks' } : {}), x: L - 8, y: y + 5, 'text-anchor': 'end' }, leftLabels[j]))
+      if (hasTokens) pic.append(svg('text', { class: 'ax-tokens', x: W - R + 8, y: y + 5 }, rightLabels[j]))
+    }
     const w = Math.max(1, Math.min(28, slot - Math.max(2, slot * .28))), r = Math.min(4, w / 2)
     n.forEach((v, i) => { if (!v) return; const x = L + i * slot + (slot - w) / 2, y = Y(v), h = Math.min(r, Y(0) - y); pic.append(svg('path', { class: 'col', d: `M${x.toFixed(1)} ${Y(0)}V${(y + h).toFixed(1)}q0 ${-h} ${r} ${-h}h${(w - 2 * r).toFixed(1)}q${r} 0 ${r} ${h}V${Y(0)}Z`, 'data-i': i })) })
+    if (hasTokens && N) {
+      const cx = i => L + (i + .5) * slot
+      if (N > 1) {
+        const d = tok.map((v, i) => (i ? 'L' : 'M') + cx(i).toFixed(1) + ' ' + Ytok(v).toFixed(1)).join('')
+        pic.append(svg('path', { class: 'tok-halo', d }), svg('path', { class: 'tok-line', d }))
+      }
+      if (N === 1 || slot >= 10) {
+        const dr = slot < 16 ? 2.5 : 3.2
+        tok.forEach((v, i) => pic.append(svg('circle', { class: 'tok-dot', cx: cx(i).toFixed(1), cy: Ytok(v).toFixed(1), r: dr })))
+      }
+    }
     if (range === 'all') {
       const ticks = [...new Set([0, Math.floor((N - 1) / 3), Math.floor(2 * (N - 1) / 3), N - 1])].filter(i => i >= 0)
-      for (const i of ticks) pic.append(svg('text', { x: L + (i + .5) * slot, y: H - 8, 'text-anchor': i === 0 ? 'start' : i === N - 1 ? 'end' : 'middle' }, dayLabel(from(i))))
+      for (const i of ticks) pic.append(svg('text', { x: L + (i + .5) * slot, y: H - 8, 'text-anchor': N === 1 ? 'middle' : i === 0 ? 'start' : i === N - 1 ? 'end' : 'middle' }, dayLabel(from(i))))
     } else {
-      for (const h of W < 600 ? [24, 12] : [24, 18, 12, 6]) pic.append(svg('text', { x: L + (24 - h) * slot, y: H - 8 }, tr('{n} hours ago', { n: h })))
-      pic.append(svg('text', { x: W, y: H - 8, 'text-anchor': 'end' }, tr('Now')))
+      for (const h of plotW < 520 ? [24, 12] : [24, 18, 12, 6]) pic.append(svg('text', { x: L + (24 - h) * slot, y: H - 8 }, tr('{n} hours ago', { n: h })))
+      pic.append(svg('text', { x: W - R, y: H - 8, 'text-anchor': 'end' }, tr('Now')))
     }
   }
-  const at = (i, x, y) => { for (const c of $$('.col.on', pic)) c.classList.remove('on'); k = i; if (i < 0 || i >= n.length) return hideTip(); $(`[data-i="${i}"]`, pic)?.classList.add('on'); const b = pic.getBoundingClientRect(), t = from(i), label = range === 'all' ? dayLabel : hour, span = range === 'all' ? 86400 : 3600; showTip(x ?? b.left + L + (i + .5) * slot, y ?? b.top + Y(n[i]), n[i] === 1 ? tr('1 task') : tr('{n} tasks', { n: num(n[i]) }), tr('From {a} to {b}', { a: label(t), b: label(t + span) })) }
-  pic.onpointermove = e => { if (!D || !slot) return; const i = Math.floor((e.clientX - pic.getBoundingClientRect().left - L) / slot); at(i >= 0 && i < n.length ? i : -1, e.clientX, e.clientY) }
+  const at = (i, x, y) => {
+    for (const c of $$('.col.on', pic)) c.classList.remove('on')
+    for (const c of $$('.tok-here', pic)) c.remove()
+    k = i; if (i < 0 || i >= n.length) return hideTip()
+    $(`[data-i="${i}"]`, pic)?.classList.add('on')
+    const cx = L + (i + .5) * slot
+    if (hasTokens) pic.append(svg('circle', { class: 'tok-here', cx: cx.toFixed(1), cy: Ytok(tok[i]).toFixed(1), r: 5.5 }))
+    const b = pic.getBoundingClientRect(), t = from(i), label = range === 'all' ? dayLabel : hour
+    const head = hasTokens
+      ? (range === 'all'
+        ? (n[i] === 1 ? tr('1 task/day') : tr('{n} tasks/day', { n: num(n[i]) }))
+        : (n[i] === 1 ? tr('1 task/hr') : tr('{n} tasks/hr', { n: num(n[i]) })))
+      : (n[i] === 1 ? tr('1 task') : tr('{n} tasks', { n: num(n[i]) }))
+    const rows = hasTokens
+      ? [tr(range === 'all' ? '{x} tokens/day' : '{x} tokens/hr', { x: fmtTok(tok[i]) }), tr('From {a} to {b}', { a: label(t), b: label(t + span) })]
+      : [tr('From {a} to {b}', { a: label(t), b: label(t + span) })]
+    showTip(x ?? b.left + cx * (b.width || W) / W, y ?? b.top + Math.min(Y(n[i]), hasTokens ? Ytok(tok[i]) : H) * (b.height || H) / H, head, ...rows)
+  }
+  pic.onpointermove = pic.onpointerdown = e => { if (!D || !slot) return; const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) * W / (b.width || W), i = Math.floor((x - L) / slot); at(i >= 0 && i < n.length ? i : -1, e.clientX, e.clientY) }
   pic.onpointerleave = pic.onblur = () => at(-1); pic.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d && D && n.length) { e.preventDefault(); at(k < 0 ? n.length - 1 : Math.max(0, Math.min(n.length - 1, k + d))) } }
   for (const b of $$('#hours-range input')) b.onchange = () => { range = b.value; k = -1; hideTip(); render() }
   new ResizeObserver(render).observe(hours); views.push(render)
@@ -384,15 +468,28 @@ const news = $('.news'); if (news) {
 { const on = $('.side [aria-current]'), box = on?.closest('.side'); if (box && box.scrollHeight > box.clientHeight) box.scrollTop += on.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3 }
 
 // ---- addresses of the previous site
-if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'status/', contributors: 'people/', leaderboard: 'leaderboard/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to + 'index.html') }
+if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'status/', contributors: 'people/', leaderboard: 'leaderboard/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to) }
 // ---- languages: the menu opens under its button, and a choice made there is kept for the next pages (see the start of each page)
 const pick = $('.lang-open'); if (pick) {
-  const box = $('#langs'); box.addEventListener('beforetoggle', e => { if (e.newState !== 'open') return; const b = pick.getBoundingClientRect(); box.style.top = b.bottom + 6 + 'px'; box.style.right = root.clientWidth - b.right + 'px' })
+  const box = $('#langs');
+  const place = () => {
+    const pad = 8, b = pick.getBoundingClientRect(), vw = root.clientWidth;
+    const w = Math.min(vw - pad * 2, box.getBoundingClientRect().width || 190);
+    const left = Math.max(pad, Math.min(b.right - w, vw - w - pad));
+    const top = Math.max(pad, b.bottom + 6);
+    box.style.top = top + 'px';
+    box.style.left = left + 'px';
+    box.style.right = 'auto';
+    box.style.maxHeight = 'calc(100dvh - ' + (top + pad) + 'px)';
+  };
+  box.addEventListener('beforetoggle', e => { if (e.newState === 'open') place() });
+  box.addEventListener('toggle', e => { if (e.newState === 'open') place() });
+  addEventListener('resize', () => { if (box.matches(':popover-open')) place() });
   for (const a of $$('[data-lang]')) a.addEventListener('click', () => { store.set('lang', a.dataset.lang); if (location.hash && a.dataset.offer !== undefined) a.hash = location.hash })
 }
 $('#menu').addEventListener('click', e => { if (e.target.closest('a') && e.currentTarget.matches(':popover-open')) e.currentTarget.hidePopover() })
 $('#menu').addEventListener('beforetoggle', e => { if (e.newState === 'open') { const t = $('.top').getBoundingClientRect().bottom; e.currentTarget.style.top = t + 'px'; e.currentTarget.style.maxHeight = 'calc(100dvh - ' + t + 'px)' } })
 for (const d of $$('details.more')) { const s = $('summary', d); addEventListener('click', e => { if (d.open && !d.contains(e.target)) d.open = false }); d.addEventListener('keydown', e => { if (e.key === 'Escape') { d.open = false; s.focus() } }); for (const a of $$('a', d)) a.addEventListener('click', () => { d.open = false }) }
 { const m = $('#menu'), small = matchMedia('(max-width:960px)'), set = () => { small.matches ? m.setAttribute('popover', '') : m.removeAttribute('popover') }; set(); small.addEventListener('change', set) }
-if ($('[data-n],[data-goal],[data-bar],#map,#hours,.chart#loss')) { refresh(); setInterval(() => { if (!document.hidden) refresh() }, 300000) }
+if ($('[data-n],[data-goal],[data-bar],#map,.chart#hours,.chart#loss')) { refresh(); setInterval(() => { if (!document.hidden) refresh() }, 300000) }
 }

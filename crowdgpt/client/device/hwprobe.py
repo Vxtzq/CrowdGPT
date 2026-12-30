@@ -39,6 +39,7 @@ def _hw_cache_key():
         os.environ.get("HSA_OVERRIDE_GFX_VERSION", ""),
         burn_backend.find_burn_bin() or "",
         burn_backend.find_rs_bin() or "",
+        burn_backend.v2_cache_fingerprint(),
         "burn-backend-1",
     ))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
@@ -388,6 +389,8 @@ def _probe_backends_now(api=None):
     """Child-process probe. Name kept so older call sites keep working."""
     if burn_backend.torch_available():
         burn_backend.fetch_rs()     # Flash fetches and checks it in burn_only_probe
+    if burn_backend.v2_optin_active():
+        burn_backend.prepare_v2()
     return hw_probe(refresh=os.environ.get("CROWDGPT_HW_PROBE") == "refresh",
                     warm=True,
                     publish=(lambda d: _publish_backends(api, d)) if api is not None else None)

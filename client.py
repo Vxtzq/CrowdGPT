@@ -142,7 +142,7 @@ log = logging.getLogger("client")
 # when the client was this one file.
 CLIENT_FILE = Path(__file__)
 
-CLIENT_VERSION = "4.59"
+CLIENT_VERSION = "4.68"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.py"
 HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.html"
@@ -290,10 +290,12 @@ _REMOTE_MANIFEST = []
 
 class _Release(tuple):
     """(version, client.py hash, client.html hash) of a signed release that also carries `manifest`, the
-    (bytes, signature) it was read from: this read's own copy, which no other thread's read can change."""
+    (bytes, signature) it was read from, and `refusal` when a read was refused: this read's own copy,
+    which no other thread's read can change."""
     manifest = ()
-    def __new__(cls, values, manifest=()):
-        self = super().__new__(cls, values); self.manifest = tuple(manifest); return self
+    refusal = ""
+    def __new__(cls, values, manifest=(), refusal=""):
+        self = super().__new__(cls, values); self.manifest = tuple(manifest); self.refusal = refusal; return self
 
 def _manifest_of(release):
     """The (bytes, signature) `release` was read from, if it holds one that names its own version, else None."""
@@ -304,15 +306,17 @@ def _manifest_of(release):
     return None
 
 def _fetch_remote_version():
-    """The signed release as a `_Release`, or (None, None, None). The manifest that was read is also kept in
-    `_REMOTE_MANIFEST` by one assignment at the end (a failed read empties it the same way); the list is never
-    emptied while the network is being read. Whoever installs something takes `release.manifest`, not the list."""
+    """The signed release as a `_Release`, or (None, None, None) (carrying `.refusal` as a `_Release` when a read
+    was refused). The manifest that was read is also kept in `_REMOTE_MANIFEST` by one assignment at the end (a
+    failed read empties it the same way); the list is never emptied while the network is being read. Whoever
+    installs something takes `release.manifest`, not the list."""
     global _LAST_REFUSAL, _LAST_FAILURE
     _LAST_REFUSAL = ""; _LAST_FAILURE = ""
-    pair = []
+    pair, refusal = [], []
     try:
-        found = _read_release(pair)
-        return _Release(found, pair) if found[0] else found
+        found = _read_release(pair, refusal)
+        if found[0]: return _Release(found, pair)
+        return _Release(found, refusal=refusal[0]) if refusal else found
     finally: _REMOTE_MANIFEST[:] = pair
 
 # Why the last read or download of a signed release was refused, in a plain phrase ("" when nothing was). A
@@ -357,9 +361,13 @@ def _release_files(release):
         except Exception: pass
     return dict(_REMOTE_EXTRA), list(_REMOTE_ROOTS)
 
-def _read_release(pair):
+def _read_release(pair, refusal=None):
     none = (None, None, None)
-    if not UPDATE_PUBKEYS: _refuse("this client holds no update key, so no release can be verified"); return none
+    def refuse(reason):
+        _refuse(reason)
+        if refusal is not None: refusal[:] = [reason]
+        return none
+    if not UPDATE_PUBKEYS: return refuse("this client holds no update key, so no release can be verified")
     try:
         rv = requests.get(VERSION_URL, timeout=5); rv.raise_for_status()
         rs = requests.get(VERSION_SIG_URL, timeout=5); rs.raise_for_status()
@@ -369,7 +377,7 @@ def _read_release(pair):
         log.info(f"Update check: the signed release could not be read ({e})"); return none
     try:
         manifest = rv.content
-        if not _verify_manifest(manifest, rs.text): _refuse("the signature of the release manifest does not verify with the keys in client.py"); return none
+        if not _verify_manifest(manifest, rs.text): return refuse("the signature of the release manifest does not verify with the keys in client.py")
         # m: the manifest as a dictionary, e.g.
         #   {"version": "4.23", "sha256_clientpy": "9f2c...e41a", "sha256_clienthtml": "07b1...c9d0",
         #    "files": {"crowdgpt/client/core/config.py": "5e3c...1b77", ...}}
@@ -379,13 +387,13 @@ def _read_release(pair):
         m = _parse_manifest(manifest)
         hash_py, hash_html = m.get("sha256_clientpy", "").lower(), m.get("sha256_clienthtml", "").lower()
         if not (_is_sha256(hash_py) and _is_sha256(hash_html)):
-            _refuse("the release manifest does not give a sha256 for both client.py and client.html"); return none
+            return refuse("the release manifest does not give a sha256 for both client.py and client.html")
         # The package files this release is made of, e.g. {"crowdgpt/client/training/rounds.py": "9f2c...e41a"};
         # none in a release from before the package existed.
         _REMOTE_EXTRA.clear(); _REMOTE_EXTRA.update(m["files"]); _REMOTE_ROOTS[:] = m["roots"]
         pair[:] = [manifest, rs.text]
         return m["version"], hash_py, hash_html
-    except Exception as e: _refuse(f"the release manifest could not be read ({e})"); return none
+    except Exception as e: return refuse(f"the release manifest could not be read ({e})")
 
 def _download_new_client(expected_version, expected_hash_py=None, expected_hash_html=None):
     try:
@@ -645,9 +653,11 @@ step_waiting:{en:"The update is not finished yet. CrowdGPT will try again by its
 step_restarting:{en:"A newer version is available. CrowdGPT is restarting.",fr:"Une version plus récente est disponible. CrowdGPT redémarre.",es:"Hay una versión más reciente. CrowdGPT se está reiniciando.",de:"Eine neuere Version ist verfügbar. CrowdGPT startet neu.",tr:"Daha yeni bir sürüm mevcut. CrowdGPT yeniden başlıyor."},
 step_done:{en:"Update finished. CrowdGPT is starting.",fr:"Mise à jour terminée. CrowdGPT démarre.",es:"Actualización terminada. CrowdGPT se está iniciando.",de:"Update abgeschlossen. CrowdGPT startet.",tr:"Güncelleme tamamlandı. CrowdGPT başlıyor."},
 step_failed:{en:"The update could not be finished. Start CrowdGPT again later; nothing needs to be repaired.",fr:"La mise à jour n'a pas pu être terminée. Relancez CrowdGPT plus tard ; rien n'a besoin d'être réparé.",es:"No se pudo terminar la actualización. Vuelve a iniciar CrowdGPT más tarde; no hace falta reparar nada.",de:"Das Update konnte nicht abgeschlossen werden. Starte CrowdGPT später erneut; es muss nichts repariert werden.",tr:"Güncelleme tamamlanamadı. CrowdGPT'yi daha sonra yeniden başlatın; herhangi bir onarım gerekmiyor."},
+step_failed_signature:{en:"The update could not be finished. Download the latest version of CrowdGPT to continue.",fr:"La mise à jour n'a pas pu être terminée. Téléchargez la dernière version de CrowdGPT pour continuer.",es:"No se pudo terminar la actualización. Descarga la última versión de CrowdGPT para continuar.",de:"Das Update konnte nicht abgeschlossen werden. Lade die neueste Version von CrowdGPT herunter, um fortzufahren.",tr:"Güncelleme tamamlanamadı. Devam etmek için CrowdGPT'nin en son sürümünü indirin."},
 reason_write:{en:"CrowdGPT could not save the new files in its folder (disk full, or no permission to write).",fr:"CrowdGPT n'a pas pu enregistrer les nouveaux fichiers dans son dossier (disque plein ou pas d'autorisation d'écriture).",es:"CrowdGPT no pudo guardar los archivos nuevos en su carpeta (disco lleno o sin permiso de escritura).",de:"CrowdGPT konnte die neuen Dateien nicht in seinem Ordner speichern (Datenträger voll oder keine Schreibberechtigung).",tr:"CrowdGPT yeni dosyaları klasörüne kaydedemedi (disk dolu veya yazma izni yok)."},
 reason_download:{en:"A file could not be downloaded. Please check the internet connection.",fr:"Un fichier n'a pas pu être téléchargé. Vérifiez votre connexion internet.",es:"No se pudo descargar un archivo. Comprueba la conexión a internet.",de:"Eine Datei konnte nicht heruntergeladen werden. Bitte prüfe die Internetverbindung.",tr:"Bir dosya indirilemedi. Lütfen internet bağlantısını kontrol edin."},
 reason_read:{en:"The download server did not answer, or the new version is not published yet.",fr:"Le serveur de téléchargement n'a pas répondu ou la nouvelle version n'est pas encore publiée.",es:"El servidor de descargas no respondió o la nueva versión aún no está publicada.",de:"Der Download-Server hat nicht geantwortet, oder die neue Version ist noch nicht veröffentlicht.",tr:"İndirme sunucusu yanıt vermedi veya yeni sürüm henüz yayımlanmadı."},
+reason_signature:{en:"This version cannot verify the release signature. If retrying does not help, download the latest CrowdGPT release.",fr:"Cette version ne peut pas vérifier la signature de la version publiée. Si un nouvel essai ne résout pas le problème, téléchargez la dernière version de CrowdGPT.",es:"Esta versión no puede verificar la firma de la publicación. Si reintentar no ayuda, descarga la última versión de CrowdGPT.",de:"Diese Version kann die Signatur der veröffentlichten Version nicht prüfen. Wenn erneute Versuche nicht helfen, lade die neueste Version von CrowdGPT herunter.",tr:"Bu sürüm yayının imzasını doğrulayamıyor. Yeniden denemek sorunu çözmezse CrowdGPT'nin en son sürümünü indirin."},
 reason_publishing:{en:"The new version is still being published. This usually takes a few minutes.",fr:"La nouvelle version est encore en cours de publication. Cela prend généralement quelques minutes.",es:"La nueva versión aún se está publicando. Suele tardar unos minutos.",de:"Die neue Version wird noch veröffentlicht. Das dauert meist ein paar Minuten.",tr:"Yeni sürüm hâlâ yayımlanıyor. Bu genellikle birkaç dakika sürer."}};
 function updLang(list){for(var i=0;i<list.length;i++){var c=String(list[i]||'').toLowerCase().split(/[-_]/)[0];if(UPD_LANGS.indexOf(c)>=0)return c}return 'en'}
 function updPick(){var n=typeof navigator==='undefined'?{}:navigator;return updLang(n.languages&&n.languages.length?Array.prototype.slice.call(n.languages):[n.language||''])}
@@ -689,6 +699,7 @@ _UPDATE_REASONS = {
     "reason_write": "CrowdGPT could not save the new files in its folder (disk full, or no permission to write).",
     "reason_download": "A file could not be downloaded. Please check the internet connection.",
     "reason_read": "The download server did not answer, or the new version is not published yet.",
+    "reason_signature": "This version cannot verify the release signature. If retrying does not help, download the latest CrowdGPT release.",
     "reason_publishing": "The new version is still being published. This usually takes a few minutes."}
 
 def _update_reason_key(message):
@@ -696,6 +707,7 @@ def _update_reason_key(message):
     m = str(message)
     if "could not write" in m: return "reason_write"
     if "could not download" in m: return "reason_download"
+    if "was refused" in m and ("signature" in m or "update key" in m): return "reason_signature"
     if "could not be read" in m: return "reason_read"
     return "reason_publishing"
 
@@ -742,8 +754,13 @@ def _package_progress(event, **info):
             u.update(key="step_done", text="Update finished. CrowdGPT is starting.")
             if "repair" in _UPDATE_SCREEN: line = ""   # `_repair` says what was restored, and nothing starts
         elif event == "failed":
-            u.update(reason=_update_reason(info.get("reason")), reason_key=_update_reason_key(info.get("reason")), key="step_failed",
-                     text="The update could not be finished. Start CrowdGPT again later; nothing needs to be repaired.")
+            rk = _update_reason_key(info.get("reason"))
+            if rk == "reason_signature":
+                u.update(reason=_UPDATE_REASONS[rk], reason_key=rk, key="step_failed_signature",
+                         text="The update could not be finished. Download the latest version of CrowdGPT to continue.")
+            else:
+                u.update(reason=_UPDATE_REASONS[rk], reason_key=rk, key="step_failed",
+                         text="The update could not be finished. Start CrowdGPT again later; nothing needs to be repaired.")
             line = f"{u['text']} {u['reason']}"
         else: return
         _UPDATE.update(u)
@@ -933,6 +950,10 @@ def _ensure_package():
         except RuntimeError as e:
             if delay is None:
                 _package_progress("failed", reason=str(e))
+                if _update_reason_key(e) == "reason_signature":
+                    raise RuntimeError(
+                        f"{e}. CrowdGPT {CLIENT_VERSION} cannot start without its {PACKAGE}/client folder. "
+                        f"Download the latest CrowdGPT release and replace client.py, or re-run the installer.") from e
                 raise RuntimeError(
                     f"{e}. CrowdGPT {CLIENT_VERSION} cannot start without its {PACKAGE}/client folder. Nothing "
                     f"needs to be repaired: start the client again later (when the network is back, or the "
@@ -978,9 +999,16 @@ def _install_package_locked(base, fetched, release, backup):
             _restart_self(os.environ.get("CROWDGPT_RESUME_TRAINING") == "1")
         raise RuntimeError(f"the signed release is now version {remote} and its client.py could not be installed")
     if remote != CLIENT_VERSION:
+        refusal = getattr(release, "refusal", "")
+        if remote:
+            why = f"describes version {remote}"
+        elif refusal:
+            why = f"was refused ({refusal})"
+        else:
+            why = "could not be read (no network, or not published yet)"
         raise RuntimeError(
             f"the {PACKAGE}/client folder next to client.py is missing or is not version {CLIENT_VERSION}, and the "
-            f"signed release " + (f"describes version {remote}" if remote else "could not be read (no network, or not published yet)"))
+            f"signed release {why}")
     extra, remote_roots = _release_files(release)       # this release's own list, not the globals another read may have rewritten
     if not extra:
         raise RuntimeError(f"the signed release {remote} lists no {PACKAGE} files (it was signed before the package existed)")
@@ -1110,7 +1138,8 @@ def _repair_locked(say):
             _update_say("Reading the signed release.")
             release = remote, hash_py, hash_html = _fetch_remote_version()
             if not remote:
-                raise RuntimeError("the signed release could not be read (no network, or it is not published yet); nothing was changed")
+                detail = getattr(release, "refusal", "") or "no network, or it is not published yet"
+                raise RuntimeError(f"the signed release could not be read ({detail}); nothing was changed")
             newer = _parse_version(remote) > _parse_version(CLIENT_VERSION)
             if not newer and remote != CLIENT_VERSION:
                 raise RuntimeError(f"the signed release is version {remote} and this client is {CLIENT_VERSION}, an unreleased or "
@@ -1229,7 +1258,9 @@ def _fix_broken_package(error):
         release = _fetch_remote_version()
         remote = release[0]
         if not remote:
-            return _update_say(f"The {PACKAGE} package does not import ({type(error).__name__}: {error}); the signed release could not be read, so no fix was applied.")
+            refusal = getattr(release, "refusal", "")
+            why = f"the signed release could not be read ({refusal})" if refusal else "the signed release could not be read"
+            return _update_say(f"The {PACKAGE} package does not import ({type(error).__name__}: {error}); {why}, so no fix was applied.")
         if _parse_version(remote) <= _parse_version(CLIENT_VERSION):
             return _update_say(f"The {PACKAGE} package does not import ({type(error).__name__}: {error}); the signed release is {remote}, not newer than {CLIENT_VERSION}, so no fix was applied.")
         manifest = _manifest_of(release)
@@ -1283,11 +1314,11 @@ try:
     del _stream_name, _stream
     logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
     from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, training_opts, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler, package_state
-    from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe, low_vram, rocm_blas, rs_release, burn_backend
+    from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe, low_vram, rocm_blas, rs_release, v2_release, burn_backend
     from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, embedding, residency, block_runner, transformer, crowd_v17
     from crowdgpt.client.transfer import download, accounts, delta_codec, transport, client_headers, dataset, heartbeat, round_wait, task_fetch, chunked_upload, dense_delta, sparse_delta, engram_delta, ngd1, upload, hf_cache, weights, delta_encode
     from crowdgpt.client.training import head_projection, degrade_ladder, mtp_hook, paradigm_hook, offload_adamw, engram_adam, adamw, solo_adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, loss_summary, round_autocast, saved_act_compress, cross_entropy, trainstep, model_build, multigpu, rounds
-    from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, event_sink, tui_text, run_control, arguments, stall_watchdog, ui_watchdog, account_cli, api_account, api_devices, tui_events, tui_keys, tui_labels, tui_panels, tui, update_policy, webpage, hw_warmup, doctor_probes, doctor_report, doctor, api_updates, api_training, dash, dash_glue, jsapi, gui, headless, web_runner, cli
+    from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, event_sink, tui_text, run_control, arguments, stall_watchdog, ui_watchdog, account_cli, api_account, api_devices, tui_events, tui_keys, tui_labels, tui_panels, tui, update_policy, webpage, hw_warmup, doctor_probes, doctor_report, doctor, api_updates, session_loop, api_training, dash, dash_glue, jsapi, gui, headless, web_runner, cli
 
     if getattr(torch, "__crowdgpt_stub__", False) is True:
         # Keep the stub only in modules that imported it above; hide it from later library

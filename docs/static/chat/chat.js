@@ -796,7 +796,7 @@ async function generateReply(assistant, body, history) {
         thinkTextEl = document.createElement('div')
         thinkTextEl.className = 'chat-think-text'
         thinkBox.append(thinkSummary, thinkTextEl)
-        body.append(thinkBox)
+        body.insertBefore(thinkBox, answerEl)
       }
       thinkSummary.textContent = inThink ? tr('thinking') : tr('reasoning')
       thinkTextEl.innerHTML = renderRich(thinkText)

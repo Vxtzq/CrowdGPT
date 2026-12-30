@@ -4,9 +4,8 @@ import json, logging, os, signal, threading, time
 from crowdgpt.client.core import errors, storage, filelog
 from crowdgpt.client.transfer import accounts, task_fetch, upload
 from crowdgpt.client.model import tokenizer
-from crowdgpt.client.device import hwprobe, vram_budget, backend_setup, low_vram, burn_backend
-from crowdgpt.client.app import update_policy, tui, run_control
-from crowdgpt.client.training import rounds
+from crowdgpt.client.device import hwprobe, backend_setup, low_vram, burn_backend
+from crowdgpt.client.app import session_loop, update_policy, tui, run_control
 
 log = logging.getLogger("client")
 
@@ -177,68 +176,40 @@ def _run_headless(args, emit, dashboard=None, control=None):
         # Let an earlier round's upload finish; on user quit wait at most 15s (a second Ctrl+C force-quits).
         upload._join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None))
 
-    max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0; round_count = 0
-    while not control.quit_event.is_set():
-        if control.pause_event.is_set():
-            control.wait_while_paused()
-            if control.quit_event.is_set(): break
-            continue
-        if sac.is_set(): log.info("⏹ Stopping as requested (stop after current task)."); break
-        if not backend_setup._gpu_preflight(args.vram_gb, stop_event, emit): break
-        round_count += 1; vram_budget.apply_vram_override(args.vram_gb)
-        log.info(f"Round {round_count}" + (f"/{max_rounds}" if max_rounds else ""))
-        try: rounds.run_single_round_wrapper(args.server, auth_token, stop_event, emit, stop_after=sac)
-        except errors.AuthRejected:
-            _drain_upload(); return 2
-        except errors.CoordinatorRejected as e:
-            if getattr(e, "status", None) == 426 and not args.no_update:
-                log.warning("This client version is no longer accepted by the coordinator; looking for an update.")
-                update_policy._on_update_required(emit, lambda: stop_event.is_set() or sac.is_set())     # installs and restarts, or says how
-            _drain_upload(); return 7
-        except errors.CohortAbort as e:
-            if isinstance(e, errors.CohortKernelAbort):
-                emit('log', f"⚠️ {e}")
-                round_count -= 1
-                stop_event.wait(timeout=10.0)
-                continue
-            if isinstance(e, errors.CohortMemoryAbort) and low_vram._low_vram_fallback_ok():
-                emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {low_vram.LOW_VRAM_GB:g} GB) for the next round.")
-                args.vram_gb = low_vram.LOW_VRAM_GB
-                try: backend_setup._do_backend_setup(selected, args.vram_gb, emit)
-                except Exception:
-                    _drain_upload(); return 3
-                round_count -= 1
-                stop_event.wait(timeout=10.0)
-                continue
-            emit('log', f"Training stopped: {e}")
-            _drain_upload()
-            return 6
-        except errors.ArchIncompatible:
-            _drain_upload(); return 6
-        except KeyboardInterrupt:
-            if control.quit_event.is_set():
-                break
-            if control.pause_event.is_set():
-                control.wait_while_paused()
-                if control.quit_event.is_set():
-                    break
-                continue
-            control.request_quit()
-            break
-        except Exception as e:
-            import traceback; log.error(f"Round failed: {e}"); log.error(traceback.format_exc()[-2000:])
+    def _low_vram(_e):
+        args.vram_gb = low_vram.LOW_VRAM_GB
+        try: backend_setup._do_backend_setup(selected, args.vram_gb, emit); return True
+        except Exception: return False
 
-        if control.quit_event.is_set(): break
-        if sac.is_set(): log.info("⏹ Stopping after the current task (as requested)."); break
-        if control.pause_event.is_set():
-            control.wait_while_paused()
-            if control.quit_event.is_set(): break
-            continue
-        if max_rounds and round_count >= max_rounds: break
-        if not args.no_update: update_policy._check_updates_between_rounds(emit, lambda: stop_event.is_set() or sac.is_set())
-        if control.quit_event.is_set(): break
-        for _ in range(100):
-            if stop_event.is_set() or sac.is_set(): break
-            stop_event.wait(0.1)
+    def _round_error(e, tb):
+        log.error(f"Round failed: {e}"); log.error(tb[-2000:])
+
+    max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0
+    rc = 0
+    try:
+        result = session_loop.run_round_loop(
+            server_url=args.server, get_auth_token=lambda: auth_token,
+            get_vram_gb=lambda: args.vram_gb, stop_event=stop_event, emit=emit,
+            stop_after=sac, control=control, max_rounds=max_rounds,
+            on_round_start=lambda r, _c: log.info(f"Round {r}" + (f"/{max_rounds}" if max_rounds else "")),
+            on_low_vram_switch=_low_vram, on_round_error=_round_error,
+            on_between_rounds_update=(None if args.no_update else lambda: update_policy._check_updates_between_rounds(emit, lambda: stop_event.is_set() or sac.is_set())),
+            on_wait_start=lambda w, f: log.warning(f"⚠️ Round failed ({f} in a row). Retrying in {w}s...") if f else None,
+            log_sac=log.info,
+        )
+        if result.setup_failed:
+            rc = 3
+    except errors.AuthRejected:
+        rc = 2
+    except errors.CoordinatorRejected as e:
+        if getattr(e, "status", None) == 426 and not args.no_update:
+            log.warning("This client version is no longer accepted by the coordinator; looking for an update.")
+            update_policy._on_update_required(emit, lambda: stop_event.is_set() or sac.is_set())     # installs and restarts, or says how
+        rc = 7
+    except errors.CohortAbort as e:
+        emit('log', f"Training stopped: {e}")
+        rc = 6
+    except errors.ArchIncompatible:
+        rc = 6
     _drain_upload()
-    return 0
+    return rc
