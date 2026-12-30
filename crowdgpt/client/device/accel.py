@@ -108,10 +108,6 @@ def _is_directml_device(d):
     try: return d.type == 'privateuseone'
     except Exception: return False
 
-def _is_accel_error(msg):
-    m = msg.lower()
-    return any(k in m for k in ("privateuse1", "unbox expects", "not implemented for", "not supported", "unsupported data type", "bfloat16", "internal assert", "dml", "scatter", "compilegraph", "out of memory", "allocation", "device_type", "not implemented for unique"))
-
 _OOM_MARKERS = ("out of memory", "cublas_status_alloc_failed", "cudnn_status_alloc_failed",
                 "cublas_status_not_initialized", "cusolver_status_alloc_failed")
 
