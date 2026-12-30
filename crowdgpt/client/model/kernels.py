@@ -9,6 +9,7 @@ except (ImportError, AttributeError):  # pragma: no cover - depends on the torch
     _SDPBackend = None
     _sdpa_kernel = None
 
+from crowdgpt.client.core import envvars
 from crowdgpt.client.device import accel, device_state
 
 log = logging.getLogger("client")
@@ -1332,7 +1333,7 @@ def _attn_legacy(q, k, v):
     if accel._is_directml(q):
         return F.scaled_dot_product_attention(q.contiguous().cpu(), k.contiguous().cpu(), v.contiguous().cpu(), is_causal=True, **gk).to(q.device)
     if q.device.type == 'cuda' and getattr(torch.version, 'hip', None):
-        if os.environ.get('CROWDGPT_ROCM_SDPA', _rocm_sdpa_default()) != '0':
+        if envvars.env_flag('CROWDGPT_ROCM_SDPA', _rocm_sdpa_default() != '0'):
             try: return F.scaled_dot_product_attention(q, k, v, dropout_p=0.0, is_causal=True, **gk)
             except RuntimeError as exc:
                 if accel._is_oom(exc): raise

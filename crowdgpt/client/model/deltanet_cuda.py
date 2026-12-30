@@ -30,6 +30,7 @@ import threading
 
 import torch
 
+from crowdgpt.client.core import envvars
 from crowdgpt.client.model import cuda_rtc
 
 log = logging.getLogger("client")
@@ -2069,7 +2070,7 @@ def _get_fns_v3_bf16(device):
 
 
 def _fp32_forced():
-    return os.environ.get("CROWDGPT_GDN_CUDA_FP32", "0").strip().lower() in ("1", "true", "yes")
+    return envvars.env_flag("CROWDGPT_GDN_CUDA_FP32", False)
 
 
 def _can_use_bf16_tc(device):
@@ -2473,7 +2474,7 @@ except Exception as _gdn_cuda_exc:  # pragma: no cover
 
 
 def _env_disabled():
-    return os.environ.get("CROWDGPT_GDN_CUDA", "1").strip().lower() in ("0", "false", "no")
+    return not envvars.env_flag("CROWDGPT_GDN_CUDA", True)
 
 
 def can_plan(cfg, sl, act_bytes, *, is_cuda=False, device=None):

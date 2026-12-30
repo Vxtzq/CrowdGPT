@@ -1,6 +1,8 @@
 """Model hyperparameters, repository names and numeric tunables."""
 import os
 
+from crowdgpt.client.core import envvars
+
 
 DEFAULT_SERVER ="https://server.crowdgpt.net"
 DATASET_REPO_ID = "Vxtzq/CrowdGPT"
@@ -57,7 +59,7 @@ N_HEADS = MODEL_CONFIG["nHeads"]; N_KV_HEADS = MODEL_CONFIG["nKvHeads"]; HEAD_DI
 MAX_SEQ_LEN = MODEL_CONFIG["maxSeqLen"]; MLP_HIDDEN = MODEL_CONFIG["mlpHidden"]
 ENG_NUM_BUCKETS = 227865
 
-ENGRAM_ACTIVE = os.environ.get("CROWDGPT_ENGRAM", "1") == "1"
+ENGRAM_ACTIVE = envvars.env_flag("CROWDGPT_ENGRAM", True)
 
 LOSS_CHUNK = 256; UPLOAD_BUFFER_MIN = 25; ALLOWED_BATCH_SIZES = [1, 2, 4, 8, 16, 32, 64, 128]
 SAFETY_MARGIN_GB = 1.0; ALLOCATOR_RESERVE_GB = 0.5; MIN_HEADROOM_GB = 0.25

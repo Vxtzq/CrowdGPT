@@ -1136,9 +1136,9 @@ def _torch_is_rocm():
     except Exception: return False
 
 def _updates_turned_off(base):
-    if "--no-update" in sys.argv[1:] or os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1": return True
+    if "--no-update" in sys.argv[1:] or os.environ.get("CROWDGPT_NO_UPDATE", "").strip().lower() in ("1", "true", "yes", "on"): return True
     # The deprecated CROWDGPT_ROCM_AUTOUPDATE=0 still means updates off on ROCm, as in the package
-    if os.environ.get("CROWDGPT_ROCM_AUTOUPDATE", "").strip() == "0" and _torch_is_rocm(): return True
+    if os.environ.get("CROWDGPT_ROCM_AUTOUPDATE", "").strip().lower() in ("0", "false", "no", "off") and _torch_is_rocm(): return True
     return _early_update_policy(base) in ("a", "off", "never", "no", "0")
 
 def _fix_broken_package(error):

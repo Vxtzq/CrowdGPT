@@ -80,10 +80,9 @@ def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET, v2_engine=_UNSET
 def env_overrides():
     """Active environment overrides, or None for each option not forced by env."""
     raw_attn = (os.environ.get("CROWDGPT_ATTN") or "").strip().lower()
-    raw_r9700 = (os.environ.get("CROWDGPT_R9700_FLA") or "").strip()
     return {
         "attn": raw_attn or None,
-        "r9700_fla": (raw_r9700 == "1") if raw_r9700 else None,
+        "r9700_fla": _parse_bool_env("CROWDGPT_R9700_FLA"),
         "cuda_kernels": _parse_bool_env("CROWDGPT_CUDA_KERNELS"),
         "v2_engine": _parse_bool_env("CROWDGPT_V2_ENGINE"),
     }
@@ -100,9 +99,9 @@ def effective_attn(saved=None):
 
 def effective_r9700_fla(saved=None):
     """Whether the R9700 FLA profile is enabled: CROWDGPT_R9700_FLA env beats UI choice."""
-    raw = (os.environ.get("CROWDGPT_R9700_FLA") or "").strip()
-    if raw:
-        return raw == "1"
+    env = _parse_bool_env("CROWDGPT_R9700_FLA")
+    if env is not None:
+        return env
     opts = load() if saved is None else saved
     return bool(opts.get("r9700_fla", False))
 

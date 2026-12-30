@@ -209,7 +209,8 @@ class BrokenPackage(unittest.TestCase):
         self.fix(); self.assertEqual(self.asked, [])
 
     def test_updates_turned_off_by_the_launcher_are_respected(self):
-        for env, argv in (({"CROWDGPT_NO_UPDATE": "1"}, ["client.py"]), ({}, ["client.py", "--no-update"])):
+        for env, argv in (({"CROWDGPT_NO_UPDATE": "1"}, ["client.py"]), ({"CROWDGPT_NO_UPDATE": "true"}, ["client.py"]),
+                          ({"CROWDGPT_NO_UPDATE": "On"}, ["client.py"]), ({}, ["client.py", "--no-update"])):
             with self.subTest(env=env, argv=argv), mock.patch.dict(client.os.environ, env), mock.patch.object(client.sys, "argv", argv):
                 self.asked.clear(); self.fix()
                 self.assertEqual(self.asked, []); self.assertIn("updates are turned off", self.said[-1])

@@ -17,10 +17,10 @@ with a single persistent L2-aware online-softmax CUDA/PTX kernel compiled via ``
 Disable via ``CROWDGPT_VOCAB_HEAD_CUDA=0`` to force the PyTorch fused head on CUDA.
 """
 import logging
-import os
 
 import torch
 
+from crowdgpt.client.core import envvars
 from crowdgpt.client.model import cuda_rtc
 
 log = logging.getLogger("client")
@@ -429,7 +429,7 @@ def _get_num_sms(device):
 
 
 def _env_disabled():
-    return os.environ.get("CROWDGPT_VOCAB_HEAD_CUDA", "1").strip().lower() in ("0", "false", "no")
+    return not envvars.env_flag("CROWDGPT_VOCAB_HEAD_CUDA", True)
 
 
 def can_use(h, w):

@@ -77,6 +77,16 @@ class TrainingOptsPersistenceTests(unittest.TestCase):
             self.assertTrue(opts.effective_cuda_kernels())
             self.assertTrue(opts.effective_v2_engine())
 
+    def test_r9700_env_accepts_the_same_words_as_the_other_switches(self):
+        opts = client.training_opts
+        for raw, on in (("1", True), ("true", True), ("On", True), (" yes ", True), ("0", False), ("false", False), ("off", False)):
+            with self.subTest(raw=raw), mock.patch.dict(os.environ, {"CROWDGPT_R9700_FLA": raw}):
+                self.assertIs(opts.effective_r9700_fla({"r9700_fla": not on}), on)
+                self.assertIs(opts.env_overrides()["r9700_fla"], on)
+        with mock.patch.dict(os.environ, {"CROWDGPT_R9700_FLA": ""}):
+            self.assertIsNone(opts.env_overrides()["r9700_fla"])
+            self.assertTrue(opts.effective_r9700_fla({"r9700_fla": True}))
+
 
 class HardwareCompatibilityTests(unittest.TestCase):
     def setUp(self):

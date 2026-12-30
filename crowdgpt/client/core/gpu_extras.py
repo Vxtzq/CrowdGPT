@@ -17,6 +17,8 @@ import sys
 import tempfile
 import time
 
+from crowdgpt.client.core import envvars
+
 
 # Release-reviewed PyPI wheel hashes. Pin the optional dependencies too.
 # Missing Triton is supported only on the indicated CUDA build, never on ROCm.
@@ -40,8 +42,8 @@ def _target(base):
     if (sys.platform not in ("linux", "win32") or sys.prefix == sys.base_prefix
             or venv.is_symlink() or venv.resolve() != Path(sys.prefix).resolve()
             or (base / ".git").exists() or platform.machine().lower() not in ("amd64", "x86_64")
-            or os.getenv("CROWD_V1_7_DISABLE_FLA", "").strip().lower() in ("1", "true", "yes")
-            or os.getenv("CROWDGPT_AUTO_FLA", "1").strip().lower() in ("0", "false", "no", "off")):
+            or envvars.env_flag("CROWD_V1_7_DISABLE_FLA", False)
+            or not envvars.env_flag("CROWDGPT_AUTO_FLA", True)):
         return None
     try:
         stamp = (base / ".installed-version").read_text(encoding="utf-8", errors="replace")

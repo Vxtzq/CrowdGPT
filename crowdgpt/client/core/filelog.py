@@ -157,10 +157,15 @@ def _configure_file_logging():
     log_dir = storage._client_log_dir()
     if os.environ.get("CROWDGPT_LOG_FILE", "1").strip().lower() in {"0", "false", "no", "off"}:
         return
+    raw_level = os.environ.get("CROWDGPT_LOG_LEVEL", "")
+    level = raw_level.strip().upper() or "INFO"
+    if level == "WARN":
+        level = "WARNING"
+    bad_level = level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+    if bad_level:
+        # A typo here should not cost the log file and crash.log, so fall back to INFO.
+        level = "INFO"
     try:
-        level = os.environ.get("CROWDGPT_LOG_LEVEL", "INFO").upper()
-        if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
-            raise ValueError("CROWDGPT_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
         max_bytes = int(os.environ.get("CROWDGPT_LOG_MAX_BYTES", 5 * 1024 * 1024))
         backups = int(os.environ.get("CROWDGPT_LOG_BACKUPS", 3))
         if max_bytes < 1 or backups < 1:
@@ -177,6 +182,9 @@ def _configure_file_logging():
     logging.getLogger().addHandler(handler)
     _FILE_EVENTS.addHandler(handler)
     if level == "DEBUG": logging.getLogger().setLevel(logging.DEBUG)
+    if bad_level:
+        log.warning("Unknown CROWDGPT_LOG_LEVEL=%r, using INFO. Use DEBUG, INFO, WARNING, ERROR or CRITICAL.",
+                    raw_level)
     _install_exception_hooks()
     _enable_crash_log(log_dir)
     log.info("[client] v%s", launcher.CLIENT_VERSION)

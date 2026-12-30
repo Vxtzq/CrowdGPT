@@ -20,11 +20,11 @@ This module compiles 128-bit ``float4 -> uint2`` NVRTC cast+cat kernels and uses
 Disable via ``CROWDGPT_LINEAR_CUDA=0`` to force the standard PyTorch ``F.linear`` path.
 """
 import logging
-import os
 
 import torch
 import torch.nn.functional as F
 
+from crowdgpt.client.core import envvars
 from crowdgpt.client.model import cuda_rtc
 
 log = logging.getLogger("client")
@@ -383,7 +383,7 @@ except Exception as _lin_exc:  # pragma: no cover
 
 
 def _env_disabled():
-    return os.environ.get("CROWDGPT_LINEAR_CUDA", "1").strip().lower() in ("0", "false", "no")
+    return not envvars.env_flag("CROWDGPT_LINEAR_CUDA", True)
 
 
 def can_use_bf16(x, *weights):

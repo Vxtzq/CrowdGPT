@@ -17,10 +17,10 @@ once in forward and once in backward:
 Disable via ``CROWDGPT_ENGRAM_CUDA=0`` to force the CPU path.
 """
 import logging
-import os
 
 import torch
 
+from crowdgpt.client.core import envvars
 from crowdgpt.client.model import cuda_rtc
 
 log = logging.getLogger("client")
@@ -196,7 +196,7 @@ class _GpuEngramGatherAvg(torch.autograd.Function):
 
 
 def _env_disabled():
-    return os.environ.get("CROWDGPT_ENGRAM_CUDA", "1").strip().lower() in ("0", "false", "no")
+    return not envvars.env_flag("CROWDGPT_ENGRAM_CUDA", True)
 
 
 def can_use(gpu_device, table_weight, engram_dim, target_dtype):

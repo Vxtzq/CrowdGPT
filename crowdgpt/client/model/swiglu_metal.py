@@ -19,10 +19,11 @@ This custom op fuses ``silu(g) * u`` in a 256-thread ``float4`` Metal shader and
 Disable via ``CROWDGPT_LEAN_SWIGLU_METAL=0`` to force the PyTorch SwiGLU path on MPS.
 """
 import logging
-import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from crowdgpt.client.core import envvars
 
 log = logging.getLogger("client")
 
@@ -153,7 +154,7 @@ except Exception as _sw_exc:  # pragma: no cover - old torch or registration cla
 
 
 def _env_disabled():
-    return os.environ.get("CROWDGPT_LEAN_SWIGLU_METAL", "1").strip().lower() in ("0", "false", "no")
+    return not envvars.env_flag("CROWDGPT_LEAN_SWIGLU_METAL", True)
 
 
 def can_plan(cfg, act_bytes, *, is_mps=True):
