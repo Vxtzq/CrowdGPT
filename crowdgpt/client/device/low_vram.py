@@ -3,7 +3,6 @@ import os
 import torch
 
 from crowdgpt.client.device import device_state
-from crowdgpt.client.model import kernels
 
 
 # Low-VRAM CUDA mode (the path first tested on the GeForce MX250): 64-query attention tiles, the tied
@@ -34,7 +33,7 @@ def _low_vram_reason(vram_gb, device_name):
 def _low_vram_fallback_ok():
     """True when a cohort OOM should switch this client to the low-VRAM mode for the next round:
     CUDA, mode not yet active, not disabled, and a card small enough that the OOM is not just another app."""
-    if device_state.train_backend != "CUDA" or kernels._MX250_ATTN_DEVICE is not None or _low_vram_env() is False: return False
+    if device_state.train_backend != "CUDA" or device_state.low_vram_device is not None or _low_vram_env() is False: return False
     try:
         idx = device_state.train_device.index if device_state.train_device.index is not None else torch.cuda.current_device()
         total = int(torch.cuda.get_device_properties(idx).total_memory)

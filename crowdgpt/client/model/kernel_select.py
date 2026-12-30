@@ -3,7 +3,7 @@ import logging, math, os, subprocess, sys, time
 import torch
 
 from crowdgpt.client.core import config, training_opts
-from crowdgpt.client.device import accel
+from crowdgpt.client.device import accel, device_state
 from crowdgpt.client.model import kernels
 
 log = logging.getLogger("client")
@@ -34,7 +34,7 @@ def _apple_chip_name():
 
 def _attn_default_order(device):
     """The kernels the old inline dispatch tried on ``device``, in its order."""
-    if kernels._MX250_ATTN_DEVICE is not None and device == kernels._MX250_ATTN_DEVICE: return ["mx250"]
+    if device_state.low_vram_device is not None and device == device_state.low_vram_device: return ["mx250"]
     if accel._is_directml_device(device): return ["sdpa_host"]
     if device.type == 'cuda' and getattr(torch.version, 'hip', None):
         if os.environ.get('CROWDGPT_ROCM_SDPA', kernels._rocm_sdpa_default()) != '0': return ["sdpa", "chunked"]

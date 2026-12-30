@@ -2,7 +2,7 @@
 import torch
 import torch.nn.functional as F
 
-from crowdgpt.client.model import kernels
+from crowdgpt.client.device import device_state
 from crowdgpt.client.core import config
 
 
@@ -19,7 +19,7 @@ def embed(model, idx, head_w=None):
         x = F.embedding(idx.to(dev), head_w)
         if x.dtype != torch.float32: x = x.float()
     else:
-        sparse_input = (kernels._MX250_ATTN_DEVICE is not None and dev == kernels._MX250_ATTN_DEVICE
+        sparse_input = (device_state.low_vram_device is not None and dev == device_state.low_vram_device
                         and wdev.type == "cpu" and head_w is model.wte.weight)
         x = F.embedding(idx.to(wdev), model.wte.weight, sparse=sparse_input)
         if x.device != dev: x = x.to(dev)

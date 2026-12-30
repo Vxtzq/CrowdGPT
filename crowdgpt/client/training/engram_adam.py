@@ -3,7 +3,7 @@ import numpy as np
 import torch
 
 from crowdgpt.client.core import errors
-from crowdgpt.client.model import kernels
+from crowdgpt.client.device import device_state
 
 
 class _EngramAdam:
@@ -98,7 +98,7 @@ class _EngramAdam:
                 self.n = start + count
                 slots = self.slot_of_row[rows]
             # Coalesced rows are unique. Tiles update disjoint rows with the same step count.
-            if kernels._MX250_ATTN_DEVICE is not None:
+            if device_state.low_vram_device is not None:
                 from crowdgpt.client.training.lowmem.mx250.budget import host_available, gpu_available, choose_rows, BudgetError
                 available = host_available() if dev.type == "cpu" else gpu_available(dev)
                 try:

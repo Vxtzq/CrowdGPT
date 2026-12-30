@@ -48,7 +48,7 @@ class StopReason(unittest.TestCase):
         monitor.cpu_busy_pct = 100.0
         self.addCleanup(monitor.stop)
         with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=int(1.7 * 1024**3)), \
-             mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", None):
+             mock.patch.object(client.device_state, "low_vram_device", None):
             monitor.start()
             self.assertTrue(self.api.stop_event.wait(5))
             for _ in range(500):                         # it sets the event first and logs the reason right after

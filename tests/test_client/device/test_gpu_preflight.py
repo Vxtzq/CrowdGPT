@@ -26,7 +26,7 @@ class GpuPreflight(unittest.TestCase):
         for p in (mock.patch.dict(os.environ, env, clear=True),
                   mock.patch.object(client.device_state, "train_backend", "CUDA"),
                   mock.patch.object(client.device_state, "train_device", None),
-                  mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", None),
+                  mock.patch.object(client.device_state, "low_vram_device", None),
                   mock.patch.object(client.device_state, "memory_config", {}),
                   mock.patch.object(client.accel, "_clear_accel_cache", lambda *a: None),
                   mock.patch.object(client.time, "sleep", lambda s: None),
@@ -91,7 +91,7 @@ class GpuPreflight(unittest.TestCase):
         self.assertEqual(calls, 0)
 
     def test_the_mx250_path_keeps_1gb(self):
-        with mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", object()):
+        with mock.patch.object(client.device_state, "low_vram_device", object()):
             ok, calls = self.run_preflight([1.5], total_gb=2.0)
         self.assertTrue(ok)
         self.assertEqual(calls, 1)

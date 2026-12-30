@@ -4,7 +4,7 @@ import torch
 
 from crowdgpt.client.core import launcher, config
 from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, hwprobe, vram_budget, memory_estimate, placement, low_vram, rocm_blas, burn_backend, v2_release
-from crowdgpt.client.model import kernels, kernel_select
+from crowdgpt.client.model import kernel_select
 from crowdgpt.client.training import engram_adam
 
 
@@ -38,7 +38,7 @@ def _gpu_preflight(vram_gb, se, emit):
         need = float(raw) if raw else 1.0
     except Exception: return True
     if need <= 0: return True
-    model_floor = None if (raw or kernels._MX250_ATTN_DEVICE is not None) else placement._min_round_vram_gb() + config.SAFETY_MARGIN_GB
+    model_floor = None if (raw or device_state.low_vram_device is not None) else placement._min_round_vram_gb() + config.SAFETY_MARGIN_GB
     waited = False; last_log = 0.0
     while not se.is_set():
         try:
@@ -88,7 +88,7 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
     if note: emit('log', f"⚠️ {note}")
     gpu_pin._use_ticked_gpus()
     vram_budget.auto_detect_vram_budget(); device_state.memory_config["auto_gb"] = device_state.memory_config["ram_gb"]; vram_budget.apply_vram_override(vram_gb)
-    kernels._MX250_ATTN_DEVICE = None; low_vram._LOW_VRAM_INDEX = None
+    device_state.low_vram_device = None; low_vram._LOW_VRAM_INDEX = None
     low_vram_why = None
     if device_state.train_backend == "CUDA":
         low_vram_why = low_vram._low_vram_reason(vram_gb, torch.cuda.get_device_name(device_state.train_device))
@@ -117,7 +117,7 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
         except Exception as exc:
             emit('log', f"MX250 self-test {phase} failed: {exc}")
             raise
-        kernels._MX250_ATTN_DEVICE = device
+        device_state.low_vram_device = device
         torch.cuda.empty_cache()
         emit('log', "MX250 attention-64 test OK: output and Q/K/V gradients checked.")
         emit('log', "MX250 vocabulary test OK: loss and tied-weight gradients checked.")

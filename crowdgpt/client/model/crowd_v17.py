@@ -615,7 +615,7 @@ class _v17_GatedDeltaNetAttention(nn.Module):
 
         # Fused QKV+G and alpha+beta GEMMs (skip temp weight concat on DirectML / 2 GiB low-VRAM)
         strict_fla = (self.deltanet_kernel == "fla")
-        low_mem = (h.device.type == "privateuseone") or (kernels._MX250_ATTN_DEVICE is not None and h.device == kernels._MX250_ATTN_DEVICE)
+        low_mem = (h.device.type == "privateuseone") or (device_state.low_vram_device is not None and h.device == device_state.low_vram_device)
         qkvg = ab = None
         if low_mem:
             q_raw, k_raw, v_raw, g_raw = self.q_proj(h), self.k_proj(h), self.v_proj(h), self.g_proj(h)
@@ -820,7 +820,7 @@ class _v17_Block(nn.Module):
             sub_out = self.deltanet(h)
         else:
             b, t, _ = h.shape
-            low_mem = (h.device.type == "privateuseone") or (kernels._MX250_ATTN_DEVICE is not None and h.device == kernels._MX250_ATTN_DEVICE)
+            low_mem = (h.device.type == "privateuseone") or (device_state.low_vram_device is not None and h.device == device_state.low_vram_device)
             qkv = None
             if low_mem:
                 q, k, v = self.q_proj(h), self.k_proj(h), self.v_proj(h)
@@ -889,7 +889,7 @@ class _v17_Block(nn.Module):
         else:
             x = x + sub_out
             h2 = self.norm2(x, scale_mod=s2, out_bf16=want_bf16)
-        low_mem = (h2.device.type == "privateuseone") or (kernels._MX250_ATTN_DEVICE is not None and h2.device == kernels._MX250_ATTN_DEVICE)
+        low_mem = (h2.device.type == "privateuseone") or (device_state.low_vram_device is not None and h2.device == device_state.low_vram_device)
         if swiglu_metal.can_use(h2, self.down_proj):
             x = x + swiglu_metal.forward(self.gate_proj(h2), self.up_proj(h2), self.down_proj.weight)
         elif low_mem:
@@ -1209,7 +1209,7 @@ class CrowdV17(nn.Module):
         # number of rows live at once and the size of the logits tiles change.
         self.serial_cohort_rows = bool(
             bn == "CUDA" and not is_cpu and force_head_cpu and bs > 1
-            and kernels._MX250_ATTN_DEVICE is None
+            and device_state.low_vram_device is None
         )
         if self.serial_cohort_rows:
             self.loss_chunk_hint = min(self.loss_chunk_hint, config.LOSS_CHUNK)
@@ -1479,7 +1479,7 @@ class CrowdV17(nn.Module):
             if x.dtype != torch.float32:
                 x = x.float()
             return x
-        sparse_input = (kernels._MX250_ATTN_DEVICE is not None and dev == kernels._MX250_ATTN_DEVICE
+        sparse_input = (device_state.low_vram_device is not None and dev == device_state.low_vram_device
                         and wdev.type == "cpu" and head_w is self.embed_tokens.weight)
         x = F.embedding(idx.to(wdev), self.embed_tokens.weight, sparse=sparse_input)
         return x.to(dev) if x.device != dev else x
@@ -1634,8 +1634,8 @@ class CrowdV17(nn.Module):
         """Full Crowd-v1.7 training forward: main CE + Z-loss + native ExitMTPHead (t+2) loss."""
         z_w = self.z_loss_weight if self.training else 0.0
         # 2 GiB low-VRAM CUDA (MX250) path: keep tied vocab weight in CPU RAM and stream rows
-        host_weight = self.lm_head.weight if kernels._MX250_ATTN_DEVICE is not None else None
-        if (host_weight is not None and self.main_device == kernels._MX250_ATTN_DEVICE
+        host_weight = self.lm_head.weight if device_state.low_vram_device is not None else None
+        if (host_weight is not None and self.main_device == device_state.low_vram_device
                 and stream_dtype is None and host_weight.device.type == "cpu"
                 and host_weight.dtype == torch.float32
                 and self.embed_tokens.weight is host_weight):

@@ -4,7 +4,8 @@ import torch
 import torch.nn.functional as F
 
 from crowdgpt.client.core import errors, config, jsonsafe, profiler
-from crowdgpt.client.model import tokenizer, kernels
+from crowdgpt.client.device import device_state
+from crowdgpt.client.model import tokenizer
 from crowdgpt.client.training import head_projection
 
 log = logging.getLogger("client")
@@ -93,8 +94,8 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=config.LOSS_CHUN
         if getattr(m, "_is_crowd_v17", False):
             return m.forward_loss(x, y, sl=sl, stream_dtype=sd, loss_chunk=loss_chunk)
         # Only read lm_head when the MX250 path is enabled; other models need not have one.
-        host_weight = m.lm_head.weight if kernels._MX250_ATTN_DEVICE is not None else None
-        if (host_weight is not None and m.main_device == kernels._MX250_ATTN_DEVICE
+        host_weight = m.lm_head.weight if device_state.low_vram_device is not None else None
+        if (host_weight is not None and m.main_device == device_state.low_vram_device
                 and not ua and host_weight.device.type == "cpu" and host_weight.dtype == torch.float32
                 and m.wte.weight is host_weight and sl == x.shape[1] and sl % loss_chunk == 0
                 and y.min().item() >= 0 and y.max().item() < len(host_weight)):
