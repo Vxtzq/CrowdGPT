@@ -41,7 +41,10 @@ class UnitCheckpoint:
             model.load_state_dict(model_state, strict=False)
             for opt, key in zip(optimizers, ("optim_base", "optim_engram")):
                 opt.load_state_dict(state[key])
-            return state.get("counters") or {}
+            counters = state.get("counters") or {}
+            # Count from the resumed step so the file we just loaded is not written again at once.
+            self._last = int(counters.get("micro_step", 0))
+            return counters
         except Exception as e:
             self.clear()
             if applied: raise RuntimeError(f"Unit checkpoint application failed: {e}") from e

@@ -168,6 +168,18 @@ class UnitCheckpointTest(unittest.TestCase):
         self.assertIsNone(disabled.load(model, optimizers))
         self.assertTrue(disabled.path.exists())
 
+    def test_resume_does_not_save_again_until_a_full_interval_passed(self):
+        model, optimizers = self.unit()
+        self.save(client.unit_checkpoint.UnitCheckpoint("resume", 4), model, optimizers, 8)
+        resumed = client.unit_checkpoint.UnitCheckpoint("resume", 4)
+        fresh, restored = self.unit()
+        self.assertEqual(resumed.load(fresh, restored)["micro_step"], 8)
+        with mock.patch.object(client.unit_checkpoint.torch, "save") as save:
+            self.save(resumed, fresh, restored, 9)
+            save.assert_not_called()
+            self.save(resumed, fresh, restored, 12)
+            save.assert_called_once()
+
     def test_clear_reports_a_failed_delete_and_ignores_a_missing_file(self):
         checkpoint = client.unit_checkpoint.UnitCheckpoint("locked", 1)
         with self.assertNoLogs(client.log, level="WARNING"):

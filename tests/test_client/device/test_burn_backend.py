@@ -34,6 +34,35 @@ class BurnBackendTest(unittest.TestCase):
                 log = (Path(tmp) / "crowdgpt-burn" / "burn.log").read_text(encoding="utf-8")
                 self.assertNotIn("session-example", log)
 
+    def test_gpu_pin_is_refused_for_engines_without_a_device_index(self):
+        # Only v2 takes cuda:N. rs and Burn pick their own card and would train there under the pinned worker's id.
+        for backend in ("rs-cuda", "burn-cuda", "burn-vulkan"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(burn_backend, "engine_bin", return_value="/bin/engine"), \
+                    mock.patch.object(burn_backend.storage, "CHECKPOINT_DIR", Path(tmp)), \
+                    mock.patch.multiple(burn_backend.storage, _GPU_PIN=1, _MULTI_GPU_INDICES=[]), \
+                    mock.patch.object(burn_backend.subprocess, "Popen") as popen:
+                logs = []
+                rc = burn_backend.run_session(backend, server="http://localhost", anon=True,
+                                              stop_event=None, emit=lambda kind, msg=None: logs.append(msg))
+                self.assertEqual(rc, 3)
+                popen.assert_not_called()
+                self.assertTrue(any("--gpu 1" in str(m) and backend in str(m) for m in logs), logs)
+
+    def test_gpus_worker_still_starts_engines_without_a_device_index(self):
+        # --gpus also sets the pin to its first card. Those workers ran rs and Burn before and still do.
+        for backend in ("rs-cuda", "burn-cuda"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(burn_backend, "engine_bin", return_value="/bin/engine"), \
+                    mock.patch.object(burn_backend.storage, "CHECKPOINT_DIR", Path(tmp)), \
+                    mock.patch.multiple(burn_backend.storage, _GPU_PIN=1, _MULTI_GPU_INDICES=[1, 0]), \
+                    mock.patch.object(burn_backend.subprocess, "Popen", side_effect=OSError("test")) as popen:
+                logs = []
+                burn_backend.run_session(backend, server="http://localhost", anon=True,
+                                         stop_event=None, emit=lambda kind, msg=None: logs.append(msg))
+                popen.assert_called_once()
+                self.assertFalse(any("--gpu 1" in str(m) for m in logs), logs)
+
     def test_no_binary_means_no_burn_entries(self):
         with mock.patch.object(burn_backend, "find_burn_bin", return_value=None), \
              mock.patch.object(burn_backend, "torch_available", return_value=True):
