@@ -9,6 +9,34 @@ from crowdgpt.client.device import gpu_pin, hwprobe, vram_budget, burn_backend, 
 class DeviceSettings:
     """Dashboard calls that list the backends and choose the backend, the GPU and the memory budget."""
 
+    def _current_available_backends(self):
+        cached = hwprobe._BACKEND_CACHE.get("available")
+        probe = hwprobe._HW_PROBE.get("data") or {}
+        return burn_backend.with_available(cached or {"cpu": True}, probe)
+
+    def _preferred_pytorch_backend(self, preferred_key=None):
+        avail = self._current_available_backends()
+        if preferred_key and avail.get(preferred_key) and not burn_backend.is_burn_backend(preferred_key):
+            return preferred_key
+        fallback = hwprobe._BACKEND_CACHE.get("preferred") or "auto"
+        if burn_backend.is_burn_backend(fallback):
+            fallback = next((b for b in ("cuda", "rocm", "mps", "xpu", "directml", "cpu") if avail.get(b)), "auto")
+        return fallback
+
+    def _switch_selected_backend(self, backend_name, *, log_msg=None):
+        was = getattr(self, "selected_backend", "auto")
+        self.selected_backend = backend_name
+        try:
+            self._backend_file.write_text(json.dumps({"backend": backend_name}))
+        except Exception:
+            pass
+        if log_msg:
+            self.emit('log', log_msg)
+        se = getattr(self, "stop_event", None)
+        busy = self.thread is not None and self.thread.is_alive() and not (se is not None and se.is_set())
+        if backend_name != was and busy and hasattr(self, "_restart_training"):
+            self._restart_training()
+
     def get_backends(self):
         """Non-blocking. Serve the cache; a cold cache is filled by a child process."""
         if burn_backend.torch_stub_active() and not burn_backend.is_burn_backend(self.selected_backend):
@@ -126,7 +154,7 @@ class DeviceSettings:
         self.emit('log', f"Custom CUDA kernels: {'On' if on else 'Off'}" + (" (applies from the next round)" if busy else ""))
         self._emit_training_options()
 
-    def set_v2_engine(self, enabled):
+    def set_v2_engine(self, enabled, *, auto_select_backend=False):
         env = training_opts.env_overrides()["v2_engine"]
         if env is not None:
             self.emit('log', f"CrowdGPT v2 Rust Engine is controlled by CROWDGPT_V2_ENGINE={'1' if env else '0'}; unset it to change from Settings.")
@@ -137,21 +165,23 @@ class DeviceSettings:
         if not on:
             was_v2 = burn_backend.is_v2_backend(getattr(self, "selected_backend", ""))
             if was_v2:
-                fallback = hwprobe._BACKEND_CACHE.get("preferred") or "auto"
-                if burn_backend.is_v2_backend(fallback):
-                    fallback = "auto"
-                self.selected_backend = fallback
-                try:
-                    self._backend_file.write_text(json.dumps({"backend": fallback}))
-                except Exception:
-                    pass
-                se = getattr(self, "stop_event", None)
-                busy = self.thread is not None and self.thread.is_alive() and not (se is not None and se.is_set())
-                self.emit('log', f"CrowdGPT v2 Rust Engine: Off (switched backend back to {fallback})")
-                if busy and hasattr(self, "_restart_training"):
-                    self._restart_training()
+                fallback = self._preferred_pytorch_backend()
+                self._switch_selected_backend(
+                    fallback,
+                    log_msg=f"CrowdGPT v2 Rust Engine: Off (switched backend back to {fallback})",
+                )
             else:
                 self.emit('log', "CrowdGPT v2 Rust Engine: Off")
+            self.get_backends()
+            return
+
+        avail = self._current_available_backends()
+        ready_now = training_opts.preferred_v2_backend(avail)
+        if auto_select_backend and ready_now:
+            self._switch_selected_backend(
+                ready_now,
+                log_msg=f"Training kernel → CrowdGPT v2 Rust ({ready_now})",
+            )
             self.get_backends()
             return
 
@@ -162,10 +192,86 @@ class DeviceSettings:
             probe = hwprobe._HW_PROBE.get("data") or {}
             ready = burn_backend.prepare_v2(probe=probe, emit=self.emit)
             if ready:
-                self.emit('log', f"CrowdGPT v2 Rust Engine ready ({', '.join(ready)}). Pick it under Compute backend to train with it.")
+                if auto_select_backend and training_opts.effective_v2_engine():
+                    picked = training_opts.preferred_v2_backend({k: True for k in ready}) or ready[0]
+                    self._switch_selected_backend(
+                        picked,
+                        log_msg=f"CrowdGPT v2 Rust Engine ready — switched backend to {picked}.",
+                    )
+                else:
+                    self.emit('log', f"CrowdGPT v2 Rust Engine ready ({', '.join(ready)}). Pick it under Compute backend to train with it.")
             self.get_backends()
 
         threading.Thread(target=_prepare, daemon=True, name="v2-engine-prepare").start()
+
+    def set_kernel_mode(self, mode):
+        """Select one mutually-exclusive training kernel/engine mode."""
+        picked = training_opts.normalize_kernel_mode(mode)
+        env = training_opts.env_overrides()
+        if env["v2_engine"] is not None or env["cuda_kernels"] is not None or env["r9700_fla"] is not None:
+            for key, var in (("v2_engine", "CROWDGPT_V2_ENGINE"),
+                             ("cuda_kernels", "CROWDGPT_CUDA_KERNELS"),
+                             ("r9700_fla", "CROWDGPT_R9700_FLA")):
+                if env[key] is not None:
+                    self.emit('log', f"Training kernel is controlled by {var}={'1' if env[key] else '0'}; unset it to change from Settings.")
+                    break
+            self.get_backends()
+            return
+
+        cur_be = str(getattr(self, "selected_backend", "auto") or "auto").strip().lower()
+        avail = self._current_available_backends()
+
+        if picked == "v2_rust":
+            self.set_v2_engine(True, auto_select_backend=True)
+            return
+
+        if picked == "rs_rust":
+            training_opts.save(cuda_kernels=False, r9700_fla=False, v2_engine=False)
+            target = cur_be if cur_be.startswith("rs-") else training_opts.preferred_rs_backend(avail)
+            if target:
+                self._switch_selected_backend(target, log_msg=f"Training kernel → crowdgpt-rs ({target})")
+            self.get_backends()
+            return
+
+        if picked == "burn_rust":
+            training_opts.save(cuda_kernels=False, r9700_fla=False, v2_engine=False)
+            target = cur_be if cur_be.startswith("burn-") else training_opts.preferred_burn_backend(avail)
+            if target:
+                self._switch_selected_backend(target, log_msg=f"Training kernel → Burn ({target})")
+            self.get_backends()
+            return
+
+        if picked == "cuda_kernels":
+            training_opts.save(cuda_kernels=True, r9700_fla=False, v2_engine=False)
+            if burn_backend.is_burn_backend(cur_be):
+                target = self._preferred_pytorch_backend("cuda")
+                self._switch_selected_backend(target, log_msg=f"Training kernel → Custom CUDA/PTX kernels (switched backend to {target})")
+            else:
+                busy = self.thread is not None and self.thread.is_alive()
+                self.emit('log', "Training kernel → Custom CUDA/PTX kernels" + (" (applies from the next round)" if busy else ""))
+            self.get_backends()
+            return
+
+        if picked == "r9700_fla":
+            training_opts.save(r9700_fla=True, cuda_kernels=False, v2_engine=False)
+            if burn_backend.is_burn_backend(cur_be):
+                target = self._preferred_pytorch_backend("rocm")
+                self._switch_selected_backend(target, log_msg=f"Training kernel → R9700 BF16/FLA profile (switched backend to {target})")
+            else:
+                busy = self.thread is not None and self.thread.is_alive()
+                self.emit('log', "Training kernel → R9700 BF16/FLA profile" + (" (applies from the next round)" if busy else ""))
+            self.get_backends()
+            return
+
+        # Standard PyTorch
+        training_opts.save(cuda_kernels=False, r9700_fla=False, v2_engine=False)
+        if burn_backend.is_burn_backend(cur_be):
+            fallback = self._preferred_pytorch_backend()
+            self._switch_selected_backend(fallback, log_msg=f"Training kernel → Standard PyTorch (switched backend to {fallback})")
+        else:
+            busy = self.thread is not None and self.thread.is_alive()
+            self.emit('log', "Training kernel → Standard PyTorch" + (" (applies from the next round)" if busy else ""))
+        self.get_backends()
 
     def check_v2_deps(self):
         """Scan local CUDA/NVRTC/cuBLAS/cuDNN 9/Vulkan/Metal dependencies for CrowdGPT v2 off the UI thread."""
@@ -187,6 +293,25 @@ class DeviceSettings:
         self.selected_backend = backend_name
         try: self._backend_file.write_text(json.dumps({"backend": backend_name}))
         except Exception: pass
+        # Keep kernel flags mutually exclusive with the newly selected backend.
+        env = training_opts.env_overrides()
+        norm_be = str(backend_name or "auto").strip().lower()
+        if burn_backend.is_burn_backend(norm_be):
+            patch = {}
+            if env["cuda_kernels"] is None:
+                patch["cuda_kernels"] = False
+            if env["r9700_fla"] is None:
+                patch["r9700_fla"] = False
+            if patch:
+                training_opts.save(**patch)
+        else:
+            patch = {}
+            if norm_be not in ("auto", "cuda") and env["cuda_kernels"] is None:
+                patch["cuda_kernels"] = False
+            if norm_be not in ("auto", "rocm") and env["r9700_fla"] is None:
+                patch["r9700_fla"] = False
+            if patch:
+                training_opts.save(**patch)
         self.get_backends()
         if backend_name == was:
             return

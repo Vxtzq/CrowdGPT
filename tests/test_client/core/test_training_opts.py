@@ -42,13 +42,17 @@ class TrainingOptsPersistenceTests(unittest.TestCase):
         self.assertEqual(opts.load(), {"attn": "cudnn", "r9700_fla": True, "cuda_kernels": False, "v2_engine": False})
         self.assertTrue(opts.effective_r9700_fla())
 
+        # Mutual exclusion: enabling custom CUDA kernels clears R9700 and v2 Rust engine.
         saved = opts.save(cuda_kernels=True)
-        self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": True, "cuda_kernels": True, "v2_engine": False})
+        self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": False, "cuda_kernels": True, "v2_engine": False})
         self.assertTrue(opts.effective_cuda_kernels())
+        self.assertFalse(opts.effective_r9700_fla())
 
+        # Mutual exclusion: enabling v2 Rust engine clears custom CUDA kernels and R9700.
         saved = opts.save(v2_engine=True)
-        self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": True, "cuda_kernels": True, "v2_engine": True})
+        self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": False, "cuda_kernels": False, "v2_engine": True})
         self.assertTrue(opts.effective_v2_engine())
+        self.assertFalse(opts.effective_cuda_kernels())
 
     def test_invalid_or_corrupt_file_falls_back_to_defaults(self):
         opts = client.training_opts
@@ -113,6 +117,54 @@ class HardwareCompatibilityTests(unittest.TestCase):
         self.assertTrue(payload["cuda_kernels_supported"])
         self.assertFalse(payload["r9700_supported"])
         self.assertIn("R9700", payload["r9700_reason"])
+        k_vals = [o["value"] for o in payload["kernel_options"]]
+        self.assertIn("pytorch", k_vals)
+        self.assertIn("cuda_kernels", k_vals)
+        self.assertNotIn("r9700_fla", k_vals)
+        attn_vals = [o["value"] for o in payload["attn_options"]]
+        self.assertEqual(attn_vals, ["auto", "cudnn", "fastest"])
+
+    def test_kernel_dropdown_filters_strictly_to_detected_hardware(self):
+        # CPU-only host: only Standard PyTorch (no CUDA, no R9700, no v2 Rust, no cuDNN).
+        p_cpu = client.training_opts.event_payload(
+            available={"cpu": True},
+            selected_backend="cpu",
+            gpus=[],
+        )
+        self.assertEqual([o["value"] for o in p_cpu["kernel_options"]], ["pytorch"])
+        self.assertEqual([o["value"] for o in p_cpu["attn_options"]], ["auto", "fastest"])
+        self.assertFalse(p_cpu["v2_engine_supported"])
+
+        # Apple Silicon MPS host: Standard PyTorch + Metal and v2 Rust (no CUDA, no R9700, no cuDNN).
+        with mock.patch("platform.system", return_value="Darwin"), \
+             mock.patch("platform.machine", return_value="arm64"):
+            p_mps = client.training_opts.event_payload(
+                available={"mps": True, "cpu": True},
+                selected_backend="mps",
+                gpus=[{"idx": 0, "name": "Apple M3 Max", "vram_gb": 36.0, "arch_ok": True}],
+            )
+        mps_vals = [o["value"] for o in p_mps["kernel_options"]]
+        self.assertEqual(mps_vals, ["pytorch", "v2_rust"])
+        self.assertEqual([o["value"] for o in p_mps["attn_options"]], ["auto", "fastest"])
+
+        # Legacy dual-checked file (cuda_kernels=True AND v2_engine=True) never reports both active.
+        client.training_opts.opts_file().write_text(
+            json.dumps({"attn": "auto", "r9700_fla": False, "cuda_kernels": True, "v2_engine": True}),
+            encoding="utf-8",
+        )
+        p_v2_active = client.training_opts.event_payload(
+            available={"cuda": True, "v2-cuda": True, "cpu": True},
+            selected_backend="v2-cuda",
+            gpus=[{"idx": 0, "name": "NVIDIA GeForce RTX 4090", "vram_gb": 24.0, "arch_ok": True}],
+            is_native=True,
+        )
+        self.assertEqual(p_v2_active["kernel_mode"], "v2_rust")
+        self.assertTrue(p_v2_active["v2_engine"])
+        self.assertFalse(p_v2_active["cuda_kernels"])
+        self.assertTrue(p_v2_active["show_v2_deps"])
+        # CUDA kernels option remains selectable so the user can switch back to PyTorch from the dropdown.
+        self.assertIn("cuda_kernels", [o["value"] for o in p_v2_active["kernel_options"]])
+        self.assertIn("pytorch", [o["value"] for o in p_v2_active["kernel_options"]])
 
     def test_rocm_r9700_enables_r9700_and_greys_out_cudnn(self):
         gpus = [{"idx": 0, "name": "AMD Radeon AI PRO R9700", "vram_gb": 32.0, "arch_ok": True}]
@@ -246,7 +298,45 @@ class DeviceSettingsApiTests(unittest.TestCase):
 
         self.api.set_cuda_kernels(True)
         self.assertTrue(client.training_opts.load()["cuda_kernels"])
+        self.assertFalse(client.training_opts.load()["r9700_fla"])
         self.assertTrue(any("Custom CUDA kernels: On" in m and "next round" in m for m in self.events.logs()))
+
+    def test_set_kernel_mode_mutually_exclusive_and_switches_backend(self):
+        # Enable Custom CUDA kernels via dropdown.
+        self.api.set_kernel_mode("cuda_kernels")
+        self.assertEqual(client.training_opts.load()["cuda_kernels"], True)
+        self.assertEqual(client.training_opts.load()["v2_engine"], False)
+        self.assertEqual(self.api.selected_backend, "cuda")
+
+        # Switching to v2_rust when v2-cuda is ready clears cuda_kernels AND switches selected_backend to v2-cuda!
+        with mock.patch.dict(
+            client.hwprobe._BACKEND_CACHE,
+            {"available": {"cuda": True, "cpu": True, "v2-cuda": True, "v2-vulkan": True}},
+            clear=False,
+        ), mock.patch.object(client.burn_backend, "with_available", side_effect=lambda a, p=None: dict(a)):
+            self.api.set_kernel_mode("v2_rust")
+            self.assertEqual(self.api.selected_backend, "v2-cuda")
+            saved = client.training_opts.load()
+            self.assertTrue(saved["v2_engine"])
+            self.assertFalse(saved["cuda_kernels"])
+            self.assertFalse(saved["r9700_fla"])
+
+            # Switching back to cuda_kernels clears v2_engine AND switches selected_backend back to cuda!
+            self.api.set_kernel_mode("cuda_kernels")
+            self.assertEqual(self.api.selected_backend, "cuda")
+            saved = client.training_opts.load()
+            self.assertFalse(saved["v2_engine"])
+            self.assertTrue(saved["cuda_kernels"])
+
+            # Direct set_backend("v2-cuda") also clears conflicting cuda_kernels flag.
+            self.api.set_backend("v2-cuda")
+            self.assertFalse(client.training_opts.load()["cuda_kernels"])
+
+            # Switching back to Standard PyTorch clears all opt-in kernel flags and restores PyTorch backend.
+            self.api.set_kernel_mode("pytorch")
+            self.assertEqual(self.api.selected_backend, "cuda")
+            saved = client.training_opts.load()
+            self.assertEqual(saved, {"attn": "auto", "r9700_fla": False, "cuda_kernels": False, "v2_engine": False})
 
     def test_env_override_logs_and_does_not_overwrite_saved_pref(self):
         with mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "fastest", "CROWDGPT_R9700_FLA": "1", "CROWDGPT_CUDA_KERNELS": "1", "CROWDGPT_V2_ENGINE": "1"}):
@@ -262,6 +352,7 @@ class DeviceSettingsApiTests(unittest.TestCase):
 
     def test_web_api_allowlist_includes_training_option_setters(self):
         self.assertIn("set_attn", web_app.WEB_API_METHODS)
+        self.assertIn("set_kernel_mode", web_app.WEB_API_METHODS)
         self.assertIn("set_r9700_fla", web_app.WEB_API_METHODS)
         self.assertIn("set_cuda_kernels", web_app.WEB_API_METHODS)
         self.assertIn("set_v2_engine", web_app.WEB_API_METHODS)
@@ -274,30 +365,30 @@ class ClientHtmlTrainingOptionsTests(unittest.TestCase):
     def test_settings_controls_and_wiring_present(self):
         html = CLIENT_HTML.read_text(encoding="utf-8")
         for token in (
+            'id="dz-s-kernel-row"',
+            'id="kernel-select"',
+            'id="kernel-note"',
             'id="dz-s-attn-row"',
             'id="attn-select"',
             'id="attn-note"',
-            'id="dz-s-r9700-row"',
-            'id="r9700-fla-toggle"',
-            'id="r9700-note"',
-            'id="dz-s-cuda-kernels-row"',
-            'id="cuda-kernels-toggle"',
-            'id="cuda-kernels-note"',
-            'id="dz-s-v2-engine-row"',
-            'id="v2-engine-toggle"',
-            'id="v2-engine-note"',
             'id="btn-v2-deps"',
             'id="v2-deps-box"',
+            'id="lab-kernel-note"',
             "ev==='training_options'",
             "ev==='v2_deps'",
             "callApi('set_attn'",
-            "callApi('set_r9700_fla'",
-            "callApi('set_cuda_kernels'",
-            "callApi('set_v2_engine'",
+            "callApi('set_kernel_mode'",
             "callApi('check_v2_deps'",
-            "'set_attn','set_r9700_fla','set_cuda_kernels','set_v2_engine','check_v2_deps'",
+            "'set_attn','set_kernel_mode'",
         ):
             self.assertIn(token, html)
+        # Old conflicting checkboxes must be removed so Rust and Custom CUDA cannot both be checked.
+        for removed in (
+            'id="cuda-kernels-toggle"',
+            'id="v2-engine-toggle"',
+            'id="r9700-fla-toggle"',
+        ):
+            self.assertNotIn(removed, html)
 
 
 if __name__ == "__main__":
