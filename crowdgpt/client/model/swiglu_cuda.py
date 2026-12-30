@@ -20,12 +20,12 @@ Triton dependency) and pairs them with ``linear_cuda.pack_weights_bf16`` and dir
 Disable via ``CROWDGPT_LEAN_SWIGLU_CUDA=0`` to force the PyTorch SwiGLU path on CUDA.
 """
 import logging
-import os
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from crowdgpt.client.core import envvars
 from crowdgpt.client.model import cuda_rtc, linear_cuda
 
 log = logging.getLogger("client")
@@ -599,7 +599,7 @@ except Exception as _sw_cuda_exc:  # pragma: no cover
 
 
 def _env_disabled():
-    return os.environ.get("CROWDGPT_LEAN_SWIGLU_CUDA", "1").strip().lower() in ("0", "false", "no")
+    return not envvars.env_flag("CROWDGPT_LEAN_SWIGLU_CUDA", True)
 
 
 def can_plan(cfg, act_bytes, *, is_cuda=False, device=None):

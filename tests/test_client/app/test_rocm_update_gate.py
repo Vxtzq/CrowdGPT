@@ -84,6 +84,14 @@ class RocmUpdateGate(UpdateEnvTest):
             with self.subTest(value=value):
                 self.assertFalse(self._no_update(NO_UPDATE=value)[0])
 
+    def test_no_update_accepts_true_yes_and_on(self):
+        for value in ("true", "TRUE", "yes", "on", " 1 "):
+            with self.subTest(value=value):
+                self.assertTrue(self._no_update(NO_UPDATE=value)[0])
+        for value in ("false", "no", "off"):
+            with self.subTest(value=value):
+                self.assertFalse(self._no_update(NO_UPDATE=value)[0])
+
 
 class RocmAutoupdateDeprecation(UpdateEnvTest):
     def test_any_value_warns_once(self):

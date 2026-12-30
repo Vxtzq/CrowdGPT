@@ -1,8 +1,8 @@
 """Choosing an attention kernel per device, by probing, and demoting one that fails."""
-import logging, math, os, subprocess, sys, time
+import logging, math, subprocess, sys, time
 import torch
 
-from crowdgpt.client.core import config, training_opts
+from crowdgpt.client.core import config, envvars, training_opts
 from crowdgpt.client.device import accel, device_state
 from crowdgpt.client.model import kernels
 
@@ -37,7 +37,7 @@ def _attn_default_order(device):
     if device_state.low_vram_device is not None and device == device_state.low_vram_device: return ["mx250"]
     if accel._is_directml_device(device): return ["sdpa_host"]
     if device.type == 'cuda' and getattr(torch.version, 'hip', None):
-        if os.environ.get('CROWDGPT_ROCM_SDPA', kernels._rocm_sdpa_default()) != '0': return ["sdpa", "chunked"]
+        if envvars.env_flag('CROWDGPT_ROCM_SDPA', kernels._rocm_sdpa_default() != '0'): return ["sdpa", "chunked"]
         # Chunked-preferred, SDPA kept as a fallback: the win is measured on gfx1030,
         # so a part that fails the setup check drops to SDPA instead of erroring.
         # Default on gfx1030 only (the measured part); the other RDNA2 dies reach
@@ -149,7 +149,7 @@ def _select_attention(device, sl=config.MAX_SEQ_LEN, autocast=(False, None), emi
     # attention scores. BF16 still benefits from fused SDPA.
     if (mode == "auto" and sl >= 4096 and dtype == torch.float32
             and device.type == "cuda" and getattr(torch.version, "hip", None)
-            and "CROWDGPT_ROCM_SDPA" not in os.environ
+            and envvars.env_flag("CROWDGPT_ROCM_SDPA") is None
             and accel._rocm_gfx_name(device) == "gfx1201"):
         order = ["chunked", "sdpa"]
     # NVIDIA FP32 has no flash kernel, and the backward of the memory-efficient kernel SDPA

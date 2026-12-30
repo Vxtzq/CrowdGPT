@@ -27,9 +27,9 @@ Measured on M1 Max (bs=2, sl=4096, 16 heads, head_dim=96, fp32):
 Disable via ``CROWDGPT_GDN_METAL=0`` to force the pure-PyTorch path on MPS.
 """
 import logging
-import os
 import torch
 
+from crowdgpt.client.core import envvars
 from crowdgpt.client.model import kernels
 
 log = logging.getLogger("client")
@@ -1479,7 +1479,7 @@ except Exception as _gdn_exc:  # pragma: no cover - old torch or registration cl
 
 
 def _env_disabled():
-    return os.environ.get("CROWDGPT_GDN_METAL", "1").strip().lower() in ("0", "false", "no")
+    return not envvars.env_flag("CROWDGPT_GDN_METAL", True)
 
 
 def can_plan(cfg, sl, act_bytes, *, is_mps=True):

@@ -1126,7 +1126,7 @@ def _early_update_policy(base):
     except Exception: return ""
 
 def _updates_turned_off(base):
-    if "--no-update" in sys.argv[1:] or os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1": return True
+    if "--no-update" in sys.argv[1:] or os.environ.get("CROWDGPT_NO_UPDATE", "").strip().lower() in ("1", "true", "yes", "on"): return True
     return _early_update_policy(base) in ("a", "off", "never", "no", "0")
 
 def _fix_broken_package(error):

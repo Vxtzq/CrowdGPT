@@ -19,11 +19,11 @@ BOTH Eager and ``torch.compile`` with zero graph breaks):
 Disable via ``CROWDGPT_RMSNORM_CUDA=0`` to force PyTorch ``F.rms_norm`` on CUDA.
 """
 import logging
-import os
 from typing import Optional
 
 import torch
 
+from crowdgpt.client.core import envvars
 from crowdgpt.client.model import cuda_rtc
 
 log = logging.getLogger("client")
@@ -794,7 +794,7 @@ except Exception as _rms_exc:  # pragma: no cover
 
 
 def _env_disabled():
-    return os.environ.get("CROWDGPT_RMSNORM_CUDA", "1").strip().lower() in ("0", "false", "no")
+    return not envvars.env_flag("CROWDGPT_RMSNORM_CUDA", True)
 
 
 def can_use(x, weight, scale_mod=None):

@@ -73,6 +73,32 @@ class CrashDiagnosticsTests(unittest.TestCase):
                 client.filelog._disable_crash_diagnostics()
             self.assertIsNone(client.filelog._CRASH_LOG_STREAM)
 
+    def test_unknown_log_level_falls_back_to_info_and_keeps_crash_log(self):
+        for raw, level in (("WARN", logging.WARNING), ("warning ", logging.WARNING), ("verbose", logging.INFO), ("", logging.INFO)):
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
+                log_dir = Path(tmp) / "logs"
+                before = list(logging.getLogger().handlers)
+                try:
+                    with mock.patch.object(client.storage, "_client_log_dir", return_value=log_dir), \
+                         mock.patch.dict(os.environ, {"CROWDGPT_LOG_LEVEL": raw}, clear=False), \
+                         mock.patch.object(client.filelog.faulthandler, "enable") as fh_enable, \
+                         mock.patch.object(client.filelog.faulthandler, "disable"), \
+                         mock.patch.object(client.filelog, "_install_exception_hooks") as hooks, \
+                         mock.patch.object(client.filelog.log, "warning") as warn:
+                        client.filelog._configure_file_logging()
+                    added = [h for h in logging.getLogger().handlers if h not in before]
+                    self.assertEqual([h.level for h in added], [level])
+                    fh_enable.assert_called_once()
+                    hooks.assert_called_once()
+                    self.assertEqual(warn.called, raw == "verbose")
+                finally:
+                    client.filelog._disable_crash_diagnostics()
+                    for h in list(logging.getLogger().handlers):
+                        if h not in before:
+                            logging.getLogger().removeHandler(h)
+                            client.filelog._FILE_EVENTS.removeHandler(h)
+                            h.close()
+
     def test_disabled_log_file_skips_crash_log_and_hooks(self):
         with tempfile.TemporaryDirectory() as tmp:
             log_dir = Path(tmp) / "logs"

@@ -2,7 +2,7 @@
 import json, logging, os, threading, time
 import torch
 
-from crowdgpt.client.core import launcher, storage, package_state
+from crowdgpt.client.core import envvars, launcher, storage, package_state
 from crowdgpt.client.device import device_state
 from crowdgpt.client.transfer import upload
 
@@ -68,7 +68,7 @@ def _no_update_env():
         _ROCM_AUTOUPDATE_WARNED.set()
         log.warning(ROCM_AUTOUPDATE_DEPRECATED)
     rocm_off = rocm == "0" and bool(getattr(torch.version, "hip", None))
-    return os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1" or rocm_off
+    return bool(envvars.env_flag("CROWDGPT_NO_UPDATE", False)) or rocm_off
 
 def _no_update_text():
     """What "Update now" says when `check_for_update()` installed nothing: a refused release (with the reason

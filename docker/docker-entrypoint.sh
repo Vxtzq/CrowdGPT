@@ -7,6 +7,13 @@ USER_NAME=crowd
 SELF=/usr/local/bin/docker-entrypoint.sh
 
 log() { printf '[entrypoint] %s\n' "$*" >&2; }
+# True for 1, true, yes or on in any case, the same words the client accepts.
+is_on() {
+    case "$(printf '%s' "${1:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+        1|true|yes|on) return 0 ;;
+    esac
+    return 1
+}
 
 # Unset empty hardware-selector variables so CUDA/HIP/SYCL/OpenMP do not treat "" as 0 devices/threads.
 for _var in CUDA_VISIBLE_DEVICES HIP_VISIBLE_DEVICES ROCR_VISIBLE_DEVICES \
@@ -136,7 +143,7 @@ prepare_client_dir() {
     ln -s "$DATA_DIR/checkpoints" "$dir/checkpoints"
 }
 
-if [ "${CROWDGPT_NO_UPDATE:-0}" = "1" ]; then
+if is_on "${CROWDGPT_NO_UPDATE:-0}"; then
     cd "$APP_DIR"
 else
     prepare_client_dir "$DATA_DIR/client"
@@ -168,7 +175,7 @@ fi
 [ -n "${CROWDGPT_VRAM_GB:-}" ]          && args+=(--vram-gb "$CROWDGPT_VRAM_GB")
 [ -n "${CROWDGPT_ROUNDS:-}" ]           && args+=(--rounds "$CROWDGPT_ROUNDS")
 [ -n "${CROWDGPT_USER:-}" ]             && args+=(--user "$CROWDGPT_USER")
-[ "${CROWDGPT_NO_UPDATE:-0}" = "1" ]    && args+=(--no-update)
+is_on "${CROWDGPT_NO_UPDATE:-0}"        && args+=(--no-update)
 [ "${CROWDGPT_NO_TOKENIZER:-1}" = "1" ] && args+=(--no-tokenizer)
 [ "${CROWDGPT_NO_TUI:-0}" = "1" ]       && args+=(--no-tui)
 [ "${CROWDGPT_DEBUG:-0}" = "1" ]        && args+=(--debug)

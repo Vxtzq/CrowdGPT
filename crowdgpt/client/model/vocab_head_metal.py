@@ -19,8 +19,9 @@ Measured on M1 Max (Crowd-v1.7 Main + MTP, ``bs=2, sl=4096, V=65536, D=1536, fp3
 Disable via ``CROWDGPT_BMM_HEAD_METAL=0`` to force the PyTorch head on MPS.
 """
 import logging
-import os
 import torch
+
+from crowdgpt.client.core import envvars
 
 log = logging.getLogger("client")
 
@@ -198,7 +199,7 @@ def can_use(h, w, *, ks=_DEFAULT_KS):
     """True when the contiguous-BMM + Metal CE/Z head covers ``(h, w)``."""
     if not _VOCAB_HEAD_METAL_OK:
         return False
-    if os.environ.get("CROWDGPT_BMM_HEAD_METAL", "1").strip().lower() in ("0", "false", "no"):
+    if not envvars.env_flag("CROWDGPT_BMM_HEAD_METAL", True):
         return False
     ks = int(ks)
     return (

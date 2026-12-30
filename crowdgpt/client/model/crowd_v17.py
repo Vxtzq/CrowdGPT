@@ -9,7 +9,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
-from crowdgpt.client.core import config, errors
+from crowdgpt.client.core import config, envvars, errors
 from crowdgpt.client.device import device_state, accel, memory_estimate, placement, optim_capability
 from crowdgpt.client.model import compiling, cuda_rtc, deltanet_cuda, deltanet_metal, engram_cuda, kernel_select, kernels, linear_cuda, param_layout, qk_norm_rope_cuda, rmsnorm_cuda, swiglu_cuda, swiglu_metal, transformer_block, vocab_head_cuda, vocab_head_metal
 from crowdgpt.client.training import head_projection, saved_act_compress
@@ -38,7 +38,7 @@ except Exception:
 
 def _fla_diagnostic():
     """Local explanation for a Torch advertisement. Never sent to the server."""
-    if os.environ.get("CROWD_V1_7_DISABLE_FLA", "0").strip().lower() in ("1", "true", "yes"):
+    if envvars.env_flag("CROWD_V1_7_DISABLE_FLA", False):
         return "FLA disabled by CROWD_V1_7_DISABLE_FLA"
     if getattr(device_state.train_device, "type", None) != "cuda":
         return "FLA requires a CUDA or ROCm device"
@@ -84,7 +84,7 @@ def _v17_fla_compatible_for_device(device=None):
     dev = device_state.train_device if device is None else device
     if not _HAS_FLA_DELTANET or _FLA_DELTANET_FAILED or dev is None or getattr(dev, "type", None) != "cuda":
         return False
-    if os.environ.get("CROWD_V1_7_DISABLE_FLA", "0").strip().lower() in ("1", "true", "yes"):
+    if envvars.env_flag("CROWD_V1_7_DISABLE_FLA", False):
         return False
     try:
         import triton  # type: ignore

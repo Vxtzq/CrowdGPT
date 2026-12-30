@@ -18,11 +18,11 @@ with two half-warp shuffle kernels:
 Disable via ``CROWDGPT_QK_ROPE_CUDA=0`` to force the PyTorch path on CUDA.
 """
 import logging
-import os
 from typing import Optional
 
 import torch
 
+from crowdgpt.client.core import envvars
 from crowdgpt.client.model import cuda_rtc
 
 log = logging.getLogger("client")
@@ -547,7 +547,7 @@ except Exception as _qkr_exc:  # pragma: no cover
 
 
 def _env_disabled():
-    return os.environ.get("CROWDGPT_QK_ROPE_CUDA", "1").strip().lower() in ("0", "false", "no")
+    return not envvars.env_flag("CROWDGPT_QK_ROPE_CUDA", True)
 
 
 def can_use(qkv, q_norm, k_norm, nh, nkv, hd, *, cos=None, sin=None, v0=None, v_res_alpha=None):

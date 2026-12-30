@@ -169,6 +169,17 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
         self.assertEqual(cwd.resolve(), app.resolve())
         self.assertFalse((data / "client").exists())
 
+    def test_no_update_accepts_the_same_words_as_the_client(self):
+        for value in ("true", "YES", "on"):
+            with self.subTest(value=value):
+                args, cwd, _, app, _ = self.run_entrypoint({"CROWDGPT_NO_UPDATE": value})
+                self.assertIn("--no-update", args)
+                self.assertEqual(cwd.resolve(), app.resolve())
+        for value in ("0", "false", "off"):
+            with self.subTest(value=value):
+                args, _, _, _, _ = self.run_entrypoint({"CROWDGPT_NO_UPDATE": value})
+                self.assertNotIn("--no-update", args)
+
     def test_failed_copy_leaves_existing_client_intact(self):
         if os.getuid() == 0:
             self.skipTest("the root branch re-execs through gosu")
