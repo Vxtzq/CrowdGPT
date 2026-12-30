@@ -2,7 +2,7 @@
 import os, time
 import torch
 
-from crowdgpt.client.core import launcher, config
+from crowdgpt.client.core import config
 from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, hwprobe, vram_budget, memory_estimate, placement, low_vram, rocm_blas, burn_backend, v2_release
 from crowdgpt.client.model import kernel_select
 from crowdgpt.client.training import engram_adam

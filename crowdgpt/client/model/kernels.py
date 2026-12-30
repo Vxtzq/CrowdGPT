@@ -9,7 +9,6 @@ except (ImportError, AttributeError):  # pragma: no cover - depends on the torch
     _SDPBackend = None
     _sdpa_kernel = None
 
-from crowdgpt.client.core import config
 from crowdgpt.client.device import accel, device_state
 
 log = logging.getLogger("client")

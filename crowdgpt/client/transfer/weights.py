@@ -10,10 +10,6 @@ from crowdgpt.client.transfer import checkpoint_diff, download, task_fetch, tran
 log = logging.getLogger("client")
 
 
-def _weight_cache_path(revision, filename):
-    rev = str(revision or "main").strip().replace("/", "_").replace("\\", "_")
-    d = storage.CHECKPOINT_DIR / "hf_weights" / rev; d.mkdir(parents=True, exist_ok=True); return d / filename
-
 def _load_safetensors_flat(path, expected_numel, label="weights"):
     try: from safetensors.torch import load_file
     except ImportError as e: raise RuntimeError("Missing dependency: safetensors.") from e

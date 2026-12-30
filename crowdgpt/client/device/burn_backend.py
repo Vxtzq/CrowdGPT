@@ -336,12 +336,6 @@ def decorate_probe(data):
     return new
 
 
-def setup_device_state(backend_name):
-    from crowdgpt.client.device import device_state
-    device_state.train_backend = runtime_name(backend_name)
-    device_state.train_device = None
-
-
 class _LineParser:
     _STATUS_RE = re.compile(r"\[status\]\s+(\w+)")
     _TRAIN_RE = re.compile(
