@@ -103,26 +103,23 @@ class _MultiGpuMicrobatchRunner:
                 vram_budget.install_hard_vram_cap(dev, config.SAFETY_MARGIN_GB)
                 accel._clear_accel_cache(dev)
                 with vram_budget._card_budget(dev):
+                    from crowdgpt.client.model import registry
+                    spec = registry.resolve_model_spec(
+                        model_version=getattr(primary, "model_version", None),
+                        model_cfg=getattr(primary, "model_cfg", None) or (
+                            {"modelVersion": "v1.7"} if getattr(primary, "_is_crowd_v17", False) else None
+                        ),
+                    )
                     if bn in ("CUDA", "ROCM") and act_bytes_override in (2, 4):
                         autocast = (True, torch.bfloat16) if act_bytes_override == 2 else (False, None)
                         shape = (crowd_v17._v17_attn_shape(getattr(primary, "model_cfg", None))
-                                 if getattr(primary, "_is_crowd_v17", False) else None)
+                                 if (getattr(primary, "_is_crowd_v17", False) or spec.is_v17_family) else None)
                         kernel_select._select_attention(dev, sl, autocast, emit, shape=shape)
-                    if getattr(primary, "_is_crowd_v17", False):
-                        rep = crowd_v17.CrowdV17(
-                            bn, dev, model_cfg=getattr(primary, "model_cfg", None),
-                            gpu_layers=None, bs=bs, sl=sl,
-                            u8_override=u8_override, act_bytes_override=act_bytes_override,
-                            force_head_cpu=force_head_cpu, optim_offload=True,
-                            deltanet_kernel=getattr(primary, "deltanet_kernel", None),
-                            allow_bf16_saved_acts=allow_bf16_saved_acts,
-                        )
-                    else:
-                        rep = transformer.SotaGPT(
-                            bn, dev, gpu_layers=None, bs=bs, sl=sl,
-                            u8_override=u8_override, act_bytes_override=act_bytes_override,
-                            force_head_cpu=force_head_cpu, optim_offload=True,
-                        )
+                    rep = spec.build_replica(
+                        bn, dev, primary, bs=bs, sl=sl,
+                        u8_override=u8_override, act_bytes_override=act_bytes_override,
+                        force_head_cpu=force_head_cpu, allow_bf16_saved_acts=allow_bf16_saved_acts,
+                    )
                 # Replicas never build a GPU or host-RAM optimizer: optim_offload=True above avoids
                 # reserving phantom GPU optimizer VRAM during placement, while clearing the flag
                 # afterwards keeps DegradeLadder host-RAM delta checks accurate.

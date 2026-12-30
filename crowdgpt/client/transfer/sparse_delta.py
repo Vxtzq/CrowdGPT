@@ -139,8 +139,8 @@ def _sparse_reset_feedback():
 
 
 def _prepare_solo_feedback(*, is_solo: bool, container: str, total: int, frac: float,
-                           cfg, global_step=None, model_version: str = "", task_scale=None,
-                           emit=None):
+                           cfg, global_step=None, model_version: str = "", track_id: str = "",
+                           task_scale=None, emit=None):
     """Prepare the error-feedback buffer for this task.
 
     * Paired tasks (``is_solo=False``): return ``None`` so partners stay aligned,
@@ -158,7 +158,7 @@ def _prepare_solo_feedback(*, is_solo: bool, container: str, total: int, frac: f
                                        and not isinstance(task_scale, bool)
                                        and math.isfinite(float(task_scale))
                                        and float(task_scale) > 0.0) else None)
-    layout = (str(model_version or ""), str(container), int(total), round(float(frac), 6))
+    layout = (str(model_version or ""), str(track_id or ""), str(container), int(total), round(float(frac), 6))
 
     def _compute_gap():
         if meta is None or step_now is None or meta.get("last_step") is None:

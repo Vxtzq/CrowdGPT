@@ -59,6 +59,7 @@ def encode(model, iw, iew, task_fields, submit_extra, emit, *, error_feedback_ct
                 cfg=_sparse_cfg,
                 global_step=error_feedback_ctx.get("global_step"),
                 model_version=error_feedback_ctx.get("model_version") or "",
+                track_id=error_feedback_ctx.get("track_id") or "",
                 task_scale=_ef_task_scale,
                 emit=emit,
             )

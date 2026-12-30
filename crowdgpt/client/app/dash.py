@@ -282,6 +282,10 @@ def task_result(t, items, now=None, *, _idx=None):
                     and t["ts"] <= e["ts"] < until), None)
     if end is not None and end.get("result") != "submitted":
         return "bad"
+    if end is not None and (t.get("canaryTrackId") or end.get("canaryTrackId")):
+        # Canary solo tasks are verified and accepted synchronously on /fl/submit HTTP 200
+        # and do not emit canonical /api/public_log pool_passed events.
+        return "ok"
     if end is None and not _reached_upload(t, items, _idx=_idx):
         return "abort"
     if _idx is not None:
@@ -1032,6 +1036,8 @@ class Dash:
                             self._dl["bytes"] = total
             elif ev == "task" and isinstance(data, dict):
                 cur = {k: data.get(k) for k in ("taskId", "pool", "chunk", "steps", "round", "epoch", "poolSize", "peers")}
+                if data.get("canaryTrackId"):
+                    cur["canaryTrackId"] = data.get("canaryTrackId")
                 with self._state_lock:
                     now = time.time()
                     cur["since"] = now
@@ -1047,7 +1053,8 @@ class Dash:
                 self._soon()
             elif ev == "task_end" and isinstance(data, dict):
                 self.journal.add("task_end", taskId=data.get("taskId"), result=data.get("result"),
-                                 detail=str(data.get("detail") or "")[:160])
+                                 detail=str(data.get("detail") or "")[:160],
+                                 **({"canaryTrackId": data.get("canaryTrackId")} if data.get("canaryTrackId") else {}))
                 self._soon()
             elif ev in ("stats", "cal_stats") and isinstance(data, dict):
                 eta_entry = None
@@ -1375,8 +1382,9 @@ class Dash:
         sent = {e.get("taskId") for e in items if e.get("kind") == "task_end" and e.get("result") == "submitted"}
         mine = {}
         for e in items:
-            # recent tasks, and older ones we delivered whose result came while the client was closed
-            if e.get("kind") == "task" and e.get("pool") and (
+            # recent tasks, and older ones we delivered whose result came while the client was closed.
+            # Skip canary solo tasks: they settle synchronously on submit and do not log to canonical /api/public_log.
+            if e.get("kind") == "task" and e.get("pool") and not e.get("canaryTrackId") and (
                     e["ts"] > now - 6 * 3600 or (e.get("taskId") in sent and e["ts"] > now - OUTCOME_LOOKBACK_S)):
                 mine[e["pool"]] = e
         seen = {e.get("pool") for e in items if e.get("kind") == "outcome"}

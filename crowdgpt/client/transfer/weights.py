@@ -117,7 +117,8 @@ def _fetch_diff_role(meta, role, revision, repo, row, se, emit):
     try:
         os.utime(target, None)
         if required:
-            (target.parent / (role + ".anchor")).write_text(target.name + "\n" + base.name, encoding="ascii")
+            from crowdgpt.client.transfer import hf_cache
+            hf_cache.record_role_anchor(target.parent, role, target.name, base.name)
     except OSError:
         pass  # Cache pruning may evict the anchor. It can always be fetched again.
     return target
