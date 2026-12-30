@@ -247,7 +247,16 @@ views.push(d => {
   const statLast = Number(d.stats.lastLoss)
   const lastVal = done ? Number(done.loss) : (Number.isFinite(statLast) && statLast !== 0 ? statLast : hist.length ? hist.at(-1) : (Number.isFinite(statLast) ? statLast : null))
   const firstVal = r.length ? startOf(r) : hist.length ? hist[0] : null
-  put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens, 2, true)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', lastVal != null ? num(lastVal, 2, 2) : '–'); put('loss-first', firstVal != null ? num(firstVal, 2, 2) : '–'); put('choices', lastVal != null ? num(perplexity(lastVal)) : '–'); put('choices-first', firstVal != null ? num(perplexity(firstVal)) : '–')
+  const isPplMode = Boolean($('.chart#loss[data-mode="perplexity"]') && window.CrowdPerplexity)
+  const pplChart = isPplMode ? window.CrowdPerplexity.buildSeries(r, d.stats.lossHistory) : null
+  const fallbackLast = isPplMode ? window.CrowdPerplexity.safeLoss(d.stats.lastLoss) : (Number.isFinite(lastVal) ? lastVal : null)
+  const choicesLast = isPplMode
+    ? (pplChart.last ? window.CrowdPerplexity.formatPpl(pplChart.last.ppl, num) : (fallbackLast !== null ? window.CrowdPerplexity.formatPpl(Math.exp(fallbackLast), num) : '–'))
+    : (Number.isFinite(lastVal) ? num(perplexity(lastVal)) : '–')
+  const choicesFirst = isPplMode
+    ? (pplChart.first ? window.CrowdPerplexity.formatPpl(pplChart.first.ppl, num) : '–')
+    : (Number.isFinite(firstVal) && firstVal > 0 ? num(perplexity(firstVal)) : '–')
+  put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens, 2, true)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', Number.isFinite(lastVal) ? num(lastVal, 2, 2) : '–'); put('loss-first', Number.isFinite(firstVal) && firstVal > 0 ? num(firstVal, 2, 2) : '–'); put('choices', choicesLast); put('choices-first', choicesFirst)
   put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('The server can’t be reached right now. Try again in a moment.'))
   const sig3 = n => { const p = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2); return Math.round(n / p) * p }
   const rate = n => { const s = sig3(n); return s >= 1e6 ? num(s / 1e6, s >= 1e8 ? 0 : s >= 1e7 ? 1 : 2) + 'M' : s >= 1e3 ? num(s / 1e3, s >= 1e5 ? 0 : s >= 1e4 ? 1 : 2) + 'K' : num(s) }
@@ -363,7 +372,153 @@ const M = $('#map'); if (M && window.LAND) {
     link.onclick = e => { e.preventDefault(); realOn = !realOn; real.style.display = realOn ? '' : 'none'; pic.style.display = realOn ? 'none' : ''; ask.style.display = realOn ? 'none' : ''; link.textContent = realOn ? tr('Back to the hexagons') : tr('See the real map'); hideTip(); held = null; light(null); $('.on', pic)?.remove() }
   }
 }
-const chart = $('.chart#loss'); if (chart) {
+const chart = $('.chart#loss'); if (chart && chart.dataset.mode === 'perplexity' && window.CrowdPerplexity) {
+  const CP = window.CrowdPerplexity
+  const key = chart.appendChild(el('ul', { className: 'loss-key' })); key.setAttribute('aria-hidden', 'true')
+  const pic = chart.appendChild(svg('svg', { role: 'img', tabindex: 0 }))
+  const note = $('[data-loss-note]')
+  let metric = ($('#loss-metric input:checked') || {}).value || 'ppl'
+  let pts = [], k = -1, box = {}, hasHeldout = false
+  const render = () => {
+    if (k >= 0) { k = -1; hideTip() }
+    const W = chart.clientWidth, H = 330, T = 12, B = 34, plotH = H - T - B
+    const r = D?.rounds || []
+    const series = CP.buildSeries(r, D?.stats?.lossHistory)
+    hasHeldout = series.hasHeldout
+    if (!W || !series.primary.length) { pts = []; key.replaceChildren(); pic.replaceChildren(); return }
+    const isPpl = metric !== 'loss'
+    const valOf = p => isPpl ? p.ppl : p.loss
+    const hasSecondaryLine = series.secondary.length > 1
+    const allVals = [...series.primary, ...(hasSecondaryLine ? series.secondary : [])].map(valOf)
+    const scale = isPpl ? CP.logScale(allVals, plotH, 34) : CP.linearScale(allVals, plotH, 34)
+    const tickLabels = isPpl ? scale.ticks.map(t => CP.formatPpl(t, num, true)) : scale.ticks.map(t => CP.formatLossTick(t, scale.step, num))
+    const endLabel = isPpl ? CP.formatPpl(series.last.ppl, num, false) : num(series.last.loss, 2, 2)
+    const L = Math.max(38, Math.ceil(14 + Math.max(...tickLabels.map(s => s.length)) * 8.4))
+    const R = Math.max(70, Math.ceil(22 + endLabel.length * 9.5))
+    const plotW = Math.max(1, W - L - R)
+    const Y = isPpl
+      ? v => T + (Math.log(scale.hi) - Math.log(Math.max(v, 1))) / (Math.log(scale.hi) - Math.log(scale.lo)) * plotH
+      : v => T + (scale.hi - v) / (scale.hi - scale.lo) * plotH
+    const X = series.useHist
+      ? i => L + (series.primary.length === 1 ? .5 : i / (series.primary.length - 1)) * plotW
+      : series.t1 === series.t0
+        ? () => L + plotW / 2
+        : t => L + (t - series.t0) / (series.t1 - series.t0) * plotW
+    const xOf = p => series.useHist ? X(p.index) : X(p.ts)
+
+    const primaryPts = series.primary.map(p => ({ x: xOf(p), y: Y(valOf(p)), p }))
+    const secondaryPts = hasSecondaryLine ? series.secondary.map(p => ({ x: xOf(p), y: Y(valOf(p)), p })) : []
+    pts = (hasSecondaryLine || !series.hasHeldout ? series.hover : series.primary).map(p => ({ x: xOf(p), y: Y(valOf(p)), p }))
+    box = { L, R, T, B, H, W }
+
+    key.replaceChildren(
+      el('li', {}, el('i', { className: 'k-main' }), series.hasHeldout
+        ? tr(isPpl ? 'Held-out perplexity (log)' : 'Held-out loss')
+        : tr(isPpl ? 'Training perplexity (log)' : 'Training loss')),
+      ...(hasSecondaryLine ? [el('li', {}, el('i', { className: 'k-ref' }), tr(isPpl ? 'Training perplexity' : 'Training loss'))] : [])
+    )
+    if (note) {
+      note.textContent = series.hasHeldout
+        ? (hasSecondaryLine
+          ? tr('Measured on fixed held-out text the model never trains on. Dashed line: training text.')
+          : tr('Measured on fixed held-out text the model never trains on.'))
+        : tr('Measured on training text — the server is not publishing held-out evaluations yet. Held-out perplexity will become the main line automatically once enabled.')
+    }
+
+    const firstTxt = isPpl ? CP.formatPpl(series.first.ppl, num, false) : num(series.first.loss, 2, 2)
+    const lastTxt = endLabel
+    const aria = series.useHist
+      ? (isPpl ? tr('Perplexity {n}', { n: lastTxt }) : tr('Loss {n}', { n: lastTxt }))
+      : series.hasHeldout
+        ? (isPpl
+          ? tr('Held-out perplexity per round on a logarithmic scale, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: firstTxt, t: clock(series.first.ts), b: lastTxt, u: clock(series.last.ts) })
+          : tr('Held-out loss per round, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: firstTxt, t: clock(series.first.ts), b: lastTxt, u: clock(series.last.ts) }))
+        : (isPpl
+          ? tr('Average perplexity per round on a logarithmic scale, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: firstTxt, t: clock(series.first.ts), b: lastTxt, u: clock(series.last.ts) })
+          : tr('Average loss per round, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: firstTxt, t: clock(series.first.ts), b: lastTxt, u: clock(series.last.ts) }))
+    pic.setAttribute('viewBox', `0 0 ${W} ${H}`)
+    pic.setAttribute('aria-label', aria)
+    pic.replaceChildren()
+
+    const xEnd = L + plotW
+    scale.ticks.forEach((v, i) => {
+      const y = Y(v)
+      pic.append(svg('line', { class: 'grid', x1: L, x2: xEnd, y1: y, y2: y }), svg('text', { x: L - 8, y: y + 5, 'text-anchor': 'end' }, tickLabels[i]))
+    })
+    if (!series.useHist && series.t1 > series.t0) {
+      const totalDays = (series.t1 - series.t0) / 86400
+      const maxLabels = Math.max(2, Math.floor(plotW / 76))
+      const dayStep = Math.max(W < 600 ? 2 : 1, Math.ceil(totalDays / maxLabels))
+      const day = new Date(series.t0 * 1000)
+      day.setUTCHours(24, 0, 0, 0)
+      let drawn = 0
+      for (let guard = 0; guard < 64; guard++) {
+        const t = day.getTime() / 1000
+        if (!Number.isFinite(t) || t >= series.t1) break
+        const x = X(t)
+        if (x >= L + 22 && x <= xEnd - 22) {
+          pic.append(svg('text', { x, y: H - 8, 'text-anchor': 'middle' }, day.toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short', timeZone: 'UTC' })))
+          drawn++
+        }
+        day.setUTCDate(day.getUTCDate() + dayStep)
+      }
+      if (!drawn) {
+        const fmt = ts => new Date(ts * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short', timeZone: 'UTC' })
+        pic.append(svg('text', { x: L, y: H - 8 }, fmt(series.t0)), svg('text', { x: xEnd, y: H - 8, 'text-anchor': 'end' }, fmt(series.t1)))
+      }
+    } else if (series.useHist && primaryPts.length > 1) {
+      pic.append(svg('text', { x: L, y: H - 8 }, tr('Earlier')), svg('text', { x: xEnd, y: H - 8, 'text-anchor': 'end' }, tr('Now')))
+    }
+    if (secondaryPts.length > 1) {
+      pic.append(svg('path', { class: 'line-ref', d: secondaryPts.map((pt, i) => (i ? 'L' : 'M') + pt.x.toFixed(1) + ' ' + pt.y.toFixed(1)).join('') }))
+    }
+    if (primaryPts.length > 1) {
+      pic.append(svg('path', { class: 'line', d: primaryPts.map((pt, i) => (i ? 'L' : 'M') + pt.x.toFixed(1) + ' ' + pt.y.toFixed(1)).join('') }))
+    }
+    if (series.hasHeldout && primaryPts.length > 1 && primaryPts.length <= 24) {
+      for (const pt of primaryPts.slice(0, -1)) pic.append(svg('circle', { class: 'dot', cx: pt.x, cy: pt.y, r: 3 }))
+    }
+    const e = primaryPts.at(-1)
+    pic.append(svg('circle', { class: 'dot', cx: e.x, cy: e.y, r: 5 }), svg('text', { class: 'last', x: e.x + 12, y: e.y + 6 }, endLabel))
+  }
+  const at = (i, cx, cy) => {
+    for (const n of $$('.cross,.here', pic)) n.remove()
+    if (i < 0 || !pts[i]) return hideTip()
+    const pt = pts[i], p = pt.p, b = pic.getBoundingClientRect(), isPpl = metric !== 'loss'
+    pic.append(
+      svg('line', { class: 'cross', x1: pt.x, x2: pt.x, y1: box.T, y2: box.H - box.B }),
+      svg('circle', { class: (p.isHeldout || !hasHeldout ? 'dot' : 'dot-ref') + ' here', cx: pt.x, cy: pt.y, r: 6 })
+    )
+    let head, rows
+    if (p.isHeldout) {
+      const hp = CP.formatPpl(p.heldoutPpl, num, false), hl = num(p.heldoutLoss, 2, 2)
+      head = isPpl ? tr('Held-out perplexity {n}', { n: hp }) : tr('Held-out loss {n}', { n: hl })
+      rows = [isPpl ? tr('Held-out loss {n}', { n: hl }) : tr('Held-out perplexity {n}', { n: hp })]
+      if (p.trainLoss != null) {
+        const tp = CP.formatPpl(p.trainPpl, num, false), tl = num(p.trainLoss, 2, 2)
+        rows.push(isPpl
+          ? tr('Training perplexity {p} (loss {l})', { p: tp, l: tl })
+          : tr('Training loss {l} (perplexity {p})', { l: tl, p: tp }))
+      }
+    } else {
+      const tp = CP.formatPpl(p.ppl, num, false), tl = num(p.loss, 2, 2)
+      head = hasHeldout
+        ? (isPpl ? tr('Training perplexity {n}', { n: tp }) : tr('Training loss {n}', { n: tl }))
+        : (isPpl ? tr('Perplexity {n}', { n: tp }) : tr('Loss {n}', { n: tl }))
+      rows = [
+        isPpl ? tr('Loss {n}', { n: tl }) : tr('Perplexity {n}', { n: tp }),
+        tr('Like choosing between {n} words', { n: num(Math.round(p.ppl)) })
+      ]
+    }
+    if (p.q) rows.push(p.q.deltas != null ? tr('{t}, {n} results', { t: clock(p.q.ts), n: num(p.q.deltas) }) : clock(p.q.ts))
+    showTip(cx ?? b.left + pt.x * (b.width || box.W) / box.W, cy ?? b.top + pt.y * (b.height || box.H) / box.H, head, ...rows)
+  }
+  pic.onpointermove = pic.onpointerdown = e => { if (!pts.length) return; const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) * box.W / (b.width || box.W); k = pts.reduce((best, p, i) => Math.abs(p.x - x) < Math.abs(pts[best].x - x) ? i : best, 0); at(k, e.clientX, e.clientY) }
+  pic.onpointerleave = pic.onblur = () => { k = -1; at(-1) }
+  pic.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d && pts.length) { e.preventDefault(); k = k < 0 ? pts.length - 1 : Math.max(0, Math.min(pts.length - 1, k + d)); at(k) } }
+  for (const b of $$('#loss-metric input')) b.onchange = () => { metric = b.value; k = -1; hideTip(); render() }
+  const ro = new ResizeObserver(render); ro.observe(chart); views.push(render)
+} else if (chart) {
   const pic = chart.appendChild(svg('svg', { role: 'img', tabindex: 0 })); let pts = [], k = -1, box = {}
   const render = () => {
     const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds || [], hist = Array.isArray(D?.stats?.lossHistory) ? D.stats.lossHistory.map(Number).filter(Number.isFinite) : []
