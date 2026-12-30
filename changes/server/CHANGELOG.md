@@ -4,6 +4,13 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.44 - 2026-12-30
+
+### Fixed
+- Added sanitized Hugging Face checkpoint upload diagnostics (`hfUpload` with `consecutiveFailures`, `lastError`, `lastErrorAt`, `lastOkAt`, `backoffSeconds`, and `nextAttemptInSeconds`) to `/fl/round_status`, `/api/stats`, `/api/admin/disk`, and `/api/admin/push_hf`, plus a sanitized `hf_upload_failed` public log event so upload failures (including missing commit SHAs, failed HF file verification, or memory-guard skips) can be diagnosed without shell access while scrubbing tokens, secrets, IPs, and UUIDs.
+- Extended `/api/admin/disk` with per-mount free/total GiB (`checkpoints`, `tmp`, `hf_system_cache`, `root`) and `hfSystemCacheGB` so separate-mount rootfs or `hf_xet` cache exhaustion is visible remotely.
+- Added exponential retry backoff (`CROWDGPT_HF_RETRY_BASE_SECONDS` = 300 s up to `CROWDGPT_HF_RETRY_MAX_SECONDS` = 1800 s, measured from attempt completion) to periodic HF uploads and stopped failed periodic syncs from pushing redundant extra `chore: update stats` commits to Hugging Face (#191).
+
 ## 3.43 - 2026-12-29
 
 ### Fixed
