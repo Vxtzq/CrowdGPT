@@ -71,21 +71,71 @@ def _write_private(path, text):
         raise
 
 @contextmanager
-def _local_file_lock(path):
-    """Serialize cooperating processes on a sibling file that never gets replaced."""
-    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as lock:
-        if os.name == "nt":
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                # The CRT asks for locks to be released before the file is closed.
+def _cross_process_lock(lock_path, stop_evt=None, poll_s=0.2):
+    """Advisory cross-process file lock on a sibling file that never gets replaced.
+
+    Uses os.open (not builtins.open), retries non-blocking locks instead of failing with
+    EDEADLK after 10 s on Windows, and honors an optional stop_evt while waiting."""
+    lock_path = Path(lock_path)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    acquired = False
+    try:
+        if os.name == "nt" and msvcrt is not None:
+            import errno
+            if os.fstat(fd).st_size == 0:
                 try:
-                    lock.seek(0)
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                    os.write(fd, b"0")
                 except OSError:
                     pass
+            while True:
+                if stop_evt is not None and stop_evt.is_set():
+                    raise KeyboardInterrupt("Stop requested")
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    acquired = True
+                    break
+                except OSError as exc:
+                    if exc.errno is not None and exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                        raise
+                    if stop_evt is not None:
+                        if stop_evt.wait(poll_s):
+                            raise KeyboardInterrupt("Stop requested")
+                    else:
+                        time.sleep(poll_s)
         else:
-            import fcntl
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            yield
+            try:
+                import fcntl
+            except ImportError:
+                fcntl = None
+            if fcntl is not None:
+                while True:
+                    if stop_evt is not None and stop_evt.is_set():
+                        raise KeyboardInterrupt("Stop requested")
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        acquired = True
+                        break
+                    except BlockingIOError:
+                        if stop_evt is not None:
+                            if stop_evt.wait(poll_s):
+                                raise KeyboardInterrupt("Stop requested")
+                        else:
+                            time.sleep(poll_s)
+        yield
+    finally:
+        if acquired:
+            try:
+                if os.name == "nt" and msvcrt is not None:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except Exception:
+                pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass

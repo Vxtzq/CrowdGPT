@@ -121,21 +121,58 @@ class PickAutocastTest(unittest.TestCase):
         self.assertFalse(use)
         self.assertEqual(seen, [0])
 
-    def test_rocm_device_index_handles_device_types_and_mock_cuda(self):
+    def test_cuda_device_index_handles_device_types_and_mock_cuda(self):
         with mock.patch.object(client.device_state, "train_device", None):
             client.torch.cuda = SimpleNamespace(current_device=lambda: 3)
-            self.assertEqual(client.accel._rocm_device_index(1), 1)
-            self.assertEqual(client.accel._rocm_device_index(SimpleNamespace(type="cuda", index=2)), 2)
-            self.assertEqual(client.accel._rocm_device_index(SimpleNamespace(index=4)), 4)
-            self.assertEqual(client.accel._rocm_device_index(SimpleNamespace(type="cpu", index=None)), 3)
-            self.assertEqual(client.accel._rocm_device_index(True), 3)
-            self.assertEqual(client.accel._rocm_device_index(None), 3)
+            self.assertEqual(client.accel._cuda_device_index(0), 0)
+            self.assertEqual(client.accel._cuda_device_index(1), 1)
+            self.assertEqual(client.accel._cuda_device_index(SimpleNamespace(type="cuda", index=0)), 0)
+            self.assertEqual(client.accel._cuda_device_index(SimpleNamespace(type="cuda", index=2)), 2)
+            self.assertEqual(client.accel._cuda_device_index(SimpleNamespace(index=4)), 4)
+            for non_cuda_or_unset in (
+                None,
+                True,
+                SimpleNamespace(type="cuda", index=None),
+                SimpleNamespace(type="cpu", index=None),
+                SimpleNamespace(type="xpu", index=2),
+                SimpleNamespace(type="privateuseone", index=2),
+                "cuda:2",
+            ):
+                with self.subTest(dev=non_cuda_or_unset):
+                    self.assertEqual(client.accel._cuda_device_index(non_cuda_or_unset), 3)
 
-            # MagicMock (from stub_client) or missing current_device falls back to 0.
+            # MagicMock (from stub_client), raising, or missing current_device falls back to 0.
             client.torch.cuda = mock.MagicMock()
-            self.assertEqual(client.accel._rocm_device_index(None), 0)
+            self.assertEqual(client.accel._cuda_device_index(None), 0)
             client.torch.cuda = SimpleNamespace()
-            self.assertEqual(client.accel._rocm_device_index(None), 0)
+            self.assertEqual(client.accel._cuda_device_index(None), 0)
+            client.torch.cuda = SimpleNamespace(current_device=lambda: (_ for _ in ()).throw(RuntimeError("no cuda")))
+            self.assertEqual(client.accel._cuda_device_index(None), 0)
+
+        with mock.patch.object(client.device_state, "train_device", SimpleNamespace(type="cuda", index=2)):
+            client.torch.cuda = SimpleNamespace(current_device=lambda: 0)
+            self.assertEqual(client.accel._cuda_device_index(), 2)
+
+    def test_parse_rocm_gfx_and_rocm_gfx_name(self):
+        for raw, want in (
+            ("gfx1030:sramecc+:xnack-", "gfx1030"),
+            ("  GFX1100  ", "gfx1100"),
+            (None, ""),
+            ("", ""),
+        ):
+            self.assertEqual(client.accel._parse_rocm_gfx(raw), want)
+
+        arches = {0: "GFX1036:xnack-", 1: "gfx1150"}
+        client.torch.cuda = SimpleNamespace(
+            current_device=lambda: 0,
+            get_device_properties=lambda idx=0: SimpleNamespace(gcnArchName=arches[idx]),
+        )
+        self.assertEqual(client.accel._rocm_gfx_name(0), "gfx1036")
+        with mock.patch.object(client.device_state, "train_device", SimpleNamespace(type="cuda", index=1)):
+            self.assertEqual(client.accel._rocm_gfx_name(), "gfx1150")
+        self.assertEqual(client.accel._rocm_gfx_name(SimpleNamespace(type="cpu", index=None)), "")
+        client.torch.cuda = _fake_cuda(props_raise=True)
+        self.assertEqual(client.accel._rocm_gfx_name(0), "")
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ target = Path(path_s)
 ready = Path(ready_s)
 release = Path(release_s)
 
-with storage._local_file_lock(f"{target}.lock"):
+with storage._cross_process_lock(f"{target}.lock"):
     ready.write_text("locked", encoding="utf-8")
     deadline = time.monotonic() + 10.0
     while not release.exists() and time.monotonic() < deadline:
@@ -71,7 +71,7 @@ class ThroughputFileLockTest(unittest.TestCase):
             events.append(("replace", str(dst)))
             return real_replace(src, dst)
 
-        with mock.patch.object(client.storage, "_local_file_lock", side_effect=spy_lock), \
+        with mock.patch.object(client.storage, "_cross_process_lock", side_effect=spy_lock), \
              mock.patch.object(client.throughput, "_load_throughput", side_effect=spy_load), \
              mock.patch.object(client.throughput.os, "replace", side_effect=spy_replace):
             rate = client.throughput._record_throughput("CUDA|GPU A", "bf16", 600_000, 600.0)
@@ -115,7 +115,7 @@ class ThroughputFileLockTest(unittest.TestCase):
 
             entered = threading.Event()
             acquired = threading.Event()
-            real_lock = client.storage._local_file_lock
+            real_lock = client.storage._cross_process_lock
 
             @contextmanager
             def observe_lock(lock_path):
@@ -128,10 +128,10 @@ class ThroughputFileLockTest(unittest.TestCase):
             def record_b():
                 result["rate"] = client.throughput._record_throughput("CUDA|GPU B", "fp32", 900_000, 600.0)
 
-            with mock.patch.object(client.storage, "_local_file_lock", side_effect=observe_lock):
+            with mock.patch.object(client.storage, "_cross_process_lock", side_effect=observe_lock):
                 t = threading.Thread(target=record_b)
                 t.start()
-                self.assertTrue(entered.wait(timeout=5.0), "_record_throughput did not reach _local_file_lock")
+                self.assertTrue(entered.wait(timeout=5.0), "_record_throughput did not reach _cross_process_lock")
                 time.sleep(0.15)
                 self.assertFalse(acquired.is_set(), "_record_throughput acquired lock while helper still held it")
                 self.assertTrue(t.is_alive(), "_record_throughput did not wait for the cross-process file lock")

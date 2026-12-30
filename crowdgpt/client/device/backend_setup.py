@@ -93,13 +93,13 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
     if device_state.train_backend == "CUDA":
         low_vram_why = low_vram._low_vram_reason(vram_gb, torch.cuda.get_device_name(device_state.train_device))
         if low_vram_why:
-            low_vram._LOW_VRAM_INDEX = device_state.train_device.index if device_state.train_device.index is not None else torch.cuda.current_device()
+            low_vram._LOW_VRAM_INDEX = accel._cuda_device_index()
     emit('log', f"Placement budget: {device_state.memory_config['ram_gb']:.2f} GB"); vram_budget.install_hard_vram_cap(device_state.train_device, config.SAFETY_MARGIN_GB)
     kernel_select._reset_attention_choice()      # a new backend gets a fresh kernel pick at model build
     if low_vram_why:
         emit('log', f"Low-VRAM mode on ({low_vram_why}); set CROWDGPT_LOW_VRAM=0 to turn it off.")
         from crowdgpt.client.training.lowmem.mx250.tiled import verify
-        device = torch.device("cuda", device_state.train_device.index if device_state.train_device.index is not None else torch.cuda.current_device())
+        device = torch.device("cuda", accel._cuda_device_index())
         phase = "attention-64"
         try:
             verify(device)

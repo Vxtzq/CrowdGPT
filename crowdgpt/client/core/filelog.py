@@ -38,7 +38,7 @@ class _ClientFileLog(RotatingFileHandler):
         # Each message opens and closes under the same lock, including during rotation.
         # This lets clients in one installation share the log on Windows and POSIX.
         try:
-            with storage._local_file_lock(self.baseFilename + ".lock"):
+            with storage._cross_process_lock(self.baseFilename + ".lock"):
                 try:
                     super().emit(record)
                 finally:
@@ -110,7 +110,7 @@ def _enable_crash_log(log_dir):
 
     crash_path = log_dir / "crash.log"
     try:
-        with storage._local_file_lock(str(crash_path) + ".lock"):
+        with storage._cross_process_lock(str(crash_path) + ".lock"):
             try:
                 if crash_path.stat().st_size >= max_bytes:
                     os.replace(crash_path, crash_path.with_name("crash.log.1"))

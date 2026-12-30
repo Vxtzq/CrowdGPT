@@ -189,7 +189,7 @@ class NvidiaFp32Test(unittest.TestCase):
     def test_rocm_is_unchanged(self):
         with mock.patch.object(torch.version, "hip", "6.2"), \
                 mock.patch.object(client.kernels, "_rocm_sdpa_default", return_value="1"), \
-                mock.patch.object(client.kernels, "_rocm_device_gfx", return_value="gfx1100"):
+                mock.patch.object(client.accel, "_rocm_gfx_name", return_value="gfx1100"):
             name, calls = self.select({"sdpa": 0.0, "chunked": 0.0})
         self.assertEqual(name, "sdpa")
         self.assertFalse(calls[0].kwargs.get("timed"))

@@ -2,7 +2,7 @@
 import os
 import torch
 
-from crowdgpt.client.device import device_state
+from crowdgpt.client.device import accel, device_state
 
 
 _ROCM_BLAS_APPLIED = False
@@ -15,8 +15,7 @@ def _rocm_prefer_rocblas(gfx):
     with rocBLAS, 8.7x; live fp32 training 530 vs 2,232 tok/s, 4.2x) and is also
     slower in bf16 (live 4,925 vs 5,397 tok/s, +9.6%).
     """
-    base = str(gfx or "").split(":", 1)[0].strip().lower()
-    return base == "gfx1100"
+    return accel._parse_rocm_gfx(gfx) == "gfx1100"
 
 def _rocm_blas_setter():
     cuda_be = getattr(getattr(torch, "backends", None), "cuda", None)
@@ -67,19 +66,7 @@ def _configure_rocm_blas(device=None, emit=None):
     if not forced and (os.environ.get("TORCH_BLAS_PREFER_HIPBLASLT") or "").strip() != "":
         _reset_rocm_blas()
         return None
-    idx = getattr(device, "index", None) if device is not None else None
-    if idx is None:
-        try:
-            idx = torch.cuda.current_device()
-        except Exception:
-            idx = 0
-    try:
-        gfx = str(getattr(torch.cuda.get_device_properties(idx), "gcnArchName", "") or "")
-    except Exception:
-        if not forced:
-            _reset_rocm_blas()
-            return None
-        gfx = ""
+    gfx = accel._rocm_gfx_name(device)
     if not forced:
         if not _rocm_prefer_rocblas(gfx):
             _reset_rocm_blas()
@@ -94,7 +81,7 @@ def _configure_rocm_blas(device=None, emit=None):
         return None
     _ROCM_BLAS_APPLIED = True
     if emit:
-        arch = gfx.split(":", 1)[0].strip() or "ROCm"
+        arch = gfx or "ROCm"
         label = "rocBLAS" if target == "cublas" else "hipBLASLt"
         if forced:
             emit('log', f"ROCm BLAS: preferring {label} on {arch} (forced via CROWDGPT_ROCM_BLAS)")
