@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import torch
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import device_state, low_vram
+from crowdgpt.client.device import accel, device_state, low_vram
 
 log = logging.getLogger("client")
 
@@ -71,8 +71,7 @@ def _uma_ram_ceiling_gb(idx, total_bytes):
     if not integrated:
         # Only treat a card as unified-memory when torch says so, or it is a known gfx115x APU.
         # A size heuristic (VRAM >= 0.9 x RAM) wrongly capped discrete cards on low-RAM PCs.
-        try: integrated = str(torch.cuda.get_device_properties(idx).gcnArchName or "").startswith("gfx115")
-        except Exception: pass
+        integrated = accel._rocm_gfx_name(idx).startswith("gfx115")
     if not integrated: return None
     share = UMA_VRAM_SHARE_DEFAULT
     try: share = float(os.environ.get("CROWDGPT_UMA_VRAM_SHARE", share) or share)

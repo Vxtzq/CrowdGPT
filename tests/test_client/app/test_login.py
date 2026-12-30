@@ -79,17 +79,39 @@ class DiagnosticLogs(unittest.TestCase):
                     self.assertEqual(log_file.stat().st_mode & 0o777, 0o600)
 
     def test_windows_lock_is_released_before_the_file_closes(self):
+        import errno
+        from pathlib import Path
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
 
         calls = []
-        msvcrt = SimpleNamespace(LK_LOCK="lock", LK_UNLCK="unlock", locking=lambda fd, mode, size: calls.append(mode))
+        attempts = [0]
+
+        def fake_locking(fd, mode, size):
+            calls.append(mode)
+            if mode == "lock" and attempts[0] == 0:
+                attempts[0] += 1
+                raise OSError(errno.EACCES, "contended")
+
+        msvcrt = SimpleNamespace(LK_NBLCK="lock", LK_UNLCK="unlock", locking=fake_locking)
         fake_os = SimpleNamespace(**{**vars(os), "name": "nt"})
         with TemporaryDirectory() as tmp, mock.patch.object(client.storage, "msvcrt", msvcrt), \
              mock.patch.object(client.storage, "os", fake_os):
-            with client.storage._local_file_lock(os.path.join(tmp, "client.log.lock")):
+            lock_path = Path(tmp) / "nested" / "client.log.lock"
+            with client.storage._cross_process_lock(lock_path, poll_s=0.001):
                 calls.append("write")
-        self.assertEqual(calls, ["lock", "write", "unlock"])
+            self.assertGreaterEqual(lock_path.stat().st_size, 1)
+
+            # Non-contention errors (e.g. EINVAL) must propagate immediately instead of spinning.
+            bad_msvcrt = SimpleNamespace(
+                LK_NBLCK="lock", LK_UNLCK="unlock",
+                locking=lambda fd, mode, size: (_ for _ in ()).throw(OSError(errno.EINVAL, "unsupported")),
+            )
+            with mock.patch.object(client.storage, "msvcrt", bad_msvcrt), self.assertRaises(OSError) as cm:
+                with client.storage._cross_process_lock(lock_path, poll_s=0.001):
+                    pass
+            self.assertEqual(cm.exception.errno, errno.EINVAL)
+        self.assertEqual(calls, ["lock", "lock", "write", "unlock"])
 class ReadOnlyDoctor(unittest.TestCase):
     def test_probes_access_to_missing_checkpoint_dir_without_creating_it(self):
         from pathlib import Path

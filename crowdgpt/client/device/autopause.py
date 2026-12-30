@@ -3,7 +3,7 @@ import os, sys, threading
 import torch
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import device_state, offload_plan
+from crowdgpt.client.device import accel, device_state, offload_plan
 
 
 def _activity_pause_enabled():
@@ -15,20 +15,6 @@ def _activity_env_float(name, default, minv):
     except (TypeError, ValueError):
         v = float(default)
     return max(v, minv)
-
-def _current_accel_index():
-    try:
-        td = device_state.train_device
-        if td is not None and getattr(td, "type", None) == "cuda":
-            idx = getattr(td, "index", None)
-            if isinstance(idx, int) and not isinstance(idx, bool):
-                return idx
-    except Exception:
-        pass
-    try:
-        return int(torch.cuda.current_device())
-    except Exception:
-        return 0
 
 class UserActivityMonitor:
     """Best-effort watchdog: pauses training when the user starts another heavy task (a game,
@@ -173,7 +159,7 @@ class UserActivityMonitor:
                 self._vram_idx = None
                 self._vram_base = None
             elif torch.cuda.is_available():
-                idx = _current_accel_index()
+                idx = accel._cuda_device_index()
                 if idx != self._vram_idx:
                     self._vram_idx = idx
                     self._vram_base = None

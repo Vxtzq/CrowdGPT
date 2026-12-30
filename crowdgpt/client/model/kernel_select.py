@@ -150,7 +150,7 @@ def _select_attention(device, sl=config.MAX_SEQ_LEN, autocast=(False, None), emi
     if (mode == "auto" and sl >= 4096 and dtype == torch.float32
             and device.type == "cuda" and getattr(torch.version, "hip", None)
             and "CROWDGPT_ROCM_SDPA" not in os.environ
-            and kernels._rocm_device_gfx(device) == "gfx1201"):
+            and accel._rocm_gfx_name(device) == "gfx1201"):
         order = ["chunked", "sdpa"]
     # NVIDIA FP32 has no flash kernel, and the backward of the memory-efficient kernel SDPA
     # runs instead is slow on some cards: 158 ms for one 4,096-token row on the card it was

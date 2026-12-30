@@ -15,13 +15,17 @@ def _xpu_available():
     except Exception:
         return False
 
+def _parse_rocm_gfx(raw):
+    """Normalise a ROCm gcnArchName or arch-list entry (e.g. 'gfx1030:xnack-' -> 'gfx1030')."""
+    return str(raw or "").split(":", 1)[0].strip().lower()
+
 def _rocm_arch_supported(gfx, archs):
     """Whether a ROCm build of PyTorch has code for the chip whose gcnArchName is `gfx`
     (e.g. "gfx90c:xnack-"); `archs` is torch.cuda.get_arch_list(). Feature suffixes are
     ignored. An unknown chip or list, or a list with generic targets (gfx9-generic and
     the like, which cover several chips), does not block."""
-    want = str(gfx or "").split(":")[0].strip().lower()
-    have = [str(a).split(":")[0].strip().lower() for a in (archs or []) if str(a).strip()]
+    want = _parse_rocm_gfx(gfx)
+    have = [_parse_rocm_gfx(a) for a in (archs or []) if str(a).strip()]
     if not want or not have or any(a.endswith("-generic") for a in have):
         return True
     return want in have
@@ -128,7 +132,7 @@ def _clear_accel_cache(device):
     except Exception: pass
     gc.collect()
 
-def _rocm_device_index(device=None):
+def _cuda_device_index(device=None):
     """Index of the active CUDA/ROCm training device, falling back to current_device() then 0."""
     dev = device if device is not None else device_state.train_device
     if isinstance(dev, int) and not isinstance(dev, bool):
@@ -145,6 +149,17 @@ def _rocm_device_index(device=None):
         pass
     return 0
 
+def _rocm_gfx_name(device=None):
+    """Normalised ROCm gcnArchName (bare, lower-case, e.g. 'gfx1030') for `device`, or ''."""
+    if device is not None and not isinstance(device, (int, bool)) and getattr(device, "type", "cuda") != "cuda":
+        return ""
+    try:
+        dev_cls = getattr(torch, "device", None)
+        target = device if (isinstance(dev_cls, type) and isinstance(device, dev_cls)) else _cuda_device_index(device)
+        return _parse_rocm_gfx(getattr(torch.cuda.get_device_properties(target), "gcnArchName", ""))
+    except Exception:
+        return ""
+
 def _bf16_emulated_rocm(device=None):
     """True on ROCm GPUs where bf16 is software-emulated rather than native: RDNA1/RDNA2
     (gfx10xx — gfx1010..gfx1036) has no bf16 arithmetic in the ISA, so rocBLAS emulates the
@@ -155,12 +170,7 @@ def _bf16_emulated_rocm(device=None):
     gfx11xx and CDNA2+ is gfx90a/gfx94x, both native), not measured on every variant. fp32 is
     the faster, equally-valid path on gfx10xx, so autocast-bf16 is skipped there by default.
     CROWDGPT_AUTOCAST=bf16 forces bf16 anyway; CROWDGPT_AUTOCAST=fp32 forces fp32 everywhere."""
-    try:
-        idx = _rocm_device_index(device)
-        gfx = str(getattr(torch.cuda.get_device_properties(idx), "gcnArchName", "") or "").split(":")[0]
-    except Exception:
-        return False
-    return gfx.startswith("gfx10")
+    return _rocm_gfx_name(device).startswith("gfx10")
 
 def _bf16_emulated_cuda(device=None):
     """True on pre-Ampere NVIDIA CUDA GPUs (compute capability < 8.0: Maxwell/Pascal/Volta/Turing)
@@ -171,7 +181,7 @@ def _bf16_emulated_cuda(device=None):
     is 42% slower than fp32 (124.5 ms vs 87.9 ms/layer). Prefer fp32 unless
     ``CROWDGPT_AUTOCAST=bf16`` explicitly forces bf16."""
     try:
-        idx = _rocm_device_index(device)
+        idx = _cuda_device_index(device)
         cap = torch.cuda.get_device_capability(idx)
         if (isinstance(cap, tuple) and len(cap) >= 1
                 and isinstance(cap[0], int) and not isinstance(cap[0], bool)):

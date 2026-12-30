@@ -1363,21 +1363,14 @@ _ROCM_GFX_DEVICE = None
 _ROCM_CHUNK_CS = None
 _ROCM_CHUNK_DEVICE = None
 
-def _rocm_device_gfx(device):
-    """Read the target of this replica, tolerating missing ROCm properties."""
-    try:
-        return str(torch.cuda.get_device_properties(device).gcnArchName or "").split(":")[0].strip().lower()
-    except Exception:
-        return ""
-
 def _rocm_gfx():
     """Active training GPU's ROCm target, bare and lower-cased ("gfx1030"), or ""
     if there is no ROCm GPU. gcnArchName carries a feature suffix ("gfx1030:sramecc+:
     xnack-"); the suffix is stripped so callers can match the target exactly."""
     global _ROCM_GFX, _ROCM_GFX_DEVICE
-    idx = accel._rocm_device_index()
+    idx = accel._cuda_device_index()
     if _ROCM_GFX is None or (_ROCM_GFX_DEVICE is not None and _ROCM_GFX_DEVICE != idx):
-        _ROCM_GFX = _rocm_device_gfx(idx)
+        _ROCM_GFX = accel._rocm_gfx_name(idx)
         _ROCM_GFX_DEVICE = idx
     return _ROCM_GFX
 
@@ -1397,7 +1390,7 @@ def _rocm_chunk_cs():
     4096-token FP32 attention. `CROWDGPT_ATTN_CHUNK` overrides.
     """
     global _ROCM_CHUNK_CS, _ROCM_CHUNK_DEVICE
-    idx = accel._rocm_device_index()
+    idx = accel._cuda_device_index()
     if _ROCM_CHUNK_CS is not None and (_ROCM_CHUNK_DEVICE is None or _ROCM_CHUNK_DEVICE == idx):
         return _ROCM_CHUNK_CS
     cs = 0
@@ -1426,7 +1419,7 @@ def _rocm_sdpa_default():
     keep SDPA. `CROWDGPT_ROCM_SDPA` overrides either way.
     """
     global _ROCM_SDPA_DEFAULT, _ROCM_SDPA_DEVICE
-    idx = accel._rocm_device_index()
+    idx = accel._cuda_device_index()
     if _ROCM_SDPA_DEFAULT is not None and (_ROCM_SDPA_DEVICE is None or _ROCM_SDPA_DEVICE == idx):
         return _ROCM_SDPA_DEFAULT
     val = "1"

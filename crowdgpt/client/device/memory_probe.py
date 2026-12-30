@@ -2,6 +2,8 @@
 import os
 import torch
 
+from crowdgpt.client.device import accel
+
 
 def _rss():
     try:
@@ -18,7 +20,7 @@ def snapshot(device):
     try:
         kind = getattr(device, "type", "cpu")
         if kind == "cuda" and torch.cuda.is_available():
-            idx = device.index if device.index is not None else torch.cuda.current_device()
+            idx = accel._cuda_device_index(device)
             free, total = torch.cuda.mem_get_info(idx)
             out.update(allocated=int(torch.cuda.memory_allocated(idx)), reserved=int(torch.cuda.memory_reserved(idx)),
                        device_used=int(total - free), device_total=int(total))

@@ -42,7 +42,7 @@ def _record_throughput(key, mode, tokens, seconds):
     if tokens <= 0 or not math.isfinite(seconds) or seconds < THROUGHPUT_MIN_TRAIN_S: return None
     rate = tokens / seconds
     try:
-        with _THROUGHPUT_LOCK, storage._local_file_lock(f"{THROUGHPUT_FILE}.lock"):
+        with _THROUGHPUT_LOCK, storage._cross_process_lock(f"{THROUGHPUT_FILE}.lock"):
             data = _load_throughput()
             dev = data["devices"].get(key)
             if not isinstance(dev, dict): dev = data["devices"][key] = {}

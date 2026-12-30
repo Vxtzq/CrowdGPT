@@ -1,15 +1,9 @@
 """Resumable file download with progress, deduplicated across processes by a lock file."""
-import os, sys, threading, time
-from contextlib import contextmanager
+import os, threading, time
 from pathlib import Path
 import requests
 
 from crowdgpt.client.core import storage
-
-try:
-    import msvcrt
-except Exception:
-    msvcrt = None
 
 
 # A half-open download must not stall a training round for an hour. The
@@ -20,72 +14,6 @@ STREAM_CONNECT_TIMEOUT = 15; STREAM_READ_TIMEOUT = 120
 # append to one .part file together, and cleanup must not delete a partial that is in use.
 _DOWNLOAD_LOCKS = {}
 _DOWNLOAD_LOCKS_GUARD = threading.Lock()
-
-
-@contextmanager
-def _cross_process_lock(lock_path, stop_evt=None, poll_s=0.2):
-    """Advisory cross-process file lock so two local --gpu workers never download the same
-    2 GB weight blob concurrently. Uses os.open (not builtins.open) and honors stop_evt."""
-    lock_path = Path(lock_path)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
-    acquired = False
-    try:
-        if sys.platform == "win32" and msvcrt is not None:
-            if os.fstat(fd).st_size == 0:
-                try:
-                    os.write(fd, b"0")
-                except OSError:
-                    pass
-            while True:
-                if stop_evt is not None and stop_evt.is_set():
-                    raise KeyboardInterrupt("Stop requested")
-                try:
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                    acquired = True
-                    break
-                except OSError:
-                    if stop_evt is not None:
-                        if stop_evt.wait(poll_s):
-                            raise KeyboardInterrupt("Stop requested")
-                    else:
-                        time.sleep(poll_s)
-        else:
-            try:
-                import fcntl
-            except ImportError:
-                fcntl = None
-            if fcntl is not None:
-                while True:
-                    if stop_evt is not None and stop_evt.is_set():
-                        raise KeyboardInterrupt("Stop requested")
-                    try:
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        acquired = True
-                        break
-                    except BlockingIOError:
-                        if stop_evt is not None:
-                            if stop_evt.wait(poll_s):
-                                raise KeyboardInterrupt("Stop requested")
-                        else:
-                            time.sleep(poll_s)
-        yield
-    finally:
-        if acquired:
-            try:
-                if sys.platform == "win32" and msvcrt is not None:
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-            except Exception:
-                pass
-        try:
-            os.close(fd)
-        except OSError:
-            pass
 
 
 def _download_file_with_progress(url, dest, emit, stop_evt, expected_size=None, label="file",
@@ -106,7 +34,7 @@ def _download_file_with_progress(url, dest, emit, stop_evt, expected_size=None, 
     with _DOWNLOAD_LOCKS_GUARD: lock = _DOWNLOAD_LOCKS.setdefault(Path(dest), threading.Lock())
     with lock:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        with _cross_process_lock(dest.with_name(dest.name + ".lock"), stop_evt):
+        with storage._cross_process_lock(dest.with_name(dest.name + ".lock"), stop_evt):
             expected = int(expected_size) if expected_size is not None else None
             if dest.exists():
                 sz = dest.stat().st_size

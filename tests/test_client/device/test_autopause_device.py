@@ -26,39 +26,6 @@ def _clean_env():
 
 
 class AutopauseDeviceIndexTests(unittest.TestCase):
-    def test_current_accel_index_uses_device_state_train_device(self):
-        fake = _fake_torch(current_device=lambda: 0)
-        with mock.patch.object(client.autopause, "torch", fake), \
-             mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(type="cuda", index=2)):
-            self.assertEqual(client.autopause._current_accel_index(), 2)
-
-    def test_current_accel_index_preserves_zero_index(self):
-        fake = _fake_torch(current_device=lambda: 3)
-        with mock.patch.object(client.autopause, "torch", fake), \
-             mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(type="cuda", index=0)):
-            self.assertEqual(client.autopause._current_accel_index(), 0)
-
-    def test_current_accel_index_falls_back_when_device_non_cuda_or_index_unset(self):
-        fake = _fake_torch(current_device=lambda: 1)
-        for dev in (
-            None,
-            types.SimpleNamespace(type="cuda", index=None),
-            types.SimpleNamespace(type="xpu", index=2),
-            types.SimpleNamespace(type="privateuseone", index=2),
-            "cuda:2",
-        ):
-            with self.subTest(dev=dev), \
-                 mock.patch.object(client.autopause, "torch", fake), \
-                 mock.patch.object(client.device_state, "train_device", dev):
-                self.assertEqual(client.autopause._current_accel_index(), 1)
-
-        def broken_current_device():
-            raise RuntimeError("no cuda")
-
-        with mock.patch.object(client.autopause, "torch", _fake_torch(current_device=broken_current_device)), \
-             mock.patch.object(client.device_state, "train_device", None):
-            self.assertEqual(client.autopause._current_accel_index(), 0)
-
     def test_detect_queries_vram_on_selected_training_gpu(self):
         vram_free = {0: 20 * GIB, 2: 20 * GIB}
         seen_mem_info = []
@@ -80,6 +47,7 @@ class AutopauseDeviceIndexTests(unittest.TestCase):
         )
         with mock.patch.dict(os.environ, _clean_env(), clear=True), \
              mock.patch.object(client.autopause, "torch", fake), \
+             mock.patch.object(client.accel, "torch", fake), \
              mock.patch.multiple(client.device_state, train_backend="CUDA",
                                  train_device=types.SimpleNamespace(type="cuda", index=2)), \
              mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
@@ -133,6 +101,7 @@ class AutopauseDeviceIndexTests(unittest.TestCase):
         )
         with mock.patch.dict(os.environ, _clean_env(), clear=True), \
              mock.patch.object(client.autopause, "torch", fake), \
+             mock.patch.object(client.accel, "torch", fake), \
              mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
             monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
             monitor.cpu_busy_pct = 1000.0

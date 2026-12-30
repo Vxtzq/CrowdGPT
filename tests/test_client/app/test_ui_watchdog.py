@@ -138,5 +138,24 @@ class UiWatchdogUploadDrain(unittest.TestCase):
         restart.assert_not_called()
 
 
+class EvalJsTests(unittest.TestCase):
+    def test_returns_result_swallows_errors_and_honors_timeout(self):
+        ok_win = types.SimpleNamespace(evaluate_js=lambda script: f"ok:{script}")
+        self.assertEqual(client.ui_watchdog._eval_js(ok_win, "1+1", timeout=1.0), "ok:1+1")
+
+        def boom(_script):
+            raise RuntimeError("webview closed")
+
+        err_win = types.SimpleNamespace(evaluate_js=boom)
+        self.assertIsNone(client.ui_watchdog._eval_js(err_win, "1+1", timeout=1.0))
+
+        gate = threading.Event()
+        slow_win = types.SimpleNamespace(evaluate_js=lambda _script: gate.wait(5.0) and "late")
+        try:
+            self.assertIsNone(client.ui_watchdog._eval_js(slow_win, "1+1", timeout=0.05))
+        finally:
+            gate.set()
+
+
 if __name__ == "__main__":
     unittest.main()

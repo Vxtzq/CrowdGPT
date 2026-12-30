@@ -21,18 +21,26 @@ def _ui_session_gap(js_result, has_session):
     if not has_session or not isinstance(js_result, str) or not js_result.startswith("L"): return None
     return "restore" if js_result.endswith("B") else "reload"
 
+def _eval_js(window, script, timeout=10.0):
+    """Run window.evaluate_js on a daemon thread with a timeout; return None on error or timeout."""
+    box = {}
+    def _run():
+        try:
+            box["r"] = window.evaluate_js(script)
+        except Exception:
+            pass
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    th.join(timeout)
+    return box.get("r")
+
 def _start_ui_health_watchdog(window, html_getter, api):
     """Linux/WebKitGTK: the web process can die or lose its surface after hours (the window turns white and
     stays white). Probe the page every few seconds; two failed probes in a row reload it and restore the
     dashboard state. CROWDGPT_UI_WATCHDOG=0 disables it."""
     if not sys.platform.startswith("linux") or os.environ.get("CROWDGPT_UI_WATCHDOG", "1") == "0": return
     def _probe():
-        box = {}
-        def _run():
-            try: box["r"] = window.evaluate_js("document.readyState + '|' + (document.body ? document.body.children.length : 0)")
-            except Exception as e: box["e"] = e
-        th = threading.Thread(target=_run, daemon=True); th.start(); th.join(10.0)
-        r = box.get("r")
+        r = _eval_js(window, "document.readyState + '|' + (document.body ? document.body.children.length : 0)")
         return isinstance(r, str) and r.startswith("complete") and not r.endswith("|0")
     def _restore():
         try:
@@ -45,12 +53,8 @@ def _start_ui_health_watchdog(window, html_getter, api):
                 # Qt (QtWebEngine): after load_html the pywebview bridge is not re-registered ("Registered new object
                 # after initialization, existing clients won't be notified!"), so the page shows but its buttons do
                 # nothing. Only a new process fixes that: restart and resume (the same path an update uses).
-                box = {}
-                def _bridge():
-                    try: box["r"] = window.evaluate_js(_UI_STATE_JS)
-                    except Exception: pass
-                th = threading.Thread(target=_bridge, daemon=True); th.start(); th.join(10.0)
-                if isinstance(box.get("r"), str) and box["r"].endswith("-"):
+                state = _eval_js(window, _UI_STATE_JS)
+                if isinstance(state, str) and state.endswith("-"):
                     lab = getattr(api, "_lab", None)
                     if lab is not None and lab.busy():
                         log.info("[ui] pywebview bridge missing after reload while SENECA lab is busy; skipping restart")
@@ -83,13 +87,9 @@ def _start_ui_health_watchdog(window, html_getter, api):
                 bad = 0
                 # The page is alive but may be sitting on the login form over a session that is still signed in and
                 # training (it reset itself). Two checks in a row (about 12 s) before acting.
-                box = {}
-                def _state():
-                    try: box["r"] = window.evaluate_js(_UI_STATE_JS)
-                    except Exception: pass
-                th = threading.Thread(target=_state, daemon=True); th.start(); th.join(10.0)
+                state = _eval_js(window, _UI_STATE_JS)
                 has = bool(getattr(api, "auth_token", None) or getattr(api, "username", None))
-                what = _ui_session_gap(box.get("r"), has)
+                what = _ui_session_gap(state, has)
                 gap = gap + 1 if what else 0
                 if gap >= 2:
                     gap = 0; reloads += 1
