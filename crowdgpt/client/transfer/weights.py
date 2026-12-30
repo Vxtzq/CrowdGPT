@@ -1,5 +1,5 @@
 """Base weights from Hugging Face: content-addressed cache, safetensors loading, prefetch."""
-import gc, json, logging, os, re, tempfile, threading
+import gc, json, logging, os, re, tempfile, threading, time
 from pathlib import Path
 import requests
 import torch
@@ -26,6 +26,9 @@ def _load_safetensors_flat(path, expected_numel, label="weights"):
 
 
 # =================== LOSS / TRAINING ===================
+
+# Same age hf_cache waits before it prunes a partial download.
+_STALE_PART_AGE_SEC = 60 * 60
 
 def _hf_head_identity(url):
     """(content_id, size) of a Hugging Face file WITHOUT following the CDN redirect.
@@ -179,6 +182,12 @@ def fetch_weights_from_hf(md, se, emit):
             except Exception: pass
         path = _weight_blob_path(role, cid, size, revision)
         cached = path.exists() and ((size is not None and path.stat().st_size == int(size)) or (size is None and path.stat().st_size > 10_000_000))
+        want = expected_sha.get(role) or _etag_sha256(cid)
+        if cached and want and want != _etag_sha256(cid):
+            # The blob name does not prove these bytes are the ones the coordinator asked for.
+            cached = checkpoint_diff.digest(path, se) == want
+            # Drop the bad file now so the download cannot take it for a finished one.
+            if not cached: path.unlink(missing_ok=True)
         jobs.append((role, url, path, size, label, cached, cid))
     need = [j for j in jobs if not j[5]]
     for role, url, path, size, label, cached, cid in need:
@@ -188,13 +197,9 @@ def fetch_weights_from_hf(md, se, emit):
         emit("status", "downloading"); emit("overlay_show", {"title_key": "dl_weights", "indeterminate": False})
         emit("log", f"Downloading {', '.join(j[4] for j in need)} from Hugging Face...")
         for role, url, path, size, label, cached, cid in need:
-            download._download_file_with_progress(url, path, emit, se, expected_size=size, label=label)
-            want = expected_sha.get(role) or _etag_sha256(cid)
-            got = transport._sha256_file(path)
-            if got != want:
-                try: path.unlink()
-                except OSError: pass
-                raise RuntimeError(f"{label} SHA-256 mismatch: expected {want}, got {got}")
+            # The hash is checked on the .part before it gets its final name, so a file in the cache is always a checked one.
+            download._download_file_with_progress(url, path, emit, se, expected_size=size, label=label,
+                                                  expected_sha256=expected_sha.get(role) or _etag_sha256(cid))
     hits = sum(1 for j in jobs if j[5])
     emit("log", f"Weight cache: {hits}/{len(jobs)} hit ({100 * hits // max(1, len(jobs))}%)")
     for role, url, path, size, label, cached, cid in jobs:
@@ -207,11 +212,14 @@ def fetch_weights_from_hf(md, se, emit):
     iw = _load_safetensors_flat(paths["model"], exp_model, "model weights")
     ie = _load_safetensors_flat(paths["engram"], exp_engram, "engram weights") if need_engram else None
     try:
+        now = time.time()
         for p in storage.CHECKPOINT_DIR.rglob("*" + storage._PART_SUFFIX):
             if storage._PART_SUFFIX == ".part" and re.search(r"\.gpu-[0-9a-f]{8}\.part$", p.name): continue   # a --gpu worker's
             busy = download._DOWNLOAD_LOCKS.get(p.with_name(p.name[:-len(storage._PART_SUFFIX)]))
             if busy is not None and busy.locked(): continue   # another thread is still downloading it
-            try: p.unlink()
+            # A recent partial may belong to another process, or be kept on purpose so a stopped download can resume.
+            try:
+                if now - p.stat().st_mtime >= _STALE_PART_AGE_SEC: p.unlink()
             except Exception: pass
     except Exception: pass
     return iw, ie
@@ -263,10 +271,7 @@ def prefetch_latest_hf_weights(se=None, emit=None, repo_id=None, need_engram=Non
             want = _etag_sha256(cid)
             if not want: continue   # a file kept here counts as cached later, so only a checked one is kept
             download._download_file_with_progress(url, path, emit or (lambda *a, **k: None), se,
-                                         expected_size=size, label=fn)
-            if transport._sha256_file(path) != want:
-                try: path.unlink()
-                except OSError: pass
+                                         expected_size=size, label=fn, expected_sha256=want)
     except Exception as e:
         log.debug(f"prefetch skipped: {e}")
     except KeyboardInterrupt:

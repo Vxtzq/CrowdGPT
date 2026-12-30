@@ -128,6 +128,7 @@ def _inline_weight_sizes(md):
 
 
 def fetch_task(srv, h, prec, se, emit, hb=None):
+    bad_4xx = 0
     while not se.is_set() and (not hb or not hb.should_stop()):
         try:
             emit('status', 'downloading')
@@ -154,9 +155,16 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
                 raise errors.CoordinatorRejected(f"update required: HTTP 426{' — ' + detail if detail else ''}", status=426)
             if r.status_code != 200:
                 detail = transport._http_detail(r); r.close(); emit('overlay_hide', {})
-                emit('log', f"[wait] /fl/task HTTP {r.status_code}" + (f": {detail}" if detail else "") + " — retrying in 10s")
+                # Like fetch_task_metadata, a refusal that keeps coming back ends this round instead of looping.
+                if 400 <= r.status_code < 500 and r.status_code != 429:
+                    bad_4xx += 1
+                    emit('log', f"[wait] /fl/task HTTP {r.status_code}" + (f": {detail}" if detail else "") + f" (attempt {bad_4xx}/3)")
+                    if bad_4xx >= 3: return None, None
+                else:
+                    emit('log', f"[wait] /fl/task HTTP {r.status_code}" + (f": {detail}" if detail else "") + " — retrying in 10s")
                 if heartbeat._sleep_unless_stopped(se, 10, hb=hb): return None, None
                 continue
+            bad_4xx = 0
             if r.headers.get("X-Status") == "wait":
                 pool_fill = r.headers.get("X-Pool-Fill")
                 pool_size_hdr = r.headers.get("X-Pool-Size")

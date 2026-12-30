@@ -32,8 +32,17 @@ def _fetch_with_retry(url, headers=None, timeout=60, retries=5):
     for a in range(retries):
         try:
             r = requests.get(url, headers=headers, timeout=timeout, allow_redirects=True); r.raise_for_status(); return r
-        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, ChunkedEncodingError, http.client.IncompleteRead):
-            if a < retries - 1: time.sleep(2 ** (a + 1))
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, ChunkedEncodingError, http.client.IncompleteRead,
+                requests.exceptions.HTTPError) as e:
+            # A 5xx or 429 from the CDN is usually gone a moment later. Any other HTTP error is final.
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if isinstance(e, requests.exceptions.HTTPError) and not (status == 429 or (status or 0) >= 500): raise
+            if a < retries - 1:
+                # Free the connection of the failed reply before the next try.
+                try:
+                    if getattr(e, "response", None) is not None: e.response.close()
+                except Exception: pass
+                time.sleep(2 ** (a + 1))
             else: raise
 
 def _sha256_hex(data): return hashlib.sha256(data).hexdigest()

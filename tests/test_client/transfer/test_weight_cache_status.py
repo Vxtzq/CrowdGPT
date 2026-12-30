@@ -75,6 +75,12 @@ def seed_blob(mod, cache_dir, role, cid, size, content):
     return p
 
 
+def _check_like_download(payload, expected_sha256, label):
+    """The real download checks the hash before the file gets its final name."""
+    if expected_sha256 is not None and hashlib.sha256(payload).hexdigest() != expected_sha256:
+        raise RuntimeError(f"Failed to download {label}: SHA-256 mismatch for {label}")
+
+
 def _run_fetch(mod, cache_dir, md, write_download_bytes=None, rec=None, calls=None, loads=None, heads=None):
     """Call the real fetch_weights_from_hf with every network touch replaced by a fake.
 
@@ -91,11 +97,13 @@ def _run_fetch(mod, cache_dir, md, write_download_bytes=None, rec=None, calls=No
     snapshots = []
     stop = threading.Event()
 
-    def fake_download(url, dest, emit, stop_evt, expected_size=None, label="file"):
+    def fake_download(url, dest, emit, stop_evt, expected_size=None, label="file", expected_sha256=None):
         dest = Path(dest)
-        calls.append({"url": url, "dest": dest, "expected_size": expected_size, "label": label})
+        calls.append({"url": url, "dest": dest, "expected_size": expected_size, "label": label,
+                      "expected_sha256": expected_sha256})
         payload = (write_download_bytes(dest) if write_download_bytes
                    else DOWNLOAD_BYTE * int(expected_size or 0))
+        _check_like_download(payload, expected_sha256, label)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(payload)
         return dest
@@ -276,6 +284,7 @@ class WeightStatusVerification(unittest.TestCase):
         busy_part.write_bytes(b"half-download")
         stale_part = blob_path(CLIENT, "model", MODEL_CID, MODEL_SIZE).with_suffix(".safetensors.part")
         stale_part.write_bytes(b"stale")
+        os.utime(stale_part, (self.old_mtime(), self.old_mtime()))
         lock = threading.Lock()
         lock.acquire()  # simulate an in-flight download of that blob
         saved = dict(CLIENT.download._DOWNLOAD_LOCKS)
@@ -291,6 +300,80 @@ class WeightStatusVerification(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertFalse(stale_part.exists(), "stale .part not cleaned up")
         self.assertTrue(busy_part.exists(), "lazy cleanup deleted the .part of a busy blob")
+
+    def test_part_cleanup_keeps_a_recent_partial(self):
+        seed_blob(CLIENT, self.cache, "model", MODEL_CID, MODEL_SIZE, b"M" * MODEL_SIZE)
+        seed_blob(CLIENT, self.cache, "engram", ENGRAM_CID, ENGRAM_SIZE, b"E" * ENGRAM_SIZE)
+        # a stopped prefetch of another revision, kept so it can resume
+        recent = self.cache / "hf_weights" / "blobs" / ("model__" + "f" * 64 + "__4096.safetensors.part")
+        recent.write_bytes(b"half")
+        _run_fetch(CLIENT, self.cache, make_md())
+        self.assertTrue(recent.exists(), "cleanup deleted a partial that was written a moment ago")
+
+    # -- a cached blob is checked against the coordinator's hash when its name cannot vouch for it --
+    def test_cached_blob_with_another_sha_is_downloaded_again(self):
+        good = {"model": hashlib.sha256(DOWNLOAD_BYTE * MODEL_SIZE).hexdigest(),
+                "engram": hashlib.sha256(DOWNLOAD_BYTE * ENGRAM_SIZE).hexdigest()}
+        # HEAD gave no etag, so the blob is keyed by revision and its name proves nothing
+        heads = {MODEL_URL: (None, MODEL_SIZE), ENGRAM_URL: (None, ENGRAM_SIZE)}
+        seed_blob(CLIENT, self.cache, "model", None, MODEL_SIZE, b"O" * MODEL_SIZE)
+        seed_blob(CLIENT, self.cache, "engram", None, ENGRAM_SIZE, DOWNLOAD_BYTE * ENGRAM_SIZE)
+        _, _, rec, calls, loads, _ = _run_fetch(
+            CLIENT, self.cache, make_md(model_sha=good["model"], engram_sha=good["engram"]), heads=heads)
+        self.assertEqual([c["label"] for c in calls], ["model_bf16.safetensors"])
+        self.assertEqual(calls[0]["expected_sha256"], good["model"])
+        self.assertEqual(blob_path(CLIENT, "model", None, MODEL_SIZE).read_bytes(), DOWNLOAD_BYTE * MODEL_SIZE)
+        self.assertEqual(len(loads), 2)
+
+    def test_bad_cached_blob_of_unknown_size_is_not_loaded(self):
+        # Neither the metadata nor HEAD gives a size, so only the 10 MB floor marks a blob as finished.
+        # The real download runs here, with only its HTTP GET faked.
+        big = 10_000_000 + 4096
+        good_bytes = DOWNLOAD_BYTE * big
+        good_sha = hashlib.sha256(good_bytes).hexdigest()
+        md = make_md(model_sha=good_sha)
+        md["weights"]["files"]["model"]["size"] = None
+        seed_blob(CLIENT, self.cache, "engram", ENGRAM_CID, ENGRAM_SIZE, b"E" * ENGRAM_SIZE)
+        bad = seed_blob(CLIENT, self.cache, "model", None, None, b"O" * big)
+        heads = {MODEL_URL: (None, None), ENGRAM_URL: (ENGRAM_CID, ENGRAM_SIZE)}
+        gets, loads = [], []
+
+        def fake_get(url, headers=None, **kw):
+            gets.append(url)
+            chunks = [good_bytes[i:i + 1024 * 1024] for i in range(0, big, 1024 * 1024)]
+            return mock.Mock(status_code=200, headers={"content-length": str(big)},
+                             iter_content=lambda chunk_size=None: iter(chunks))
+
+        def fake_load(path, expected_numel, label="weights"):
+            loads.append((label, Path(path).read_bytes() == good_bytes))
+            return object()
+
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(CLIENT.config, "ENGRAM_ACTIVE", True))
+            stack.enter_context(mock.patch.object(CLIENT.weights, "_hf_head_identity", side_effect=lambda u: heads[u]))
+            stack.enter_context(mock.patch.object(CLIENT.weights.requests, "head", side_effect=OSError("offline")))
+            stack.enter_context(mock.patch.object(CLIENT.download.requests, "get", side_effect=fake_get))
+            stack.enter_context(mock.patch.object(CLIENT.weights, "_load_safetensors_flat", side_effect=fake_load))
+            CLIENT.weights.fetch_weights_from_hf(md, threading.Event(), Recorder())
+
+        self.assertEqual(gets, [MODEL_URL])
+        self.assertEqual(bad.read_bytes(), good_bytes)
+        self.assertIn(("model weights", True), loads)
+
+    def test_download_does_not_return_an_unchecked_file_of_unknown_size(self):
+        # The download itself must not trust a big file at the destination when a hash is given.
+        dest = self.cache / "blob.safetensors"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"O" * (10_000_000 + 1))
+        good_bytes = DOWNLOAD_BYTE * 1024
+        resp = mock.Mock(status_code=200, headers={"content-length": "1024"},
+                         iter_content=lambda chunk_size=None: iter([good_bytes]))
+        with mock.patch.object(CLIENT.download.requests, "get", return_value=resp) as get:
+            CLIENT.download._download_file_with_progress(
+                MODEL_URL, dest, lambda *a: None, threading.Event(), expected_size=None, label="model",
+                expected_sha256=hashlib.sha256(good_bytes).hexdigest())
+        get.assert_called_once()
+        self.assertEqual(dest.read_bytes(), good_bytes)
 
     # -- guard: metadata must advertise Hugging Face weights ---------------------------------
     def test_non_hf_metadata_rejected_before_any_download(self):
@@ -360,7 +443,7 @@ class WeightStatusVerification(unittest.TestCase):
                 return MODEL_CID, MODEL_SIZE
             return ENGRAM_CID, ENGRAM_SIZE
 
-        def fake_download(url, dest, emit, stop_evt, expected_size=None, label="file"):
+        def fake_download(url, dest, emit, stop_evt, expected_size=None, label="file", expected_sha256=None):
             calls.append((url, label, expected_size))
             Path(dest).parent.mkdir(parents=True, exist_ok=True)
             Path(dest).write_bytes(DOWNLOAD_BYTE * int(expected_size or 0))
@@ -538,10 +621,12 @@ class WeightHashAlwaysChecked(unittest.TestCase):
         resp = mock.Mock(ok=True)
         resp.json.return_value = {"sha": REVISION}
 
-        def fake_download(url, dest, emit, stop_evt, expected_size=None, label="file"):
+        def fake_download(url, dest, emit, stop_evt, expected_size=None, label="file", expected_sha256=None):
             calls.append(label)
+            payload = write(label) if write else DOWNLOAD_BYTE * int(expected_size or 0)
+            _check_like_download(payload, expected_sha256, label)
             Path(dest).parent.mkdir(parents=True, exist_ok=True)
-            Path(dest).write_bytes(write(label) if write else DOWNLOAD_BYTE * int(expected_size or 0))
+            Path(dest).write_bytes(payload)
             return Path(dest)
 
         with ExitStack() as stack:

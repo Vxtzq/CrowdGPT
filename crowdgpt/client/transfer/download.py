@@ -39,7 +39,7 @@ def _download_file_with_progress(url, dest, emit, stop_evt, expected_size=None, 
             if dest.exists():
                 sz = dest.stat().st_size
                 if expected is not None and sz == expected and verified(dest): return dest
-                if expected is None and sz > 10_000_000: return dest
+                if expected is None and sz > 10_000_000 and verified(dest): return dest
                 try: dest.unlink()
                 except Exception: pass
             # Prefetch and foreground callers share this destination lock. A patch

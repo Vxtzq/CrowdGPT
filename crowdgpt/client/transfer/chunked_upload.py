@@ -78,7 +78,10 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
                 if getattr(e, "response", None) is not None and e.response.status_code == 429:
                     try: retry_after = max(1, int(e.response.headers.get("Retry-After", "60")))
                     except (TypeError, ValueError): retry_after = 60
-                    wait_s = min(retry_after, 3600)
+                    # A rate limit counts against the same budget as any other transient error on this chunk.
+                    left = chunk_deadline - time.monotonic()
+                    if left <= 0: raise
+                    wait_s = min(retry_after, 3600, max(1, math.ceil(left)))
                     emit("log", f"⏳ Server rate-limited chunk {idx+1}/{chunks}; waiting {wait_s}s")
                     if se.wait(wait_s): raise KeyboardInterrupt("Stop requested")
                     continue
@@ -144,7 +147,7 @@ def chunked_submit_delta(srv, h, delta_path, meta, emit, se):
             emit("log", f"The coordinator no longer knows this upload ({e}). Starting it again ({restarts}/{MAX_UPLOAD_RESTARTS}).")
         except Exception as e:
             msg = str(e)
-            if ("CHUNK_TOO_LARGE" in msg or "413" in msg) and chunk_size > 8 * 1024 * 1024:
+            if "CHUNK_TOO_LARGE" in msg and chunk_size > 8 * 1024 * 1024:
                 chunk_size = max(8 * 1024 * 1024, chunk_size // 2)
                 emit("log", f"Chunk too large. Reducing to {chunk_size / (1024 * 1024):.0f} MB and retrying."); continue
             raise
