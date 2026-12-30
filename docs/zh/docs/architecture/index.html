@@ -36,7 +36,7 @@
 <h2 id="why-it-is-built-this-way">为什么这样设计<a class="anchor" href="#why-it-is-built-this-way" aria-label="本节链接">#</a></h2>
 <p>大文件直接从 Hugging Face 下载。服务器只告诉你用哪个版本的模型，以及它的大小和 SHA-256 哈希。截至 2026 年 12 月 14 日，服务器自上次启动以来已回应了 2,420 次任务请求，而它亲自发送模型只有一次。</p>
 <p>服务器不做训练，所以不需要显卡。它做的是对长串数字求和、比较，处理器就能完成。</p>
-<p>单看一份结果，我们无法判断它是否正确，所以每个任务都要做两遍，由两台互不通信的电脑完成，再把结果拿来<a href="../../../zh/docs/comparing-results/">比较</a>。代价是一半的计算量花在了检验上。</p>
+<p>单看一份结果，我们无法判断它是否正确，所以任务要做两遍，由两台互不通信的电脑完成，再把结果拿来<a href="../../../zh/docs/comparing-results/">比较</a>。长期没有出错记录的账号会单独领到一些任务，但其中随机抽出的一部分仍会这样检验。配对的任务越少，网络的算力就有越多用在模型上。</p>
 <p>各个小组不用互相等待。每个小组一完成就修改模型。慢的小组不会拖累别人，但它的结果是从较旧的模型副本出发的，所以<a href="../../../zh/docs/merging/">分量会小一些</a>。</p>
 <h2 id="who-checks-what">谁检查什么<a class="anchor" href="#who-checks-what" aria-label="本节链接">#</a></h2>
 <div class="table" tabindex="0" role="region" aria-label="表格: 检查, 由谁执行, 不通过时"><table><thead><tr><th scope="col">检查</th><th scope="col">由谁执行</th><th scope="col">不通过时</th></tr></thead><tbody><tr><td>模型与服务器公布的 SHA-256 哈希一致</td><td>客户端</td><td>删除该文件</td></tr><tr><td>模型来自 <code>huggingface.co</code></td><td>客户端</td><td>不下载</td></tr><tr><td>更新带有项目的签名</td><td>客户端</td><td>不安装</td></tr><tr><td>任务是分给这个客户端的，并且没有过期</td><td>服务器</td><td>拒绝结果</td></tr><tr><td>结果里没有无效的数字</td><td>两者</td><td>客户端不发送，服务器也会拒绝</td></tr><tr><td>两份结果一致</td><td>服务器</td><td>两份都丢弃</td></tr></tbody></table></div>

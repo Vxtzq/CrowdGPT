@@ -109,6 +109,15 @@ class WiringTest(unittest.TestCase):
         self.assertLess(src.index("if not guard._weights_finite(model):"), src.index("delta_encode.encode("))
         self.assertLess(src.index("if not guard._weights_finite(model):"), src.index("_submit_delta_background("))
 
+    def test_abandoned_tasks_are_released_on_the_coordinator(self):
+        # A pool waits for a seat that is never handed back, so every early exit must release it.
+        src = inspect.getsource(client.rounds.run_single_round_wrapper)
+        release = "transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)"
+        weights_check = src.index("if not guard._weights_finite(model):")
+        self.assertIn(release, src[weights_check:src.index("emit('status', 'uploading')", weights_check)])
+        arch_check = src.index("if not hardware._check_arch_and_warn(emit, _dev_idx):")
+        self.assertIn(release, src[arch_check:src.index("raise errors.ArchIncompatible(", arch_check)])
+
     def test_non_finite_losses_stay_out_of_the_reported_mean(self):
         src = inspect.getsource(client.rounds.run_single_round_wrapper)
         self.assertEqual(src.count("if math.isfinite(lval):"), 1)

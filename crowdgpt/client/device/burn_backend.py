@@ -670,6 +670,14 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
     if not burn_bin:
         emit('log', missing_bin_message(backend_name))
         return 3
+    if not v2 and storage._GPU_PIN is not None and not storage._MULTI_GPU_INDICES:
+        # Only the v2 engine takes a device index. Burn and crowdgpt-rs pick their own card, so a
+        # --gpu worker would train on that card under the id of the GPU it was pinned to.
+        # A --gpus worker also sets the pin but keeps running these engines as it did before.
+        emit('log', f"{engine} cannot be told which GPU to use, so --gpu {int(storage._GPU_PIN)} does not work "
+                    f"with {backend_name}. Use --gpu with PyTorch or a v2-cuda, v2-rocm or v2-vulkan backend, "
+                    f"or restart without --gpu to run {engine}.")
+        return 3
     device = _DEVICES.get(str(backend_name or "").strip().lower(), "vulkan")
     device_arg = device
     gpu_idx = None

@@ -215,6 +215,28 @@ class BrokenPackage(unittest.TestCase):
                 self.asked.clear(); self.fix()
                 self.assertEqual(self.asked, []); self.assertIn("updates are turned off", self.said[-1])
 
+    def test_rocm_autoupdate_0_turns_updates_off_on_rocm_only(self):
+        with mock.patch.dict(client.os.environ, {"CROWDGPT_ROCM_AUTOUPDATE": "0"}):
+            with mock.patch.object(client, "_torch_is_rocm", return_value=True):
+                self.fix(); self.assertEqual(self.asked, []); self.assertIn("updates are turned off", self.said[-1])
+            with mock.patch.object(client, "_torch_is_rocm", return_value=False), self.assertRaises(Restarted):
+                self.fix()
+        self.reset()
+        with mock.patch.dict(client.os.environ, {"CROWDGPT_ROCM_AUTOUPDATE": "1"}), \
+             mock.patch.object(client, "_torch_is_rocm", return_value=True), self.assertRaises(Restarted):
+            self.fix()
+
+    def test_rocm_torch_is_found_from_version_py_without_importing_torch(self):
+        torch_dir = self.home / "fake-torch"; torch_dir.mkdir()
+        spec = types.SimpleNamespace(submodule_search_locations=[str(torch_dir)])
+        for text, rocm in (("hip: Optional[str] = '6.2.41133'\n", True), ("hip = '6.1'\n", True),
+                           ("hip: Optional[str] = None\n", False), ("cuda = '12.4'\nhip = None\n", False)):
+            with self.subTest(text=text), mock.patch("importlib.util.find_spec", return_value=spec):
+                (torch_dir / "version.py").write_text(text, encoding="utf-8")
+                self.assertIs(client._torch_is_rocm(), rocm)
+        with mock.patch("importlib.util.find_spec", return_value=None):
+            self.assertFalse(client._torch_is_rocm())
+
     def test_an_off_policy_stops_the_fix_and_ask_does_not(self):
         policy = self.home / "checkpoints" / "update_policy.json"
         policy.parent.mkdir(parents=True, exist_ok=True)

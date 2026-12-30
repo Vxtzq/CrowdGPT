@@ -66,6 +66,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         if device_state.train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
             _dev_idx = device_state.train_device.index if (device_state.train_device is not None and device_state.train_device.index is not None) else 0
             if not hardware._check_arch_and_warn(emit, _dev_idx):
+                # Hand the seat back so the pool can offer it to someone else.
+                transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
                 raise errors.ArchIncompatible(f"GPU {_dev_idx} has no matching kernels in installed PyTorch")
 
         optim_mode = task_meta._cohort_optimizer(cc_optim, emit)
@@ -471,7 +473,9 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         if not guard._weights_finite(model):
             emit('log', "The trained weights contain NaN/Inf; discarding this task without uploading "
                         "(the coordinator bans the whole subnet for 24 h on a non-finite delta).")
-            uck.clear(); solo_adamw.clear(); return
+            uck.clear(); solo_adamw.clear()
+            transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
+            return
         emit('status', 'uploading')
         for _o in (ob, oe):
             try: _o.zero_grad(set_to_none=True)

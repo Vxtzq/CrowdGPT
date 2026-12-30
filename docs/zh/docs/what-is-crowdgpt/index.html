@@ -27,7 +27,7 @@
 <p>模型是一长串数字，叫作<button type="button" class="term" popovertarget="term-131">权重</button><span popover id="term-131" class="def"><b>权重</b> 构成模型的那些数字。训练就是一点一点地改变它们。 <a href="../../../zh/docs/glossary/#weights">词汇表</a></span>。训练就是给它看真实的文本，让它猜下一个词，每次猜错就把这些数字改动一点。这要重复几十亿次，所以需要这么多算力。</p>
 <h2 id="shared-among-many-computers">由许多电脑分担<a class="anchor" href="#shared-among-many-computers" aria-label="本节链接">#</a></h2>
 <p>公司在装满显卡的机房里做这件事。我们用的是大家本来就有的电脑。</p>
-<p>服务器把工作切成一个个<button type="button" class="term" popovertarget="term-132">任务</button><span popover id="term-132" class="def"><b>任务</b> 一份训练工作：一段要学习的文本，以及要完成的步数。通常需要 10 到 50 分钟。 <a href="../../../zh/docs/glossary/#task">词汇表</a></span>。你的电脑下载当前的模型，用一段文本学习一阵子，再把它提议的改动发回去。服务器把这些改动和另一台做了同一任务的电脑的结果比较，然后加进模型。接着用稍好一点的模型重新开始。</p>
+<p>服务器把工作切成一个个<button type="button" class="term" popovertarget="term-132">任务</button><span popover id="term-132" class="def"><b>任务</b> 一份训练工作：一段要学习的文本，以及要完成的步数。通常需要 10 到 50 分钟。 <a href="../../../zh/docs/glossary/#task">词汇表</a></span>。你的电脑下载当前的模型，用一段文本学习一阵子，再把它提议的改动发回去。服务器会检验这些改动，常常是和另一台做了同一任务的电脑的结果比较，然后加进模型。接着用稍好一点的模型重新开始。</p>
 <h2 id="what-comes-out-of-it">最后得到什么<a class="anchor" href="#what-comes-out-of-it" aria-label="本节链接">#</a></h2>
 <p>模型发布在 <a href="https://huggingface.co/CrowdGPT/Crowd-v1.7" target="_blank" rel="noopener">Hugging Face</a> 上，任何人都可以下载。程序和服务器采用 GPL-3.0 许可证，模型可以<a href="../../../zh/docs/use-the-model/#conditions">自由使用和修改</a>。训练文本采用 MIT 许可证。</p>
 <p>现在正在训练的模型叫 Crowd-v1.7。按今天的标准它很小，训练也还在早期：它能写出正确的英语句子，但经常说出不符合事实的话。详情见<a href="../../../zh/docs/the-model/">模型</a>。</p>

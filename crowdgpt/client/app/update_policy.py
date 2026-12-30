@@ -16,7 +16,18 @@ _UPDATE_ALIASES = {"a": "off", "off": "off", "never": "off", "no": "off", "0": "
                    "b": "ask", "ask": "ask",
                    "c": "auto", "auto": "auto", "yes": "auto", "1": "auto"}
 _UPDATE_PROMPTED = set()             # versions already announced this session (ask mode shows each once)
-_UPDATE_APPROVED = threading.Event() # user pressed "Update now" while a round was running: apply at the round boundary
+
+class _Approval(threading.Event):
+    """"Update now" pressed while a round was running. It holds the version the notice showed, and only
+    that version gets installed at the round boundary."""
+    version = None
+    def approve(self, version):
+        self.version = version; self.set()
+    def clear(self):
+        self.version = None; super().clear()
+
+_UPDATE_APPROVED = _Approval()       # user pressed "Update now" while a round was running: apply at the round boundary
+_UPDATE_LAST_OFFER = None            # the last version the update notice announced
 _REPAIR_RUNNING = threading.Lock()   # held while the dashboard's Repair runs: one at a time, and training does not start
 REPAIR_UPLOAD_WAIT = 600             # seconds a repair waits for the upload in flight before it gives up
 
@@ -26,6 +37,10 @@ def _repair_blocks_restart():
     if not _REPAIR_RUNNING.locked(): return False
     log.info("[update] a repair is running: the new version is installed, and takes over at the next start")
     return True
+
+def _approve_update(version=None):
+    """Record "Update now" for `version`, the one the notice showed (the last one announced if the page did not say)."""
+    _UPDATE_APPROVED.approve(str(version) if version else _UPDATE_LAST_OFFER)
 
 def _update_mode():
     """off | ask | auto | pending. CROWDGPT_UPDATE_POLICY (a/b/c or off/ask/auto) wins, then the saved choice;
@@ -84,7 +99,8 @@ def _offer_update(emit):
     remote, _hp, _hh = launcher._fetch_remote_version()
     if not remote or launcher._parse_version(remote) <= launcher._parse_version(launcher.CLIENT_VERSION): return None
     if remote not in _UPDATE_PROMPTED:
-        _UPDATE_PROMPTED.add(remote)
+        global _UPDATE_LAST_OFFER
+        _UPDATE_PROMPTED.add(remote); _UPDATE_LAST_OFFER = remote
         emit('update_available', {"version": remote, "current": launcher.CLIENT_VERSION, "url": GITHUB_URL + "/commits/release"})
     return remote
 
@@ -130,14 +146,26 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
         if upload._upload_active() and stop is None: return
         version, files = launcher._newer_release()         # downloaded and checked once: this is what gets installed
         if not version: return
+        if mode == "ask" and version != getattr(_UPDATE_APPROVED, "version", None):
+            # The user agreed to the version they were shown, not to this newer one, so ask again
+            _UPDATE_APPROVED.clear(); _offer_update(emit)
+            return
+        if upload._upload_active() and stop is None:
+            log.info(f"[update] version {version} is ready, but an upload is running: the update waits for a later check")
+            return
         if upload._upload_active():
             emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
             while upload._upload_active() and not stop(): time.sleep(0.5)
             if stop(): return
-        if launcher._apply_update(files):
+        applied = launcher._apply_update(files)
+        if _UPDATE_APPROVED.is_set():
+            # Tried once. If it failed, the notice may show again so the user can choose again
+            _UPDATE_APPROVED.clear()
+            if not applied: _UPDATE_PROMPTED.discard(version)
+        if applied:
             emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2)
             if not _repair_blocks_restart() and not upload._upload_active(): launcher._restart_self(resume_training=resume())
-    except Exception: pass
+    except Exception as e: log.debug(f"[update] check between rounds failed: {e}")
 
 def _idle_busy(api):
     """Something that an update must not interrupt (or whose files it must not swap): an upload, a repair, a round."""

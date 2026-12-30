@@ -1125,8 +1125,20 @@ def _early_update_policy(base):
         return str(json.loads((base / "checkpoints" / "update_policy.json").read_text(encoding="utf-8")).get("mode", "")).lower()
     except Exception: return ""
 
+def _torch_is_rocm():
+    """True when the installed torch is a ROCm build. It reads torch/version.py and does not import torch."""
+    try:
+        import importlib.util
+        spec = importlib.util.find_spec("torch")
+        if spec is None or not spec.submodule_search_locations: return False
+        text = (Path(list(spec.submodule_search_locations)[0]) / "version.py").read_text(encoding="utf-8")
+        return bool(re.search(r"""^hip\s*(?::[^=\n]*)?=\s*['"][^'"]+['"]""", text, re.M))
+    except Exception: return False
+
 def _updates_turned_off(base):
     if "--no-update" in sys.argv[1:] or os.environ.get("CROWDGPT_NO_UPDATE", "").strip().lower() in ("1", "true", "yes", "on"): return True
+    # The deprecated CROWDGPT_ROCM_AUTOUPDATE=0 still means updates off on ROCm, as in the package
+    if os.environ.get("CROWDGPT_ROCM_AUTOUPDATE", "").strip().lower() in ("0", "false", "no", "off") and _torch_is_rocm(): return True
     return _early_update_policy(base) in ("a", "off", "never", "no", "0")
 
 def _fix_broken_package(error):
