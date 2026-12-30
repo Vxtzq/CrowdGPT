@@ -735,6 +735,7 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
     try:
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding="utf-8", errors="replace",   # the engines write UTF-8; Windows would decode it as cp936, cp1252, ...
             bufsize=1, env=env, start_new_session=(os.name != "nt"),
         )
     except Exception as exc:
