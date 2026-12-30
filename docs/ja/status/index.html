@@ -14,7 +14,7 @@
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../../static/site.css?v=9fb6b7d6de12">
 </head>
-<body data-goal-total="500" class="network">
+<body data-goal-total="600" class="network">
 <a class="skip" href="#main">本文へ移動</a>
 <div class="news"><p lang="en">Crowd-v1.7 is here! We're getting some technical hurdles though😵‍💫 More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">隠す</button></div>
 <header class="top"><a class="logo" href="../../ja/" aria-label="CrowdGPT トップページ"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
@@ -27,7 +27,7 @@
 <dl class="nums"><div><dt>最近アクティブなクライアント</dt><dd data-n="computers">–</dd></div><div><dt>24 時間に終わったタスク</dt><dd data-n="day">–</dd></div><div><dt>モデルへの変更</dt><dd data-n="step">–</dd></div><div><dt>処理したトークン</dt><dd data-n="tokens">–</dd></div></dl>
 <section class="sec"><h2>1 時間ごとのタスクとトークン</h2><p>1 つのタスクは 2 台のコンピューターが行い、結果が一致すると数に入ります。いま、<span data-n="working">–</span> 件のタスクが進んでいます。</p><fieldset class="theme" id="hours-range"><legend>期間</legend><label><input type="radio" name="hours-range" value="day" checked><span>24 時間</span></label><label><input type="radio" name="hours-range" value="all"><span>最初から</span></label></fieldset><div class="chart" id="hours"></div></section>
 <section class="sec"><h2>モデルの予想は当たりやすくなっています</h2><p>線はラウンドごとの平均<a href="../../ja/docs/glossary/#loss">損失</a>で、次に実際に来た単語にモデルがどれだけ驚いたかを表します。低いほど良い値です。このグラフの最初では、<span data-n="choices-first">363</span> 語の中から選ぶのと同じくらい分からずにいました。直近の 1 ラウンドでは、<span data-n="choices">–</span> です。</p><div class="chart" id="loss"></div><p class="live">学習に使った文章で測った値です。まだ見たことのない文章でどれくらいできるかは分かりません。</p></section>
-<section class="sec"><h2>このバージョンの進み具合</h2><p>Crowd-v1.7 は 5000 億トークンで学習する予定で、十億トークン単位では <span data-n="goal">–</span> まで終わりました。</p><div class="bar" data-bar><i></i></div><p>組になった 2 台の両方が数に入るので、モデルが目にした違う文章はおよそ半分になります。<a href="../../ja/roadmap/">これまでのモデル</a></p></section>
+<section class="sec"><h2>このバージョンの進み具合</h2><p>Crowd-v1.7 は 6000 億トークンで学習する予定で、十億トークン単位では <span data-n="goal">–</span> まで終わりました。</p><div class="bar" data-bar><i></i></div><p>組になった 2 台の両方が数に入るので、モデルが目にした違う文章はおよそ半分になります。<a href="../../ja/roadmap/">これまでのモデル</a></p></section>
 <div class="split"><section class="sec"><h2>どんなコンピューターで学習しているか</h2><p>相手を待っているコンピューターと、タスクに取り組んでいるコンピューターです。組は、似たハードウェアの間でしか作られません。</p><ul class="bars" id="hardware"></ul></section>
 <section class="sec"><h2>国ごと</h2><p>直近 15 分に動いていたコンピューターです。<a href="../../ja/#where">トップページに地図</a>があります。</p><ul class="bars" id="countries"></ul></section></div>
 <section class="sec"><h2>いま起きたこと</h2><p id="log-say"></p><ol class="log" id="log"></ol><p>これらの数字はすべて<a href="../../ja/docs/public-data/">公開</a>されています。</p></section>

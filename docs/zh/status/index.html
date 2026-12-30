@@ -14,7 +14,7 @@
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../../static/site.css?v=9fb6b7d6de12">
 </head>
-<body data-goal-total="500" class="network">
+<body data-goal-total="600" class="network">
 <a class="skip" href="#main">跳到正文</a>
 <div class="news"><p lang="en">Crowd-v1.7 is here! We're getting some technical hurdles though😵‍💫 More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">隐藏</button></div>
 <header class="top"><a class="logo" href="../../zh/" aria-label="CrowdGPT 首页"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
@@ -27,7 +27,7 @@
 <dl class="nums"><div><dt>近期活跃客户端</dt><dd data-n="computers">–</dd></div><div><dt>24 小时内完成的任务</dt><dd data-n="day">–</dd></div><div><dt>对模型的改动</dt><dd data-n="step">–</dd></div><div><dt>已处理的 token</dt><dd data-n="tokens">–</dd></div></dl>
 <section class="sec"><h2>每小时完成的任务和 token</h2><p>每个任务由两台电脑各自完成，结果一致才会计入。现在有 <span data-n="working">–</span> 个任务正在进行中。</p><fieldset class="theme" id="hours-range"><legend>时间段</legend><label><input type="radio" name="hours-range" value="day" checked><span>24 小时</span></label><label><input type="radio" name="hours-range" value="all"><span>从一开始</span></label></fieldset><div class="chart" id="hours"></div></section>
 <section class="sec"><h2>模型越猜越准</h2><p>这条线是每一轮的平均<a href="../../zh/docs/glossary/#loss">损失</a>：模型对真正出现的下一个词有多意外。越低越好。在这张图开始时，它就像要在 <span data-n="choices-first">363</span> 个词里挑一个那样拿不准。最近一个完整的轮次里，是 <span data-n="choices">–</span>。</p><div class="chart" id="loss"></div><p class="live">这是在训练用的文本上测得的。它说明不了模型面对从未见过的文本会表现如何。</p></section>
-<section class="sec"><h2>这个版本进展到哪里</h2><p>我们计划用 5000 亿个 token 训练 Crowd-v1.7，目前完成了 <span data-n="goal">–</span> 十亿。</p><div class="bar" data-bar><i></i></div><p>一对电脑的两边都会计入，所以模型实际读到的不同文本大约只有一半。<a href="../../zh/roadmap/">我们的其他模型</a></p></section>
+<section class="sec"><h2>这个版本进展到哪里</h2><p>我们计划用 6000 亿个 token 训练 Crowd-v1.7，目前完成了 <span data-n="goal">–</span> 十亿。</p><div class="bar" data-bar><i></i></div><p>一对电脑的两边都会计入，所以模型实际读到的不同文本大约只有一半。<a href="../../zh/roadmap/">我们的其他模型</a></p></section>
 <div class="split"><section class="sec"><h2>它们用什么训练</h2><p>正在等待搭档或正在做任务的电脑。只有硬件相近的电脑才会配成一对。</p><ul class="bars" id="hardware"></ul></section>
 <section class="sec"><h2>按国家</h2><p>最近 15 分钟内活跃的电脑。首页上有<a href="../../zh/#where">一张地图</a>。</p><ul class="bars" id="countries"></ul></section></div>
 <section class="sec"><h2>刚刚发生了什么</h2><p id="log-say"></p><ol class="log" id="log"></ol><p>所有这些数字都是<a href="../../zh/docs/public-data/">公开的</a>。</p></section>
