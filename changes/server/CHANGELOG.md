@@ -4,6 +4,22 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.47 - 2026-12-30
+
+### Fixed
+- Power-solo MathMix forcing (`CROWDGPT_POWER_SOLO_MATHMIX=1`) now stops based on actual verified applied tokens trained on the auxiliary dataset (`CROWDGPT_POWER_SOLO_MATHMIX_MAX_TOKENS`, default `10,000,000,000` = 10B tokens; `0` = unlimited) instead of stopping after a single 50-chunk pointer wrap (when `epochsCompleted` reached 1, which only trained ~410M tokens because each solo task samples one ~8.2M-token sub-chunk from a 200M-token chunk). Verified auxiliary tokens are persisted in `auxDatasetStats.totalTokensTrained` across restarts, and `auxDataset` telemetry now exposes `totalTokensTrained`, `powerSoloMaxTokens`, and `powerSoloProgressPct`.
+
+## 3.46 - 2026-12-30
+
+### Changed
+- Power-solo MathMix forcing now ends after one full auxiliary epoch (the 50 chunks / 10B tokens of `CrowdGPT/CrowdGPT-v2-MathMix-10B`): the power user returns to normal matchmaking and the primary 600B dataset instead of repeating MathMix in later epochs. `auxDataset` telemetry exposes `powerSoloActive`, `powerSoloExhausted` and `powerSoloMaxEpochs`.
+
+## 3.45 - 2026-12-30
+
+### New
+- Added optional auxiliary binary dataset pool mixing through `CROWDGPT_AUX_DATASET_REPO_ID` and `CROWDGPT_AUX_POOL_PROB` (disabled when unset or `0.0`), with an independent auxiliary chunk discovery/permutation/pointer, persisted per-pool dataset metadata, identical `datasetConfig` for every cohort member and graceful fallback to the primary dataset. Rebased from draft PR #194 by drluc1.
+- Added `CROWDGPT_POWER_SOLO_MATHMIX=1` so a power user's solo pool always trains on the auxiliary dataset (defaulting to `CrowdGPT/CrowdGPT-v2-MathMix-10B` when `CROWDGPT_AUX_DATASET_REPO_ID` is unset) without joining public pools or moving the primary network dataset. `auxDataset.powerSolo` is exposed in the dataset telemetry.
+
 ## 3.44 - 2026-12-30
 
 ### Fixed
