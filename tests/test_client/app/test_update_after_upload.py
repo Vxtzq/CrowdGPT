@@ -26,17 +26,22 @@ class _Case(unittest.TestCase):
         self.release = threading.Event(); self.addCleanup(self.release.set)
         self.training = threading.Event()                      # Stop
         for p in (mock.patch.object(client.upload, "_upload_thread", None),
-                  mock.patch.multiple(client.update_policy, _UPDATE_APPROVED=threading.Event(), _UPDATE_PROMPTED=set(),
+                  mock.patch.multiple(client.update_policy, _UPDATE_APPROVED=client.update_policy._Approval(), _UPDATE_PROMPTED=set(),
+                                      _UPDATE_LAST_OFFER=None,
                                       _update_mode=lambda: self.mode),
                   # client.py's own functions, which the package reaches through `launcher`
                   mock.patch.multiple(client, _fetch_remote_version=lambda: self.fetched(),
-                                      _download_new_client=lambda *_a: self.files,
-                                      _apply_update=lambda _f: self.order.append("install") or True,
+                                      _download_new_client=lambda *_a: self.downloaded(),
+                                      _apply_update=lambda _f: self.order.append("install") or self.applies,
                                       _restart_self=lambda resume_training=False: self.order.append(("restart", resume_training))),
                   # a clock of our own: the polls and pauses take a moment instead of seconds
                   mock.patch.object(client.update_policy, "time", types.SimpleNamespace(**{**vars(time), "sleep": lambda _s: time.sleep(0.002)}))):
             p.start(); self.addCleanup(p.stop)
-        self.mode, self.remote, self.files = "auto", NEW, ("client", "html")
+        self.mode, self.remote, self.files, self.applies = "auto", NEW, ("client", "html"), True
+        self.on_download = lambda: None
+
+    def downloaded(self):
+        self.on_download(); return self.files
 
     def fetched(self):
         """What `_fetch_remote_version` returns: the release with the manifest it was read from."""
@@ -111,10 +116,42 @@ class WhileAnUploadRuns(_Case):
         self.assertEqual(self.order, [])
 
     def test_update_now_installs_after_the_upload(self):
-        self.mode = "ask"; client.update_policy._UPDATE_APPROVED.set()
+        self.mode = "ask"; client.update_policy._approve_update("9.9")
         self.upload(); t = self.check(); self.wait_for(lambda: self.emit.logs())
         self.release.set(); t.join(5)
         self.assertEqual(self.order, ["uploaded", "install", ("restart", True)])
+        self.assertFalse(client.update_policy._UPDATE_APPROVED.is_set())
+
+    def test_update_now_is_for_the_version_shown_only(self):
+        self.mode = "ask"; client.update_policy._approve_update("9.8")
+        self.check().join(5)
+        self.assertEqual(self.order, [], "a newer release than the one approved needs its own yes")
+        self.assertEqual([(e, d["version"]) for e, d in self.emit.items], [("update_available", "9.9")])
+        self.assertFalse(client.update_policy._UPDATE_APPROVED.is_set())
+
+    def test_update_now_without_a_version_approves_the_last_notice(self):
+        self.mode = "ask"
+        self.check().join(5); self.assertEqual(self.order, [])
+        client.update_policy._approve_update(None)
+        self.assertEqual(client.update_policy._UPDATE_APPROVED.version, "9.9")
+        self.check().join(5)
+        self.assertEqual(self.order, ["install", ("restart", True)])
+
+    def test_a_failed_install_clears_the_approval_and_asks_again(self):
+        self.mode = "ask"; self.applies = False; client.update_policy._approve_update("9.9")
+        self.check().join(5)
+        self.assertEqual(self.order, ["install"])
+        self.assertFalse(client.update_policy._UPDATE_APPROVED.is_set())
+        self.check().join(5)
+        self.assertEqual(self.order, ["install"], "nothing installs again without a new Update now")
+        self.assertEqual([(e, d["version"]) for e, d in self.emit.items], [("update_available", "9.9")])
+
+    def test_an_upload_that_starts_during_the_download_is_not_waited_for_without_stop(self):
+        self.on_download = self.upload
+        with self.assertLogs("client", "INFO") as logs:
+            client.update_policy._check_updates_between_rounds(self.emit)
+        self.assertTrue(client.upload._upload_active()); self.assertEqual(self.order, [])
+        self.assertTrue(any("upload is running" in line for line in logs.output), logs.output)
 
     def test_outside_training_it_is_left_for_later_as_before(self):
         self.upload()
