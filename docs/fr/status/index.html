@@ -13,6 +13,7 @@
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../../static/site.css?v=9fb6b7d6de12">
+<link rel="stylesheet" href="../../static/canary_status.css?v=8fb2ffb20d52">
 </head>
 <body data-goal-total="600" class="network">
 <a class="skip" href="#main">Aller au texte</a>
@@ -28,6 +29,7 @@
 <section class="sec"><h2>Tâches et tokens chaque heure</h2><p>Les tâches sont faites par deux ordinateurs, et comptent quand leurs résultats concordent. Les comptes qui ont un long historique sans faute peuvent aussi recevoir des tâches à faire seuls, et une part de leur travail, tirée au hasard, est toujours vérifiée en paire. En ce moment, <span data-n="working">–</span> tâches sont en cours.</p><fieldset class="theme" id="hours-range"><legend>Période</legend><label><input type="radio" name="hours-range" value="day" checked><span>24 heures</span></label><label><input type="radio" name="hours-range" value="all"><span>Depuis le début</span></label></fieldset><div class="chart" id="hours"></div></section>
 <section class="sec"><h2>Le modèle devine de mieux en mieux</h2><p>La ligne est la <a href="../../fr/docs/glossary/#loss">perte</a> moyenne de chaque tour : à quel point le modèle a été surpris par le mot qui venait vraiment. Plus elle est basse, mieux c’est. Au début de ce graphique, il hésitait autant que s’il choisissait entre <span data-n="choices-first">363</span> mots. Au dernier tour complet, <span data-n="choices">–</span>.</p><div class="chart" id="loss"></div><p class="live">Mesuré sur le texte qui sert à l’entraînement. Cela ne dit pas comment le modèle se débrouillerait sur un texte qu’il n’a jamais vu.</p></section>
 <section class="sec"><h2>Où en est cette version</h2><p>Nous prévoyons d’entraîner Crowd-v1.7 sur 600 milliards de tokens, et <span data-n="goal">–</span> milliards sont faits.</p><div class="bar" data-bar><i></i></div><p>Les deux ordinateurs d’une paire comptent, le modèle a donc lu moins de texte différent que cela. <a href="../../fr/roadmap/">Nos autres modèles</a></p></section>
+<section class="sec" id="canary" hidden></section>
 <div class="split"><section class="sec"><h2>Sur quoi ils s’entraînent</h2><p>Les ordinateurs qui attendent un partenaire ou qui travaillent sur une tâche. Le serveur met en paire des ordinateurs de vitesse semblable.</p><ul class="bars" id="hardware"></ul></section>
 <section class="sec"><h2>Pays par pays</h2><p>Ordinateurs actifs au cours des 15 dernières minutes. Il y a une <a href="../../fr/#where">carte sur la page d’accueil</a>.</p><ul class="bars" id="countries"></ul></section></div>
 <section class="sec"><h2>Ce qui vient de se passer</h2><p id="log-say"></p><ol class="log" id="log"></ol><p>Tous ces chiffres sont <a href="../../fr/docs/public-data/">publics</a>.</p></section>
@@ -42,5 +44,6 @@
 <script src="../../static/lang/fr.js?v=6720a95fe69a"></script>
 <script src="../../static/rates.js?v=019d4635407c"></script>
 <script src="../../static/site.js?v=fb9cc1ab29dd"></script>
+<script src="../../static/canary_status.js?v=8fbcf3d2eec2"></script>
 </body>
 </html>

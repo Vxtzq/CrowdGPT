@@ -1,0 +1,54 @@
+/* Canary candidate progress section on /status/ (uses site.css design tokens). */
+#canary[hidden]{display:none}
+.can-lead{max-width:46em}
+.can-split{margin:20px 0 26px}
+.can-split-bar{display:flex;height:14px;background:var(--wash);overflow:hidden;border:1px solid var(--rule)}
+.can-split-seg{height:100%;flex:none;transition:width .25s ease}
+.can-split-seg.canon{background:var(--both)}
+.can-split-seg.cand{background:var(--blue)}
+.can-split-seg.cand-alt{background:var(--yellow)}
+.can-split-key{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0 0;padding:0;list-style:none;font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums}
+.can-split-key li{display:inline-flex;align-items:center;gap:7px}
+.can-swatch{display:inline-block;width:11px;height:11px;flex:none}
+.can-swatch.canon{background:var(--both)}
+.can-swatch.cand{background:var(--blue)}
+.can-swatch.cand-alt{background:var(--yellow)}
+.can-tabs{display:flex;flex-wrap:wrap;border-bottom:2px solid var(--ink);margin:18px 0 22px;gap:2px}
+.can-tabs [role=tab]{min-height:44px;padding:0 16px;border:0;background:none;color:var(--ink);font:600 15px/1.2 var(--text);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.can-tabs [aria-selected=true]{background:var(--ink);color:var(--paper)}
+.can-tabs [role=tab]:not([aria-selected=true]):hover{background:var(--yellow);color:var(--dark)}
+.can-card{margin-top:14px}
+.can-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 18px;margin-bottom:16px}
+.can-title-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+.can-head h3{margin:0;font:600 clamp(20px,2.1vw,26px)/1.2 var(--text)}
+.can-pill{display:inline-block;padding:3px 9px;font:600 13px/1.2 var(--text);letter-spacing:.01em;background:var(--wash);color:var(--ink);border:1px solid var(--rule)}
+.can-pill.active{background:var(--both);color:var(--on-both);border-color:var(--both)}
+.can-pill.promoting,.can-pill.promoted{background:var(--blue);color:#fff;border-color:var(--blue)}
+.can-pill.paused,.can-pill.draining,.can-pill.initializing{background:var(--yellow);color:var(--dark);border-color:var(--yellow)}
+.can-pill.retired{color:var(--soft)}
+.can-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:14.5px;color:var(--soft)}
+.can-meta code{font:500 13.5px/1.2 var(--mono);color:var(--ink)}
+.can-nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:0 28px;margin:0 0 10px}
+.can-nums div{border-top:2px solid var(--ink);padding:10px 0 18px}
+.can-nums dt{font-size:14.5px;color:var(--soft)}
+.can-nums dd{margin:4px 0 0;font:600 clamp(24px,2.4vw,34px)/1.12 var(--text);font-variant-numeric:tabular-nums}
+.can-nums dd small{display:block;font:400 13.5px/1.4 var(--text);color:var(--soft);margin-top:4px}
+.can-chart{position:relative;margin-top:12px;touch-action:pan-y}
+.can-chart svg{display:block;width:100%;height:270px;overflow:visible}
+.can-chart text{fill:var(--soft);font:13.5px var(--text)}
+.can-chart .grid{stroke:var(--rule)}
+.can-chart .line{fill:none;stroke:var(--blue);stroke-width:2.25;stroke-linejoin:round;stroke-linecap:round}
+.can-chart .dot{fill:var(--blue);stroke:var(--paper);stroke-width:2}
+.can-chart .cross{stroke:var(--ink)}
+.can-chart .last{fill:var(--ink);font-weight:700;font-size:15px}
+.can-chart .ref-canon{fill:none;stroke:var(--both);stroke-width:1.5;stroke-dasharray:5 4}
+.can-chart .ref-eval{fill:none;stroke:var(--ink);stroke-width:1.5;stroke-dasharray:2 4;opacity:.75}
+.can-chart .ref-lbl{font:600 12.5px var(--text);fill:var(--soft)}
+.can-chart-key{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 6px;padding:0;list-style:none;font-size:13.5px;color:var(--soft)}
+.can-chart-key li{display:inline-flex;align-items:center;gap:7px}
+.can-line-swatch{display:inline-block;width:18px;height:0;border-top:2.5px solid var(--blue)}
+.can-line-swatch.canon{border-top:2px dashed var(--both)}
+.can-line-swatch.eval{border-top:2px dotted var(--ink)}
+.can-empty{margin:10px 0 0;font-size:15px;color:var(--soft)}
+.can-promo{margin:18px 0 0;padding:12px 16px;border-inline-start:4px solid var(--both);background:var(--wash);font-size:15px}
+@media(max-width:600px){.can-nums{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}.can-nums dd{font-size:22px}}

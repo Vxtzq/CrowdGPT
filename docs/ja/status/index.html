@@ -13,6 +13,7 @@
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../../static/site.css?v=9fb6b7d6de12">
+<link rel="stylesheet" href="../../static/canary_status.css?v=8fb2ffb20d52">
 </head>
 <body data-goal-total="600" class="network">
 <a class="skip" href="#main">本文へ移動</a>
@@ -28,6 +29,7 @@
 <section class="sec"><h2>1 時間ごとのタスクとトークン</h2><p>タスクは 2 台のコンピューターが行い、結果が一致すると数に入ります。問題のない記録が長く続いているアカウントは 1 台だけでタスクを受け取ることもありますが、その作業の一部は無作為に選ばれ、引き続き 2 台で確認されます。いま、<span data-n="working">–</span> 件のタスクが進んでいます。</p><fieldset class="theme" id="hours-range"><legend>期間</legend><label><input type="radio" name="hours-range" value="day" checked><span>24 時間</span></label><label><input type="radio" name="hours-range" value="all"><span>最初から</span></label></fieldset><div class="chart" id="hours"></div></section>
 <section class="sec"><h2>モデルの予想は当たりやすくなっています</h2><p>線はラウンドごとの平均<a href="../../ja/docs/glossary/#loss">損失</a>で、次に実際に来た単語にモデルがどれだけ驚いたかを表します。低いほど良い値です。このグラフの最初では、<span data-n="choices-first">363</span> 語の中から選ぶのと同じくらい分からずにいました。直近の 1 ラウンドでは、<span data-n="choices">–</span> です。</p><div class="chart" id="loss"></div><p class="live">学習に使った文章で測った値です。まだ見たことのない文章でどれくらいできるかは分かりません。</p></section>
 <section class="sec"><h2>このバージョンの進み具合</h2><p>Crowd-v1.7 は 6000 億トークンで学習する予定で、十億トークン単位では <span data-n="goal">–</span> まで終わりました。</p><div class="bar" data-bar><i></i></div><p>組になった 2 台の両方が数に入るので、モデルが目にした違う文章はこれより少なくなります。<a href="../../ja/roadmap/">これまでのモデル</a></p></section>
+<section class="sec" id="canary" hidden></section>
 <div class="split"><section class="sec"><h2>どんなコンピューターで学習しているか</h2><p>相手を待っているコンピューターと、タスクに取り組んでいるコンピューターです。サーバーは、速さが近いコンピューターどうしを組にします。</p><ul class="bars" id="hardware"></ul></section>
 <section class="sec"><h2>国ごと</h2><p>直近 15 分に動いていたコンピューターです。<a href="../../ja/#where">トップページに地図</a>があります。</p><ul class="bars" id="countries"></ul></section></div>
 <section class="sec"><h2>いま起きたこと</h2><p id="log-say"></p><ol class="log" id="log"></ol><p>これらの数字はすべて<a href="../../ja/docs/public-data/">公開</a>されています。</p></section>
@@ -42,5 +44,6 @@
 <script src="../../static/lang/ja.js?v=738610a03c00"></script>
 <script src="../../static/rates.js?v=019d4635407c"></script>
 <script src="../../static/site.js?v=fb9cc1ab29dd"></script>
+<script src="../../static/canary_status.js?v=8fbcf3d2eec2"></script>
 </body>
 </html>
