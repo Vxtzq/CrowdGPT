@@ -292,7 +292,8 @@ class PerProcessFiles(unittest.TestCase):
                  "gpu0": dest.with_name(dest.name + m0.storage._PART_SUFFIX), "gpu1": dest.with_name(dest.name + m1.storage._PART_SUFFIX)}
         self.assertEqual(len(set(parts.values())), 3)
         blobs = self._fetch_cached_weights(m1)
-        for p in parts.values(): p.write_bytes(b"partial")
+        old = time.time() - 2 * 3600   # an hour old or more counts as a leftover, newer ones may still resume
+        for p in parts.values(): p.write_bytes(b"partial"); os.utime(p, (old, old))
         self._fetch_cached_weights(m1)   # worker 1 cleans only its own leftover
         self.assertEqual({k: p.exists() for k, p in parts.items()}, {"plain": True, "gpu0": True, "gpu1": False})
         self._fetch_cached_weights(_load(self.home))   # no --gpu: its own .part only, never a worker's
