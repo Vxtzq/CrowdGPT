@@ -282,5 +282,86 @@ class InlineWeightSizeTest(unittest.TestCase):
         self.assertTrue(any("Incomplete Hugging Face weights" in m for m in events.logs()), events.logs())
 
 
+
+class _StatusReply(_StreamReply):
+    def __init__(self, status):
+        super().__init__(b"")
+        self.status_code = status
+
+    def json(self):
+        return {"detail": "no task for this client"}
+
+
+class FetchTaskRefusalTest(unittest.TestCase):
+    def test_a_lasting_4xx_gives_up_after_three_tries(self):
+        events = _Events()
+        with mock.patch.object(client.transport, "_get_with_failover", side_effect=[_StatusReply(404)] * 10) as get, \
+             mock.patch.object(client.heartbeat, "_sleep_unless_stopped", return_value=False):
+            got = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
+        self.assertEqual(got, (None, None))
+        self.assertEqual(get.call_count, 3)
+        self.assertTrue(any("attempt 3/3" in m for m in events.logs()), events.logs())
+
+    def test_a_5xx_or_429_does_not_count_as_a_refusal(self):
+        md = {"taskId": "t9", "modelSize": 64, "engramParams": 0}
+        replies = [_StatusReply(404), _StatusReply(404), _StatusReply(429), _StatusReply(502),
+                   _StreamReply(_inline_payload(md, weight_bytes=128))]
+        with mock.patch.object(client.config, "ENGRAM_ACTIVE", False), \
+             mock.patch.object(client.transport, "_get_with_failover", side_effect=replies), \
+             mock.patch.object(client.heartbeat, "_sleep_unless_stopped", return_value=False):
+            got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), _Events())
+        self.assertEqual(got_md, md)
+        self.assertEqual(len(got_wb), 128)
+
+
+class FetchWithRetryTest(unittest.TestCase):
+    """transport._fetch_with_retry, used for the dataset Range reads."""
+
+    def _run(self, statuses):
+        class HTTPError(Exception):
+            def __init__(self, response):
+                super().__init__(f"{response.status_code} error")
+                self.response = response
+
+        exc = mock.Mock(HTTPError=HTTPError, ConnectionError=type("CE", (Exception,), {}),
+                        Timeout=type("TO", (Exception,), {}))
+        replies = []
+        for st in statuses:
+            r = mock.Mock(status_code=st)
+            if st >= 400:
+                r.raise_for_status.side_effect = HTTPError(r)
+            replies.append(r)
+        fake_requests = mock.Mock(exceptions=exc)
+        fake_requests.get.side_effect = replies
+        with mock.patch.object(client.transport, "requests", fake_requests), \
+             mock.patch.object(client.transport, "time", mock.Mock()) as fake_time:
+            sleep = fake_time.sleep
+            try:
+                return client.transport._fetch_with_retry("https://huggingface.co/x"), fake_requests.get.call_count, sleep
+            except HTTPError as e:
+                return e, fake_requests.get.call_count, sleep
+
+    def test_a_5xx_is_retried(self):
+        got, calls, _ = self._run([503, 502, 200])
+        self.assertEqual(got.status_code, 200)
+        self.assertEqual(calls, 3)
+
+    def test_a_429_is_retried(self):
+        got, calls, _ = self._run([429, 200])
+        self.assertEqual(got.status_code, 200)
+        self.assertEqual(calls, 2)
+
+    def test_a_404_is_not_retried(self):
+        got, calls, sleep = self._run([404, 200])
+        self.assertEqual(got.response.status_code, 404)
+        self.assertEqual(calls, 1)
+        sleep.assert_not_called()
+
+    def test_a_lasting_5xx_raises_after_the_last_try(self):
+        got, calls, _ = self._run([500] * 5)
+        self.assertEqual(got.response.status_code, 500)
+        self.assertEqual(calls, 5)
+
+
 if __name__ == "__main__":
     unittest.main()
