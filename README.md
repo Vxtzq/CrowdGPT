@@ -83,7 +83,7 @@ Windows:
 cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat && install.bat"
 ```
 
-The installer first asks for Flash or Full. Full is the PyTorch client this page describes, about 6 GB installed. Flash installs `crowdgpt-burn`, an experimental trainer written in Rust with [Burn](https://burn.dev), under 1 GB and slower than Full. In Full mode the installer detects the GPU, installs the matching PyTorch build in its own environment, and adds a `crowdgpt` command and a desktop or Start menu shortcut. On Linux and macOS the command is in `~/.local/bin`; on Windows `crowdgpt.cmd` and `crowdgpt-uninstall.cmd` are in `%LOCALAPPDATA%\CrowdGPT\bin`, which the installer adds to your user PATH (open a new terminal to use it). On a machine without a display, pass `--headless` to `install.sh`; `--backend` forces a backend.
+The installer first asks for Flash or Full. Full is the PyTorch client this page describes, about 6 GB installed. Flash installs `crowdgpt-burn`, an experimental trainer written in Rust with [Burn](https://burn.dev), under 1 GB and slower than Full. It is offered only where a `crowdgpt-burn` build is published, which today is Linux x86_64. In Full mode the installer detects the GPU, installs the matching PyTorch build in its own environment, and adds a `crowdgpt` command and a desktop or Start menu shortcut. On Linux and macOS the command is in `~/.local/bin`; on Windows `crowdgpt.cmd` and `crowdgpt-uninstall.cmd` are in `%LOCALAPPDATA%\CrowdGPT\bin`, which the installer adds to your user PATH (open a new terminal to use it). On a machine without a display, pass `--headless` to `install.sh`; `--backend` forces a backend.
 
 | OS | Install folder |
 |---|---|
