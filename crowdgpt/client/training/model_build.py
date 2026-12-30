@@ -20,12 +20,23 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
     is_v17 = spec.is_v17_family or crowd_v17._is_v17_model_cfg(model_cfg)
     kernel_select._select_attention(device, sl, accel._pick_autocast(bn) if autocast is None else autocast, emit,
                                     shape=crowd_v17._v17_attn_shape(model_cfg) if is_v17 else None)
-    model = spec.build_model(
-        bn, device, model_cfg=model_cfg, gpu_layers=None, bs=bs, sl=sl,
-        u8_override=u8_override, act_bytes_override=act_bytes_override,
-        force_head_cpu=force_head_cpu, optim_offload=optim_offload,
-        deltanet_kernel=deltanet_kernel, allow_bf16_saved_acts=allow_bf16_saved_acts,
-    )
+    if spec.build_model is not None:
+        model = spec.build_model(
+            bn, device, model_cfg=model_cfg, gpu_layers=None, bs=bs, sl=sl,
+            u8_override=u8_override, act_bytes_override=act_bytes_override,
+            force_head_cpu=force_head_cpu, optim_offload=optim_offload,
+            deltanet_kernel=deltanet_kernel, allow_bf16_saved_acts=allow_bf16_saved_acts,
+        )
+    elif spec.is_v17_family:
+        model = crowd_v17.CrowdV17(bn, device, model_cfg=model_cfg, gpu_layers=None, bs=bs, sl=sl,
+                                   u8_override=u8_override, act_bytes_override=act_bytes_override,
+                                   force_head_cpu=force_head_cpu, optim_offload=optim_offload,
+                                   deltanet_kernel=deltanet_kernel,
+                                   allow_bf16_saved_acts=allow_bf16_saved_acts)
+    else:
+        model = transformer.SotaGPT(bn, device, gpu_layers=None, bs=bs, sl=sl,
+                        u8_override=u8_override, act_bytes_override=act_bytes_override,
+                        force_head_cpu=force_head_cpu, optim_offload=optim_offload)
     if not getattr(model, "model_version", None):
         model.model_version = spec.version
     if getattr(model, "engram", None) is not None:

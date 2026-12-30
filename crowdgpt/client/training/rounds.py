@@ -24,6 +24,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     h = {"Authorization": f"Bearer {at}"} if at else {}
     if device_id.DEVICE_ID: h["X-Client-Device"] = device_id.DEVICE_ID
     h["X-Client-Version"] = launcher.CLIENT_VERSION   # the server version-gates /fl/submit too
+    h["X-Client-Engram-Codec"] = delta_codec.ENGRAM_CODEC_CAPABILITY
     h.update(client_headers._protocol_headers())
     emit('status', 'waiting'); rs = round_wait.wait_for_round(srv, h, se, emit, stop_after=stop_after)
     if not rs:
@@ -170,7 +171,12 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 crowd_v17._FLA_DELTANET_FAILED = True
             raise errors.CohortKernelAbort("server assigned 'fla' DeltaNet kernel, but fla is unavailable on this device/dtype; rejoining next round as 'torch'.")
         _beta_step = projection._emb_shared_beta(md.get("createdAt"), override=(model_cfg or {}).get("embShared"))
-        _bs_est = model_spec.recommend_batch_size(sl, force_mode=optim_mode, model_cfg=model_cfg)
+        _bs_est = (
+            model_spec.recommend_batch_size(sl, force_mode=optim_mode, model_cfg=model_cfg)
+            if model_spec.recommend_batch_size is not None
+            else (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg)
+                  if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode))
+        )
         batch_sizing._BS_STATE["declared"] = int(_bs_est)
         if is_v17:
             batch_sizing._BS_STATE["declared_v17"] = int(_bs_est)
@@ -194,7 +200,12 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             std_predegrade = placement._cohort_predegrade(cc_bs, _bs_est)
             predegrade = std_predegrade
             if predegrade and offload:
-                _bs_est_offload = model_spec.recommend_batch_size(sl, force_mode=optim_mode, model_cfg=model_cfg, offload=True)
+                _bs_est_offload = (
+                    model_spec.recommend_batch_size(sl, force_mode=optim_mode, model_cfg=model_cfg, offload=True)
+                    if model_spec.recommend_batch_size is not None
+                    else (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg, offload=True)
+                          if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode, offload=True))
+                )
                 predegrade = placement._cohort_predegrade(cc_bs, _bs_est_offload)
                 if predegrade:
                     emit('log', f"[COHORT] target bs={cc_bs} exceeds local estimate (bs={_bs_est_offload} with offload); pre-degrading the head placement")
@@ -248,7 +259,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         _force_lr = bool(cohort_mode and cc_lr_from_srv)
         if _force_lr and (os.environ.get("CROWDGPT_CLIENT_LR") or os.environ.get("CROWDGPT_CLIENT_ENGRAM_LR")):
             emit('log', f"[COHORT] honoring server targetLr={cc_lr:g} (ignoring local CROWDGPT_CLIENT_*LR override)")
-        ls = 1.0 / as_; ob, oe = opt_spec.build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr, model_cfg=model_cfg)
+        ls = 1.0 / as_
+        if opt_spec.build_optimizers is not None:
+            ob, oe = opt_spec.build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr, model_cfg=model_cfg)
+        else:
+            ob, oe = adamw._build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr)
         # Capture peak LRs BEFORE UnitCheckpoint.load (which may restore a mid-warmup lr into param_groups)
         _peak_base_lr = (ob.opts[0].param_groups[0]["lr"]
                          if getattr(ob, "opts", None) and getattr(ob.opts[0], "param_groups", None)
@@ -309,7 +324,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             sparse_delta._sparse_reset_feedback()
             # Preserve optim_mode and targetLr: flipping back to native/1e-4 mid-round would
             # submit a delta trained with wrong hyperparameters, silently failing cross-check
-            ob, oe = opt_spec.build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr, model_cfg=model_cfg); emit('log', "   rebuilt optimizers for new placement")
+            if opt_spec.build_optimizers is not None:
+                ob, oe = opt_spec.build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr, model_cfg=model_cfg)
+            else:
+                ob, oe = adamw._build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr)
+            emit('log', "   rebuilt optimizers for new placement")
 
         ladder = degrade_ladder.DegradeLadder(model, on_step_down=_on_step_down, allow_cpu_fallback=not cohort_mode)
         if (len(storage._MULTI_GPU_INDICES) >= 2 and getattr(model, "paradigm_obj", None) is None

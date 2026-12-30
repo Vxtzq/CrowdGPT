@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import sys
 import threading
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -25,9 +26,9 @@ class ModelSpec:
     version: str
     aliases: Tuple[str, ...]
     architectures: Tuple[str, ...]
-    build_model: Callable
-    build_replica: Callable
-    recommend_batch_size: Callable
+    build_model: Optional[Callable] = None
+    build_replica: Optional[Callable] = None
+    recommend_batch_size: Optional[Callable] = None
     uses_deltanet_kernel: bool = False
     preview_tokenizer_version: str = "v1.6"
     default_token_bytes: int = 4
@@ -40,7 +41,7 @@ class ModelSpec:
 class OptimizerSpec:
     name: str
     aliases: Tuple[str, ...]
-    build_optimizers: Callable
+    build_optimizers: Optional[Callable] = None
     supports_solo_persist: bool = True
     capabilities: Tuple[str, ...] = ()
 
@@ -58,76 +59,14 @@ def _norm_token(value) -> str:
     return str(value or "").strip().lower()
 
 
-def _build_v16_model(bn, device, *, model_cfg=None, gpu_layers=None, bs=1, sl=2048,
-                     u8_override=None, act_bytes_override=None, force_head_cpu=False,
-                     optim_offload=False, deltanet_kernel=None, allow_bf16_saved_acts=True):
-    from crowdgpt.client.model import transformer
-    return transformer.SotaGPT(
-        bn, device, gpu_layers=gpu_layers, bs=bs, sl=sl,
-        u8_override=u8_override, act_bytes_override=act_bytes_override,
-        force_head_cpu=force_head_cpu, optim_offload=optim_offload,
-    )
-
-
-def _build_v16_replica(bn, dev, primary, *, bs, sl, u8_override=None, act_bytes_override=None,
-                       force_head_cpu=False, allow_bf16_saved_acts=True):
-    from crowdgpt.client.model import transformer
-    return transformer.SotaGPT(
-        bn, dev, gpu_layers=None, bs=bs, sl=sl,
-        u8_override=u8_override, act_bytes_override=act_bytes_override,
-        force_head_cpu=force_head_cpu, optim_offload=True,
-    )
-
-
-def _recommend_v16_bs(sl, *, force_mode=None, model_cfg=None, offload=False):
-    from crowdgpt.client.device import batch_sizing
-    return batch_sizing.recommend_batch_size(sl, force_mode=force_mode, offload=offload)
-
-
-def _build_v17_model(bn, device, *, model_cfg=None, gpu_layers=None, bs=1, sl=4096,
-                     u8_override=None, act_bytes_override=None, force_head_cpu=False,
-                     optim_offload=False, deltanet_kernel=None, allow_bf16_saved_acts=True):
-    from crowdgpt.client.model import crowd_v17
-    return crowd_v17.CrowdV17(
-        bn, device, model_cfg=model_cfg, gpu_layers=gpu_layers, bs=bs, sl=sl,
-        u8_override=u8_override, act_bytes_override=act_bytes_override,
-        force_head_cpu=force_head_cpu, optim_offload=optim_offload,
-        deltanet_kernel=deltanet_kernel, allow_bf16_saved_acts=allow_bf16_saved_acts,
-    )
-
-
-def _build_v17_replica(bn, dev, primary, *, bs, sl, u8_override=None, act_bytes_override=None,
-                       force_head_cpu=False, allow_bf16_saved_acts=True):
-    from crowdgpt.client.model import crowd_v17
-    return crowd_v17.CrowdV17(
-        bn, dev, model_cfg=getattr(primary, "model_cfg", None),
-        gpu_layers=None, bs=bs, sl=sl,
-        u8_override=u8_override, act_bytes_override=act_bytes_override,
-        force_head_cpu=force_head_cpu, optim_offload=True,
-        deltanet_kernel=getattr(primary, "deltanet_kernel", None),
-        allow_bf16_saved_acts=allow_bf16_saved_acts,
-    )
-
-
-def _recommend_v17_bs(sl, *, force_mode=None, model_cfg=None, offload=False):
-    from crowdgpt.client.device import batch_sizing
-    return batch_sizing.recommend_batch_size_v17(
-        sl, force_mode=force_mode, model_cfg=model_cfg, offload=offload
-    )
-
-
-def _build_adamw_optimizers(model, lr=1e-4, force_mode=None, force_lr=False, model_cfg=None):
-    from crowdgpt.client.training import adamw
-    return adamw._build_optimizers(model, lr=lr, force_mode=force_mode, force_lr=force_lr)
-
-
 def _spk3_capability_provider() -> Iterable[str]:
-    try:
-        from crowdgpt.client.transfer import delta_codec
-        if delta_codec.SPARSE_CONTAINER == "sk2" and not os.getenv("CROWDGPT_DELTA_CODEC"):
+    dc = sys.modules.get("crowdgpt.client.transfer.delta_codec")
+    if dc is not None:
+        if getattr(dc, "SPARSE_CONTAINER", "") == "sk2" and not os.getenv("CROWDGPT_DELTA_CODEC"):
             return ("spk3",)
-    except Exception:
-        pass
+        return ()
+    if not os.getenv("CROWDGPT_DELTA_CODEC"):
+        return ("spk3",)
     return ()
 
 
@@ -143,9 +82,6 @@ def _ensure_defaults() -> None:
             version="v1.6",
             aliases=("1.6",),
             architectures=("SotaGPT", "gpt", "crowd_v16", "CrowdV16"),
-            build_model=_build_v16_model,
-            build_replica=_build_v16_replica,
-            recommend_batch_size=_recommend_v16_bs,
             uses_deltanet_kernel=False,
             preview_tokenizer_version="v1.6",
             default_token_bytes=4,
@@ -156,9 +92,6 @@ def _ensure_defaults() -> None:
             version="v1.7",
             aliases=("1.7",),
             architectures=("CrowdV17", "crowd_v17"),
-            build_model=_build_v17_model,
-            build_replica=_build_v17_replica,
-            recommend_batch_size=_recommend_v17_bs,
             uses_deltanet_kernel=True,
             preview_tokenizer_version="v1.7",
             default_token_bytes=2,
@@ -168,7 +101,6 @@ def _ensure_defaults() -> None:
         register_optimizer(OptimizerSpec(
             name="adamw",
             aliases=("adamw_fp32", "adamw32", "adamw8bit", "adamw8", "any"),
-            build_optimizers=_build_adamw_optimizers,
             supports_solo_persist=True,
         ))
         register_capability_provider(_spk3_capability_provider)

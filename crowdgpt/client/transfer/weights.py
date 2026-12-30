@@ -117,8 +117,18 @@ def _fetch_diff_role(meta, role, revision, repo, row, se, emit):
     try:
         os.utime(target, None)
         if required:
-            from crowdgpt.client.transfer import hf_cache
-            hf_cache.record_role_anchor(target.parent, role, target.name, base.name)
+            multi = target.parent / (role + ".anchors.json")
+            anchors = {}
+            if multi.is_file():
+                try:
+                    raw = json.loads(multi.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        anchors = {str(k): str(v) for k, v in raw.items() if k and v}
+                except (OSError, ValueError):
+                    anchors = {}
+            anchors[target.name] = base.name
+            multi.write_text(json.dumps(anchors, sort_keys=True), encoding="utf-8")
+            (target.parent / (role + ".anchor")).write_text(target.name + "\n" + base.name, encoding="ascii")
     except OSError:
         pass  # Cache pruning may evict the anchor. It can always be fetched again.
     return target
