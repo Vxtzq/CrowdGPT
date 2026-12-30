@@ -88,10 +88,10 @@ def encode(model, iw, iew, task_fields, submit_extra, emit, *, error_feedback_ct
     meta = {**task_fields, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "engramCodec": _engram_codec, "deltaCodec": _codec, **_base_meta, **submit_extra}
     pl = json.dumps(meta).encode()
     delta_fd, delta_path = tempfile.mkstemp(prefix="delta-", suffix=".gz", dir=str(storage._state_dir())); os.close(delta_fd)
+    header_bytes = struct.pack('<I', len(pl)) + pl
     try:
         if _codec == "sparse":
-            delta_size = sparse_delta._write_delta_file_sparse(delta_path, struct.pack('<I', len(pl)) + pl,
-                                                  _block, (si, sv))
+            delta_size = dense_delta._write_gzip_delta(delta_path, header_bytes, _block, (si, sv))
             _m = (_sparse_stats["massSent"] / _sparse_stats["mass"]) if _sparse_stats["mass"] > 0 else 0.0
             _res = _sparse_stats.get("feedbackBytes"); _qe = _sparse_stats.get("quantErr")
             _ef_note = ""
@@ -110,10 +110,10 @@ def encode(model, iw, iew, task_fields, submit_extra, emit, *, error_feedback_ct
                         + (f", residual {_res / (1024 * 1024):.0f} MB" if _res else "")
                         + _ef_note)
         elif _codec == "ngd1":
-            delta_size = ngd1._write_delta_file_ngd1(delta_path, struct.pack('<I', len(pl)) + pl, model, iw)
+            delta_size = ngd1._write_delta_file_ngd1(delta_path, header_bytes, model, iw)
             emit('log', f"[CODEC] ngd1 payload {delta_size / (1024 * 1024):.1f} MB")
         else:
-            delta_size = dense_delta._write_delta_file(delta_path, struct.pack('<I', len(pl)) + pl, model, iw, (si, sv))
+            delta_size = dense_delta._write_delta_file(delta_path, header_bytes, model, iw, (si, sv))
     except BaseException:
         try: os.unlink(delta_path)
         except OSError: pass

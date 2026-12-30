@@ -1,9 +1,8 @@
 """Sparse weight delta containers (sk1 / sk2) with error feedback between solo rounds."""
-import gzip, logging, math, os
+import logging, math, os
 import numpy as np
-import torch
 
-from crowdgpt.client.model import param_layout
+from crowdgpt.client.transfer import dense_delta
 
 log = logging.getLogger("client")
 
@@ -14,8 +13,8 @@ log = logging.getLogger("client")
 # residual and encode from a clean base so cohort partners stay aligned.
 _SPARSE = {"feedback": None, "cfg": None, "key": ("unset",), "residual": None, "ef_meta": None}
 
-_EF_SCALE_CHUNK = 4 * 1024 * 1024   # 4M fp16 entries = 16 MB float32 scratch
-_DELTA_FEED_CHUNK = _EF_SCALE_CHUNK   # 4M float32 entries = 16 MB per streamed slice (multiple of SPK2_CHUNK)
+_EF_SCALE_CHUNK = dense_delta._DELTA_CHUNK   # 4M fp16 entries = 16 MB float32 scratch
+_DELTA_FEED_CHUNK = dense_delta._DELTA_CHUNK   # 4M float32 entries = 16 MB per streamed slice (multiple of SPK2_CHUNK)
 
 
 def _solo_ef_config():
@@ -321,35 +320,26 @@ def _sparse_base_block(model, iw_bf16, cfg, feedback):
     """
     from crowdgpt.client.transfer import sparse as crowd_sparse
     use_feedback = bool(cfg.error_feedback and feedback is not None)
-    lora = param_layout._lora_layers(model)
-    o = 0; pairs = []
+    pairs = []
     total_abs = sent_abs = 0.0; coords = 0; emitted = 0
-    for n, p in model.named_parameters():
-        if not param_layout._is_server_param(n, lora): continue
-        s = p.numel(); flat = p.detach().reshape(-1)
-        d = flat.to('cpu', torch.float32, copy=True)
-        if n.endswith('.base.weight'):
-            mod = lora.get(n[:-len('.base.weight')])
-            if mod is not None:
-                d.add_(mod.delta_weight().detach().reshape(-1).to('cpu', torch.float32))
-        for pos in range(0, s, _DELTA_FEED_CHUNK):
-            end = min(s, pos + _DELTA_FEED_CHUNK)
-            d[pos:end].sub_(iw_bf16[o + pos:o + end].float())
-        if use_feedback: d = feedback.correct(n, d)
-        idx, val = crowd_sparse.select(d, cfg)
+    for n, o, p, mod in dense_delta._iter_server_params(model, iw_bf16):
+        s = int(p.numel())
+        d = dense_delta._param_delta_fp32(p, iw_bf16, o, mod, chunk=_DELTA_FEED_CHUNK)
         if use_feedback:
-            kept = torch.zeros(s, dtype=torch.float32); kept[idx] = val
-            feedback.keep(n, d - kept)
+            d = feedback.correct(n, d)
+        idx, val = crowd_sparse.select(d, cfg)
         total_abs += float(d.abs().sum()); sent_abs += float(val.abs().sum())
+        if use_feedback:
+            if val.device == d.device and val.untyped_storage().data_ptr() == d.untyped_storage().data_ptr():
+                val = val.clone()
+            d[idx] = 0.0
+            feedback.keep(n, d)
         coords += s; emitted += int(idx.numel())
         pairs.append((idx + o, val))
-        o += s
-    if o != iw_bf16.numel():
-        raise RuntimeError(f"delta size mismatch: {o} vs {iw_bf16.numel()}")
     stats = {"emitted": emitted, "coords": coords,
              "mass": total_abs, "massSent": sent_abs,
              "feedbackBytes": feedback.bytes() if feedback is not None else 0}
-    return crowd_sparse.encode_block(pairs, o), stats
+    return crowd_sparse.encode_block(pairs, coords), stats
 
 
 def _spk2_base_block(model, iw_bf16, cfg, residual, *, protect=False):
@@ -382,40 +372,18 @@ def _spk2_base_block(model, iw_bf16, cfg, residual, *, protect=False):
                     "SK1 instead of SK2. Copy crowdgpt/client/transfer/sparse.py from the repository for the 2-bit "
                     "codec.")
         return _sparse_base_block(model, iw_bf16, cfg, None if residual is None else _SPARSE["feedback"])
-    lora = param_layout._lora_layers(model)
     total = int(iw_bf16.numel())
     w = crowd_sparse.SPK2Writer(spk3.COMPACT if protect else total, cfg.frac, residual=residual)
-    o = 0
-    for n, p in model.named_parameters():
-        if not param_layout._is_server_param(n, lora): continue
-        s = p.numel()
-        flat = p.detach().reshape(-1)
-        mod = lora.get(n[:-len('.base.weight')]) if n.endswith('.base.weight') else None
-        is_control = protect and s <= spk3.MAX_CONTROL_SIZE
-        if mod is None and not is_control and s > _DELTA_FEED_CHUNK:
-            for pos in range(0, s, _DELTA_FEED_CHUNK):
-                end = min(s, pos + _DELTA_FEED_CHUNK)
-                piece = flat[pos:end].to('cpu', torch.float32, copy=True)
-                piece.sub_(iw_bf16[o + pos:o + end].float())
-                w.feed(piece.numpy())
-                del piece
+    for _, o, p, mod in dense_delta._iter_server_params(model, iw_bf16):
+        s = int(p.numel())
+        if protect and s <= spk3.MAX_CONTROL_SIZE:
+            # Include loop embeddings and FiLM controls. Never enter top-k twice.
+            delta = dense_delta._param_delta_fp32(p, iw_bf16, o, mod, chunk=_DELTA_FEED_CHUNK).numpy()
+            spans.append((o, s))
+            controls.append(delta)
         else:
-            cur = flat.to('cpu', torch.float32, copy=True)
-            if mod is not None:
-                cur.add_(mod.delta_weight().detach().reshape(-1).to('cpu', torch.float32))
-            for pos in range(0, s, _DELTA_FEED_CHUNK):
-                end = min(s, pos + _DELTA_FEED_CHUNK)
-                cur[pos:end].sub_(iw_bf16[o + pos:o + end].float())
-            delta = cur.numpy()
-            if is_control:
-                # Include loop embeddings and FiLM controls. Never enter top-k twice.
-                spans.append((o, s))
-                controls.append(delta)
-            else:
-                w.feed(delta)
-        o += s
-    if o != total:
-        raise RuntimeError(f"delta size mismatch: {o} vs {total}")
+            for piece in dense_delta._iter_param_delta_slices(p, iw_bf16, o, mod, chunk=_DELTA_FEED_CHUNK):
+                w.feed(piece.numpy())
     block = w.finish()                       # must run first: it emits the trailing partial chunk
     stats = {"emitted": w.entries, "coords": total, "chunks": w.n_chunks,
              "mass": w.mass_in, "massSent": w.mass_sent,
@@ -430,15 +398,3 @@ def _spk2_base_block(model, iw_bf16, cfg, residual, *, protect=False):
         stats["massSent"] += mass
         stats["emitted"] += spk3.CONTROLS
     return block, stats
-
-
-def _write_delta_file_sparse(path, header_bytes, block, engram_arrays, level=6, piece=64 * 1024 * 1024):
-    """Same container as the dense path (gzip of header + base + engram tail), but the
-    base block is a sparse entry list. The header declares `baseBytes`, so the server
-    finds the engram tail after the entries instead of after `model_size * 2` bytes."""
-    with open(path, 'wb') as f, gzip.GzipFile(fileobj=f, mode='wb', compresslevel=level) as gz:
-        gz.write(header_bytes); gz.write(block)
-        for a in engram_arrays:
-            mv = memoryview(np.ascontiguousarray(a)).cast('B')
-            for i in range(0, len(mv), piece): gz.write(mv[i:i + piece])
-    return os.path.getsize(path)
