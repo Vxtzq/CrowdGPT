@@ -1,9 +1,8 @@
 """1-bit delta container."""
 import os, struct, zlib
 import numpy as np
-import torch
 
-from crowdgpt.client.model import param_layout
+from crowdgpt.client.transfer import dense_delta
 
 
 def _ngd1_frame(n, scales_f16, packed_bits):
@@ -34,26 +33,12 @@ def _ngd1_compress(values):
 def _write_delta_file_ngd1(path, header_bytes, model, iw_bf16, piece=4_000_000):
     """Framed 1-bit container (NGD2). Only used when no engram tail is present."""
     frames = []
-    total = 0
-    lora = param_layout._lora_layers(model)
-    for name, p in model.named_parameters():
-        if not param_layout._is_server_param(name, lora): continue
-        flat = p.detach().reshape(-1); size = flat.numel()
-        extra = None
-        if name.endswith('.base.weight'):
-            mod = lora.get(name[:-len('.base.weight')])
-            if mod is not None: extra = mod.delta_weight().detach().reshape(-1).to('cpu', torch.float32)
-        for i in range(0, size, piece):
-            cur = flat[i:i + piece].to('cpu', torch.float32)
-            if extra is not None: cur = cur + extra[i:i + cur.numel()]
-            delta = (cur - iw_bf16[total:total + cur.numel()].float()).numpy()
-            frames.append(_ngd1_compress(delta))
-            total += int(cur.numel())
-            del cur, delta
-        flat = None
-        p.data = torch.empty(0, dtype=p.dtype, device=p.device)
-    if total != iw_bf16.numel():
-        raise RuntimeError(f"ngd1 delta size mismatch: {total} vs {iw_bf16.numel()}")
+    for _, offset, param, mod in dense_delta._iter_server_params(
+        model, iw_bf16, free_params=True, error_prefix="ngd1 delta"
+    ):
+        for delta in dense_delta._iter_param_delta_slices(param, iw_bf16, offset, mod, chunk=piece):
+            frames.append(_ngd1_compress(delta.numpy()))
+    total = int(iw_bf16.numel())
     with open(path, 'wb') as f:
         f.write(header_bytes)
         f.write(b"NGD2" + struct.pack("<QI", total, len(frames)))

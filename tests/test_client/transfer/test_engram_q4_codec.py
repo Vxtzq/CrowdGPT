@@ -11,7 +11,7 @@ Covers:
    - Wire size (`792 B/row` at `dim=1536`, `3.88x` smaller than bf16) and odd/arbitrary dims.
    - Backward compatibility of `_engram_sparse_delta(table, iew)` default `codec="bf16"`.
    - Accuracy (`cos > 0.99`), multi-chunk (`> 4096` rows), zero-row handling, and
-     streaming gzip container layout via `_write_delta_file_sparse`.
+     streaming gzip container layout via `dense_delta._write_gzip_delta`.
 """
 
 from __future__ import annotations
@@ -226,7 +226,7 @@ class EngramQ4EncodingTests(unittest.TestCase):
         cos = float(np.dot(ref.ravel(), dec.ravel()) / (np.linalg.norm(ref) * np.linalg.norm(dec)))
         self.assertGreater(cos, 0.99)
 
-    def test_write_delta_file_sparse_streams_q4_tail(self):
+    def test_write_gzip_delta_streams_q4_tail(self):
         import torch
 
         torch.manual_seed(3)
@@ -243,7 +243,7 @@ class EngramQ4EncodingTests(unittest.TestCase):
         hdr = struct.pack("<I", len(pl)) + pl
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "delta.gz"
-            self.client.sparse_delta._write_delta_file_sparse(str(p), hdr, base_block, (si, sv))
+            self.client.dense_delta._write_gzip_delta(str(p), hdr, base_block, (si, sv))
             raw = gzip.decompress(p.read_bytes())
         ml = struct.unpack("<I", raw[:4])[0]
         meta = json.loads(raw[4:4 + ml].decode())
@@ -259,6 +259,19 @@ class EngramQ4EncodingTests(unittest.TestCase):
         self.assertEqual(len(q4_tail), len(si) * 792)
         dec = _ref_decode_q4(q4_tail, len(si), dim)
         self.assertTrue(np.all(np.isfinite(dec)))
+
+        # A 0-row q4 tail has 2D shape (0, row_bytes); _write_gzip_delta must write an empty tail cleanly.
+        si0, sv0 = self.client.engram_delta._engram_sparse_delta(
+            torch.zeros(16, dim, dtype=torch.float32),
+            torch.zeros(16, dim, dtype=torch.bfloat16),
+            codec="q4",
+        )
+        self.assertEqual(sv0.shape, (0, 792))
+        with tempfile.TemporaryDirectory() as tmp:
+            p0 = Path(tmp) / "delta-empty-q4.gz"
+            self.client.dense_delta._write_gzip_delta(str(p0), hdr, base_block, (si0, sv0))
+            raw0 = gzip.decompress(p0.read_bytes())
+        self.assertEqual(raw0, hdr + base_block)
 
 
 if __name__ == "__main__":
