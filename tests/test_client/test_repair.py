@@ -248,6 +248,14 @@ class TrustTest(RepairCase):
                 self.assertEqual(status, 1)
                 self.assertIn("The repair was not done: the signed release could not be read", said)
                 self.assertIn("nothing was changed", said)
+                if label == "no network":
+                    self.assertIn("no network", said)
+                elif label == "signed by an unknown key":
+                    self.assertIn("signature", said)
+                    self.assertNotIn("no network", said)
+                else:
+                    self.assertIn("sha256", said)
+                    self.assertNotIn("no network", said)
                 self.assertEqual(snapshot(self.home), before)
                 self.assertEqual((self.downloads(), self.sleeps), ([], []))     # no file is asked for, and no waiting
 

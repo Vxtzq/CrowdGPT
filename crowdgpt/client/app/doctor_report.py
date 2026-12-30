@@ -2,7 +2,7 @@
 import datetime, os, platform, shutil
 import torch
 from crowdgpt.client.core import launcher, storage, config
-from crowdgpt.client.device import device_state, gpu_pin, hwprobe, vram_budget, optim_capability, batch_sizing
+from crowdgpt.client.device import device_state, gpu_pin, hwprobe, vram_budget, optim_capability, batch_sizing, burn_backend, v2_release
 
 from crowdgpt.client.app import doctor_probes
 
@@ -210,6 +210,17 @@ def _doctor_collect_report(args):
                 "ok" if coordinator["ok"] else ("fail" if coordinator.get("tls") else "warn"), coordinator_detail)
 
     _doctor_add(checks, "Self-test", "matmul", self_test["status"], self_test["detail"])
+
+    v2_deps = None
+    if burn_backend.v2_optin_active() or requested.startswith("v2-"):
+        v2_deps = v2_release.scan_dependencies()
+        for item in v2_deps.get("checks", []):
+            st = item.get("status", "info")
+            doc_st = "ok" if st == "ok" else ("fail" if st == "missing" else ("warn" if st == "warn" else "info"))
+            detail = item.get("detail", "")
+            if item.get("hint"):
+                detail = f"{detail} — {item['hint']}"
+            _doctor_add(checks, "CrowdGPT v2", item.get("id", "dep"), doc_st, f"{item.get('label', '')}: {detail}")
 
     report = {
         "schema": "crowdgpt.doctor.v1",

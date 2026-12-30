@@ -1,0 +1,1 @@
+Flash mode no longer stops following its training engine on Windows set to Chinese, Korean or Japanese: the engine's output is now always read as UTF-8. On other Windows languages, dashes and dots in the log are no longer garbled.

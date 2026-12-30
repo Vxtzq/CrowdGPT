@@ -190,6 +190,30 @@ class HookEventsTest(ScreenCase):
         self.assertEqual(s["text"], "The update could not be finished. Start CrowdGPT again later; nothing needs to be repaired.")
         self.assertEqual(s["wait"], 0)
 
+    def test_a_signature_refusal_reports_reason_signature_instead_of_reason_read(self):
+        refusal = "the signature of the release manifest does not verify with the keys in client.py"
+        seen = []
+        def sleep(seconds):
+            seen.append(client._update_status())
+            self.sleeps.append(seconds)
+        with mock.patch.object(client, "_fetch_remote_version",
+                               lambda: client._Release((None, None, None), refusal=refusal)), \
+             mock.patch.object(client.time, "sleep", sleep):
+            with self.assertRaisesRegex(RuntimeError, "Download the latest CrowdGPT release and replace client\\.py") as cm:
+                client._ensure_package()
+        self.assertIn(refusal, str(cm.exception))
+        self.assertNotIn("Nothing needs to be repaired", str(cm.exception))
+        self.assertEqual(self.sleeps, list(DELAYS))
+        self.assertEqual(seen[0]["reason_key"], "reason_signature")
+        self.assertEqual(seen[0]["reason"], client._UPDATE_REASONS["reason_signature"])
+        final = client._update_status()
+        self.assertEqual((final["state"], final["key"], final["reason_key"]),
+                         ("failed", "step_failed_signature", "reason_signature"))
+        self.assertIn("Download the latest version of CrowdGPT", final["text"])
+        self.assertNotIn("nothing needs to be repaired", final["text"])
+        self.assertEqual(final["reason"], client._UPDATE_REASONS["reason_signature"])
+        self.assertTrue(any(client._UPDATE_REASONS["reason_signature"] in line for line in self.lines()), self.lines())
+
     def test_a_newer_release_reports_restarting_before_the_restart(self):
         order = []
         with mock.patch.object(client, "_fetch_remote_version", lambda: client._Release(("99.0", "a" * 64, "b" * 64), (b"99.0\n", "sig"))), \
@@ -248,6 +272,8 @@ class PlainWordsTest(ScreenCase):
         "crowdgpt/client/app/gui.py does not match the hash in the signed release",
         "crowdgpt/client/app/gui.py does not compile: invalid syntax (gui.py, line 3)",
         "the crowdgpt/client folder next to client.py is missing or is not version 4.23, and the signed release could not be read (no network, or not published yet)",
+        "the crowdgpt/client folder next to client.py is missing or is not version 4.52, and the signed release was refused (the signature of the release manifest does not verify with the keys in client.py)",
+        "the crowdgpt/client folder next to client.py is missing or is not version 4.52, and the signed release was refused (this client holds no update key, so no release can be verified)",
         "the signed release is now version 9.9 and its client.py could not be installed",
         "C:\\Users\\bob\\AppData\\Local\\CrowdGPT is odd",
     )
@@ -408,7 +434,8 @@ class LanguageTest(ScreenCase):
     def test_every_message_of_the_status_has_a_key_the_page_knows_and_is_shown_in_every_language(self):
         seen = self.statuses()
         self.assertEqual({s["key"] for s in seen}, {"step_start", "step_checking", "step_downloading", "step_writing",
-                                                      "step_accelerators", "step_waiting", "step_done", "step_restarting", "step_failed"})
+                                                      "step_accelerators", "step_waiting", "step_done", "step_restarting",
+                                                      "step_failed", "step_failed_signature"})
         self.assertEqual({s["reason_key"] for s in seen}, {"", *client._UPDATE_REASONS})
         source = __import__("inspect").getsource(client._package_progress)
         _, langs, words = run_page()

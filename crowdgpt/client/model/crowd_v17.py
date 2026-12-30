@@ -642,17 +642,38 @@ class _v17_GatedDeltaNetAttention(nn.Module):
             q_raw, k_raw, v_raw, g_raw = qkvg.split(self.inner_dim, dim=-1)
             a_raw, b_raw = ab.split(nh, dim=-1)
 
+        # Zero-dependency CUDA/PTX chunkwise WY recurrence:
+        # - On Ampere+ (sm_80+) BF16, v3 BF16-TC is 1.53x faster per layer and saves ~1.8 GiB
+        #   VRAM vs fla-core with 0.9474 600-step SPK3 cross-check parity against fla-core
+        #   (closer than fla-core vs pure-PyTorch at 0.9473), so prefer it over fla-core on
+        #   NVIDIA CUDA when custom CUDA kernels are opted in (including inside 'fla' cohorts).
+        # - On sm_60..75 / FP32, v2 FP32 runs whenever not in a strict 'fla' cohort.
+        fla_dtype = (
+            torch.get_autocast_dtype("cuda")
+            if (h.device.type == "cuda" and torch.is_autocast_enabled("cuda"))
+            else orig_dtype
+        )
+        can_cuda_gdn = (
+            qkvg is not None
+            and deltanet_cuda.can_use(h, self.chunk_size, hd, self.o_norm.eps, self.o_norm.weight)
+        )
+        if can_cuda_gdn and (
+            not strict_fla
+            or (fla_dtype == torch.bfloat16 and deltanet_cuda._can_use_bf16_tc(h.device))
+        ):
+            out_dn = deltanet_cuda.forward(
+                qkvg, ab, self.o_norm.weight, self.chunk_size, nh, hd, out_dtype=orig_dtype,
+            )
+            if linear_cuda.can_use_bf16(out_dn, self.proj.weight):
+                return linear_cuda.linear1_bf16(out_dn, self.proj.weight)
+            return self.proj(out_dn)
+
         # Optional fused fla-core Triton path:
         # - deltanet_kernel == "fla" (explicit cohort target): STRICT — never silently fall back
         #   to pure-PyTorch mid-round (would diverge from fla cohort peers on cross-check).
         # - deltanet_kernel == "auto" (non-cohort / solo): try fla, fall back to pure-PyTorch.
         # - deltanet_kernel == "torch": always run deterministic pure-PyTorch.
         want_fla = (self.deltanet_kernel in ("fla", "auto"))
-        fla_dtype = (
-            torch.get_autocast_dtype("cuda")
-            if (h.device.type == "cuda" and torch.is_autocast_enabled("cuda"))
-            else orig_dtype
-        )
         if want_fla and fla_dtype in (torch.bfloat16, torch.float16) and _v17_fla_compatible_for_device(h.device):
             q_f = F.normalize(q_raw.view(b, t, nh, hd).float(), p=2, dim=-1, eps=1e-6).to(fla_dtype).contiguous()
             k_f = F.normalize(k_raw.view(b, t, nh, hd).float(), p=2, dim=-1, eps=1e-6).to(fla_dtype).contiguous()
@@ -674,16 +695,6 @@ class _v17_GatedDeltaNetAttention(nn.Module):
                 global _FLA_DELTANET_FAILED
                 _FLA_DELTANET_FAILED = True
             raise errors.CohortKernelAbort(f"Cohort requires 'fla' DeltaNet kernel, but fla is unavailable/incompatible for dtype={fla_dtype} on {h.device}; rejoining next round as 'torch'.")
-
-        # Zero-dependency CUDA/PTX chunkwise WY recurrence (v3 BF16-TC on sm_80+, v2 FP32 on sm_75/fp32)
-        if (qkvg is not None and not strict_fla
-                and deltanet_cuda.can_use(h, self.chunk_size, hd, self.o_norm.eps, self.o_norm.weight)):
-            out_dn = deltanet_cuda.forward(
-                qkvg, ab, self.o_norm.weight, self.chunk_size, nh, hd, out_dtype=orig_dtype,
-            )
-            if linear_cuda.can_use_bf16(out_dn, self.proj.weight):
-                return linear_cuda.linear1_bf16(out_dn, self.proj.weight)
-            return self.proj(out_dn)
 
         # Universal deterministic pure-PyTorch chunkwise WY recurrence (FP32 internal state)
         q = F.normalize(q_raw.view(b, t, nh, hd).transpose(1, 2).float(), p=2, dim=-1, eps=1e-6)
@@ -1068,8 +1079,8 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
             n_dn, n_attn = _v17_count_eff_blocks(cfg, n_eff)
             hybrid = n_dn > 0
             fused_dn = (attn_cd == 2 and deltanet_kernel == "fla")
-            use_cuda_gdn = bool(cuda_gdn and hybrid and not fused_dn)
-            use_cuda_gdn_bf16 = bool(use_cuda_gdn and cuda_gdn_bf16 and attn_cd == 2)
+            use_cuda_gdn_bf16 = bool(cuda_gdn and hybrid and cuda_gdn_bf16 and attn_cd == 2)
+            use_cuda_gdn = bool(cuda_gdn and hybrid and (not fused_dn or use_cuda_gdn_bf16))
             use_cuda_swiglu = bool(cuda_lean_swiglu)
 
             # Measured on RTX 5060 Ti 16 GB (Crowd-v1.7 661M, bs=2, sl=4096, bf16 autocast,
@@ -1088,13 +1099,13 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
             attn_block_bytes = bs * sl * (10 * d + 2 * h_mlp) * attn_cd
             swiglu_credit = 0.60 if use_cuda_swiglu else 0.0
             per_attn_block = int((1.45 - swiglu_credit) * attn_block_bytes)
-            if fused_dn:
+            if use_cuda_gdn_bf16:
+                per_dn_block = int((2.40 - swiglu_credit) * attn_block_bytes)
+            elif fused_dn:
                 # Measured on RTX 4090 24 GB (accum=8): fla saves ~150 MiB/blk more than
                 # deltanet_cuda v3 plus Triton's runtime context, so budget 2.10x with lean SwiGLU
                 # (2.70x without) rather than undercutting deltanet_cuda v3.
                 per_dn_block = int((2.70 - swiglu_credit) * attn_block_bytes)
-            elif use_cuda_gdn_bf16:
-                per_dn_block = int((2.40 - swiglu_credit) * attn_block_bytes)
             elif use_cuda_gdn:
                 per_dn_block = int((3.25 - swiglu_credit) * attn_block_bytes)
             else:
@@ -1268,14 +1279,13 @@ class CrowdV17(nn.Module):
             and deltanet_metal.can_plan(cfg, sl, planned_act_bytes, is_mps=is_mps)
         )
         use_lean_swiglu = swiglu_metal.can_plan(cfg, planned_act_bytes, is_mps=is_mps)
-        use_cuda_gdn = (
-            self.deltanet_kernel != "fla"
-            and deltanet_cuda.can_plan(cfg, sl, planned_act_bytes, is_cuda=is_cuda, device=device)
-        )
-        use_cuda_gdn_bf16 = (
-            use_cuda_gdn
+        cuda_gdn_plan = deltanet_cuda.can_plan(cfg, sl, planned_act_bytes, is_cuda=is_cuda, device=device)
+        cuda_gdn_bf16_plan = (
+            cuda_gdn_plan
             and deltanet_cuda.can_plan_bf16_tc(cfg, sl, planned_act_bytes, is_cuda=is_cuda, device=device)
         )
+        use_cuda_gdn = bool(cuda_gdn_plan and (self.deltanet_kernel != "fla" or cuda_gdn_bf16_plan))
+        use_cuda_gdn_bf16 = bool(use_cuda_gdn and cuda_gdn_bf16_plan)
         use_cuda_swiglu = swiglu_cuda.can_plan(cfg, planned_act_bytes, is_cuda=is_cuda, device=device)
         self._allow_bf16_saved_acts = saved_act_compress.should_allow(
             device, planned_act_bytes, allow_bf16_saved_acts=allow_bf16_saved_acts,

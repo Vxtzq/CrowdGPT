@@ -149,6 +149,15 @@ class TrainingControl:
         self.emit('log', f"Reached {self.max_rounds} rounds."); return True
 
     def _rs(self):
+        # The activity monitor belongs to the run: it must not outlive the round loop,
+        # or it fires "Paused: ..." on an idle client and its "stopped" event wedges the
+        # dashboard's Start button (no later "status idle" can ever come to unlock it).
+        try:
+            self._rs_loop()
+        finally:
+            self._stop_activity_monitor()
+
+    def _rs_loop(self):
         sac = getattr(self, "stop_after_current_event", None)
         if sac is None: sac = self.stop_after_current_event = threading.Event()
         pending = lambda: sac.is_set()

@@ -14,7 +14,7 @@ WEB_STATE_GROUPS = {
     "overlay_show": "overlay", "overlay_hide": "overlay", "overlay_progress": "overlay_progress",
     "status": "status", "stats": "stats", "cal_stats": "stats", "model_preview": "preview",
     "round_note": "round_note",
-    "backends": "backends", "vram": "vram", "gpus": "gpus", "training_options": "training_options", "meta": "meta",
+    "backends": "backends", "vram": "vram", "gpus": "gpus", "training_options": "training_options", "v2_deps": "v2_deps", "meta": "meta",
     "dash": "dash", "gpu_live": "gpu_live",
 }
 

@@ -300,7 +300,8 @@ loopback. The default `auto` also works when the client listens off loopback.
 An account login or a reverse proxy password alone does not enable Lab.
 
 The client machine runs the test and any downloads. Give the web token only
-to people you trust to use its GPU and approve optional software installation.
+to people you trust to use its CPU or GPU and approve optional software installation.
+The [Async device selector](README.md#seneca-lab) uses the runtime on that host.
 **Speed** keeps measurements on that client. **Async** asks before sharing
 the profile and compressed updates with SENECA. Reopening the dashboard
 shows the latest job while the client is still running.

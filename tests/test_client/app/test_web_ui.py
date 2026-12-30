@@ -472,6 +472,7 @@ labOptions();
 assert(!$('lab-run').disabled);
 for(const [phase,total,label] of [['baseline',32,'Original memory plan'],['candidate',32,'Alternative memory plan'],
                                   ['host_adam',40,'Async (retry with FP32 Adam in system RAM)'],
+                                  ['host_saved',40,'Async (saved FP32 Adam in system RAM)'],
                                   ['tuned',40,'Async (tuned)'],['fallback',40,'Async (retry on original plan)']]){
     labEvent({event:'stage', total, busy:true, case:'fla-tuned', phase});
     assert($('lab-stage').textContent.startsWith(label));
@@ -506,6 +507,10 @@ labEvent({event:'progress', steps:20, total:40, busy:true});
 assert.match($('lab-session').textContent,/3 min/);
 labEvent({event:'verification', busy:true, total:3,accepted:1,phase:'ARP'});
 assert.equal($('lab-verified').textContent,'1 of 3 verified. 1 passed, 2 mismatched, 3 pending');
+labEvent({event:'peer_role',busy:true,phase:'reviewer'});
+assert.match($('lab-session').textContent,/Checking a peer block/);
+labEvent({event:'verification',busy:true,total:3,accepted:1,matched:1,disputed:1,phase:'AVD'});
+assert.equal($('lab-verified').textContent,'1 update applied. 1 passed, 2 peer matched, 3 sent to Lab for review');
 assert.equal($('lab-progress').value, 0.5);
 labEvent({event:'finishing',busy:true});
 assert($('lab-finish').disabled);
@@ -513,10 +518,18 @@ labEvent({event:'done', busy:false});
 assert($('lab-finish').hidden && !$('lab-repeat').checked);
 assert(!$('lab-consent').checked && $('lab-run').disabled);
 assert(!$('lab-config').hidden);
+labEvent({event:'peer_unavailable',busy:false});
+assert.match($('lab-status').textContent,/regular Async/);
 labEvent({event:'block_failed',phase:'oom',busy:false});
 assert.match($('lab-status').textContent,/ran out of memory/);
 labEvent({event:'block_failed',phase:'grad_error',busy:false});
 assert.match($('lab-status').textContent,/gradient check/);
+labEvent({event:'block_failed',phase:'kernel_fallback',case:'triton_driver',busy:false});
+assert.match($('lab-status').textContent,/Triton.*temp folder.*FP32.*No model/);
+labEvent({event:'block_failed',phase:'kernel_fallback',busy:false});
+assert.match($('lab-status').textContent,/DeltaNet/);
+labEvent({event:'block_failed',phase:'retry_memory',busy:false});
+assert.match($('lab-status').textContent,/system RAM/);
 labEvent({event:'block_failed',phase:'unknown',busy:false});
 assert.match($('lab-status').textContent,/run[.]log/);
 labEvent({event:'enrollment_limit',phase:'async',busy:false,retryAt:Math.floor(Date.now()/1000)+61});
@@ -684,6 +697,19 @@ def _page_line(prefix):
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class ClientHtmlLabTests(unittest.TestCase):
+    def test_lab_attention_is_observed_and_fallback_is_visible(self):
+        source = _TEMPLATE[_TEMPLATE.index("function labKernel("):_TEMPLATE.index("function clearLabReadings(")]
+        script = """
+const assert = require('node:assert/strict');
+assert.equal(labKernel({}), '');
+assert.equal(labKernel({attention:'checking'}), 'Checking cuDNN…');
+assert.equal(labKernel({attention:'cudnn'}), 'cuDNN');
+assert.equal(labKernel({attention:'efficient',attentionFallback:true}), 'Memory-efficient SDPA (cuDNN fallback)');
+assert.equal(labKernel({attention:'private'}), '');
+assert.equal(labKernel({attention:'constructor'}), '');
+"""
+        subprocess.run(["node", "-"], input=source+script, text=True, encoding="utf-8", check=True)
+
     def test_reference_is_optional_and_sharing_consent_never_carries_over(self):
         source = _TEMPLATE[_TEMPLATE.index("function labMode()"):_TEMPLATE.index("for(const answer of ['yes','no'])")]
         setup = """
@@ -717,6 +743,31 @@ assert.match($('lab-data').textContent, /340 MB/);
 assert.doesNotMatch($('lab-sharing').textContent, /170 MB/);
 assert.equal($('lab-startup').value,'pilot');
 assert(!$('lab-startup-wrap').hidden);
+for(const device of ['cpu','mps','fp32']){
+    change('lab-consent',true);
+    $('lab-device').value=device;
+    change('lab-device',false);
+    assert(!$('lab-device-row').hidden && !$('lab-consent').checked && run.disabled);
+    assert.match($('lab-requirements').textContent,/FP32/);
+    if(device!=='fp32')assert.match($('lab-requirements').textContent,/20 GiB/);
+    assert.equal($('lab-startup').value,'pilot_direct');
+    change('lab-consent',true);
+    run.onclick();
+    assert.deepEqual(calls.pop(),['lab_queue','pilot_direct_'+device,'now',120,false,true]);
+    $('lab-startup').value='pilot_peer';
+    change('lab-startup',false);
+    assert(run.disabled && !$('lab-consent').checked);
+    assert.match($('lab-sharing').textContent,/rounded tok.s and block progress/);
+    change('lab-repeat',true);
+    change('lab-consent',true);
+    run.onclick();
+    assert.deepEqual(calls.pop(),['lab_queue','pilot_peer_'+device,'now',120,false,true,true]);
+    change('lab-async',false);
+    assert($('lab-device-row').hidden && !$('lab-repeat').checked);
+    change('lab-async',true);
+    assert.equal($('lab-device').value,'bf16');
+    assert.equal($('lab-startup').value,'pilot');
+}
 for(const mode of ['pilot_direct','pilot_optimize','pilot']){
     change('lab-consent',true);
     $('lab-startup').value=mode;

@@ -4,6 +4,71 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.43 - 2026-12-29
+
+### Fixed
+- A very slow pool keeps its longer deadline when the server restarts. Before, the pool went back to the normal 75 minutes and could be dropped while its members were still training.
+
+## 3.42 - 2026-12-28
+
+### Fixed
+- Fixed a matchmaking deadlock near round end under `UNIFIED_POOL` (and slow-peer fallback) where a starved slow pool (e.g., `CPU-fp32`) that can no longer fit the minimum 2 optimizer steps in the remaining round time held top priority (`s_tier = 0`), causing every faster GPU to repeatedly join, fail `_activate_pool()`, roll back, and loop on `Matching pool (0/2)`. `_matchmake` now skips forming pools whose slowest member cannot fit the 2-optimizer-step floor in the remaining round time, iterates through sorted candidates when `_activate_pool()` declines activation instead of bailing out with `0/2`, and `_starved_peer_waiting()` ignores un-activatable peers so fast pools are not held open for overflow seats that cannot activate.
+
+## 3.41 - 2026-12-28
+
+### Changed
+- Switched disk-backed weight averaging (`model_ema_bf16.safetensors` / `engram_ema_bf16.safetensors`) from legacy fixed decay (`0.95` per effective outer step, ~3.4B-token mean lag at current online step fractions) to continuous-time EDM2 PowerEMA (`CROWDGPT_WEIGHT_EMA_MODE=power`, `CROWDGPT_WEIGHT_EMA_POWER_GAMMA=64.0`, `sigma_rel ~= 1.5%`). Keyed on cumulative applied WSD tokens when active (invariant to online batch coalescing and round vs. online mode, falling back to `global_step` when WSD is absent), its retention factor `(t_prev / t_now) ** (gamma + 1)` telescopes across `min_dt` right-endpoint disk batching with zero added RAM or SSD wear, keeping mean lag around ~500M tokens (~68 steps) at 33B tokens and scaling smoothly as training matures. Upgrading from a legacy fixed-decay EMA file clears stale disk EMA state at boot and re-seeds cleanly from live weights; set `CROWDGPT_WEIGHT_EMA_MODE=fixed` to restore the previous schedule or `CROWDGPT_WEIGHT_EMA_MODE=off` / `CROWDGPT_WEIGHT_EMA_DECAY=0` / `CROWDGPT_WEIGHT_EMA_POWER_GAMMA=0` to disable.
+- Round-end Hugging Face uploads (`intermediate=False`) now flush any pending EMA step under `_apply_lock` and always publish synchronized `model_ema_bf16.safetensors` / `engram_ema_bf16.safetensors` alongside `model_bf16.safetensors` while preserving `CROWDGPT_WEIGHT_EMA_UPLOAD_HOURS` (`6.0`h) and mid-round XOR diff patches. Recorded `weightEmaUploaded`, `weightEmaStep`, `weightEmaUpdates`, and `weightEmaMode` in `training_state.json` (reflecting the actual HF-published EMA state) and added `mode`, `diskMode`, `clockUnit`, and `powerGamma` to `/fl/round_status`.
+
+## 3.40 - 2026-12-28
+
+### Changed
+- Crowd-v1.7 now uses a single unified cross-check pool across desktop PyTorch backends (`CUDA`, `ROCM`, `MPS`, `XPU`, `DIRECTML`, `CPU`) and explicitly allowlisted external engines (`CROWDGPT_UNIFIED_ENGINES`, defaulting to `crowdgpt-v2` on `v1.7` across `CUDA`, `ROCM`, `VULKAN`, `METAL`, `CPU`; building on #178), resolving each member's task payload to its own native precision, optimizer, and DeltaNet kernel without forcing BF16-to-FP32, FLA-to-Torch, or 8-bit-to-FP32 downgrades. Extreme throughput mismatches (`CROWDGPT_SPEED_MATCH_MAX_RATIO`, default `4.0`) and GPU/CPU pairs wait up to `CROWDGPT_MATCH_FALLBACK_S` for a closer-speed peer before pairing anyway so slow nodes never starve. Same-actor, Engram, `BURN-*`, unlisted engines (`crowdgpt-rs`), and WebGPU boundaries and targets are unchanged. Set `CROWDGPT_UNIFIED_POOL=0` to restore legacy silos, or `CROWDGPT_UNIFIED_ENGINES=none` to restrict unified pooling to PyTorch clients.
+- Per-member throughput pacing (`_measured_tok_s`), adaptive-solo `no_downgrade` rescue checks (allowing unified `"any"`/`"auto"` rescue seats that preserve native precision and kernel), and `/api/stats` hardware breakdowns now resolve each client's own native precision and hardware family inside unified pools, and `_force_fp32_arch` no longer forces native-BF16 datacenter/MI350X GPUs to FP32 under unified mode.
+
+## 3.39 - 2026-12-28
+
+### Fixed
+- Adaptive-solo rescue checks now require strict precision, DeltaNet-kernel, and optimizer parity (`no_downgrade=True`), stopping fast BF16/FLA solo veterans from being pulled into slow FP32 fallback rescue seats while letting native FP32 veterans rescue FP32 seats and BF16/FLA veterans rescue matching BF16/FLA seats.
+- BF16-capable clients that rapidly release an FP32 pool (within `CROWDGPT_FP32_RELEASE_FAST_S`, default 5 min) now enter an FP32-fallback cooldown (`CROWDGPT_FP32_RELEASE_COOLDOWN_S`, default 30 min) across both matchmaking directions and rescue seats, breaking infinite FP32 OOM/release loops while keeping BF16 matching immediate.
+
+## 3.38 - 2026-12-28
+
+### Fixed
+- Round summaries in `loss_history.json` and `/api/loss_history` now persist in-progress round accumulators across mid-round server restarts (falling back to reconstructing open rounds from persisted `pools` when upgrading from older `loss_history.json` files) and deduplicate replayed pool IDs, preventing pre-restart pools, deltas and tokens from being dropped or double-counted at round end.
+- Round summaries now record an explicit `pools` count (distinct surviving pools/tasks) alongside `deltas` and `tokens`, and online-mode `round_end` events report that pool count instead of `0`, so downstream charts no longer miscount adaptive-solo tasks by halving `deltas`.
+
+## 3.37 - 2026-12-27
+
+### Changed
+- Online staleness damping now uses true outer-step movement (`outer_lag`) exclusively whenever available, with `CROWDGPT_STALE_DAMP_HALF_OUTER` raised from `1.0` to `1.5`, falling back to raw update-count damping (`CROWDGPT_STALE_DAMP_HALF_STEPS`) only when `outer_lag` is unavailable (such as immediately after a restart) or disabled. This removes the double-damping penalty that kept fresh bounded pools at ~0.48x weight.
+- Lowered default `CROWDGPT_ONLINE_STEP_TOKENS` from `100M` to `75M` (cleanly resetting carried outer momentum on upgrade) to recover effective learning pace while keeping `2x` (`1000`-step) pool bounds and bounded outer-step lag.
+
+### Fixed
+- Adaptive-solo-eligible clients now check compatible open rescue seats before starting a solo pool, preventing stranded paired pools from timing out and discarding their partner's delivered delta while preserving the rescuer's pending solo grant for their next task.
+
+## 3.36 - 2026-12-27
+
+### Fixed
+- Online staleness damping now accounts for true outer-step movement (`poolLagOuter` with `CROWDGPT_STALE_DAMP_HALF_OUTER=1.0`) in addition to raw update count, preventing 3-to-5-outer-step stale deltas from compounding into weight-norm overshoot under high solo throughput.
+- Raised default `CROWDGPT_ONLINE_STEP_TOKENS` from `50M` to `100M` (also cleanly resetting any carried outer momentum buffer on upgrade), raised `CROWDGPT_MAX_STALE_STEPS` to `128`, and capped per-pool `target_steps` at `2x` `TARGET_LOCAL_STEPS` (`1000` micro-steps / `125` optimizer steps) so fast GPUs submit fresher, bounded updates instead of oversized 2500-step single-step norm kicks.
+
+## 3.35 - 2026-12-27
+
+### Changed
+- Adaptive replication now defaults to a 25% minimum pairing probability for eligible accounts. New and anonymous participants still pair. Saved admin settings and explicit environment values take precedence. Set `min_rate=1.0` in the adaptive replication admin API to restore full pairing immediately (#177).
+
+## 3.34 - 2026-12-27
+
+### Fixed
+- Short pools capped by slow peers or round-end budgets now cap `targetWarmupSteps` to 25% of their optimizer steps (minimum 2 steps so cold-start AdamW still damps step 0 at `0.5x` LR), preventing 2-to-10-optimizer-step pools from spending their entire task inside warmup.
+- Matchmaking now breaks ties among equally compatible non-starved forming pools by throughput proximity (`tok/s` bucket), reducing unnecessary step-budget collapses when fast and slow GPUs are waiting together while keeping starved slow peers prioritized.
+
+## 3.33 - 2026-12-26
+
+### Fixed
+- The orchestrator state store now supports nested transactions with SQLite savepoints instead of failing and rolling back the outer one, and loading pools, pool stats and proposals runs a few batched queries instead of one or two per pool or proposal (#176).
+
 ## 3.32 - 2026-12-26
 
 ### Changed

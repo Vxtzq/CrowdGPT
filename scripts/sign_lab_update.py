@@ -1,13 +1,13 @@
 """Offline Lab signing for maintainers. Never imports the downloaded kit or publishes files.
 
-From a reviewed CrowdGPT checkout, use the same encrypted Ed25519 PEM and
-cryptography dependency as scripts/sign_release.py. Keep the key outside both
-repositories. Check the source, ZIP and desktop v1 integration before signing.
+From a reviewed CrowdGPT checkout, use the dedicated encrypted Ed25519 Lab PEM
+and the cryptography package. Keep the key outside both repositories. Check
+the source, ZIP and desktop v1 integration before signing.
 
-    python scripts/sign_lab_update.py 4.12 /path/to/SENECA-Lab.zip --key /secure/release.pem
+    python -I scripts/sign_lab_update.py 4.15 /path/to/SENECA-Lab.zip --key /secure/lab.pem
 
 Publish those exact ZIP bytes as SENECA-Lab.zip on seneca-lm/seneca-lm at
-lab-v1.0.0-beta.4.12 first. Verify the public download, then commit ONLY the
+lab-v1.0.0-beta.4.15 first. Verify the public download, then commit ONLY the
 resulting desktop-v1.json to the root of that repository's lab-updates branch.
 Use the same version and identical ZIP to renew the 30-day signature. For a
 fix or rollback, publish a higher version. A bridge change requires a client
@@ -46,6 +46,19 @@ def sign(version, payload, key):
     return raw
 
 
+def sign_archive(version, archive, key, out):
+    """Use a key loaded by the operator's keystore or the encrypted PEM CLI."""
+    src = sign_release.CLIENT.read_text(encoding="utf-8")
+    verifier = sign_release._client_manifest_code(src)
+    verifier.UPDATE_PUBKEYS = sign_release._embedded_keys(src)
+    lab_update.launcher.bind(vars(verifier))
+    with archive.open("rb") as f:
+        payload = f.read(lab_update.MAX_PACKAGE + 1)
+    raw = sign(version, payload, key)
+    with out.open("xb") as f:
+        f.write(raw)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("version")
@@ -53,15 +66,7 @@ def main():
     parser.add_argument("--key", required=True, type=Path)
     parser.add_argument("--out", type=Path, default=Path("desktop-v1.json"))
     args = parser.parse_args()
-    src = sign_release.CLIENT.read_text(encoding="utf-8")
-    verifier = sign_release._client_manifest_code(src)
-    verifier.UPDATE_PUBKEYS = sign_release._embedded_keys(src)
-    lab_update.launcher.bind(vars(verifier))
-    with args.zip.open("rb") as f:
-        payload = f.read(lab_update.MAX_PACKAGE + 1)
-    raw = sign(args.version, payload, sign_release._load(args.key))
-    with args.out.open("xb") as f:
-        f.write(raw)
+    sign_archive(args.version, args.zip, sign_release._load(args.key), args.out)
     print("Signed and verified", args.out, "for", lab_update.RELEASE.format(args.version))
 
 
