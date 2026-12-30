@@ -4,6 +4,14 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.49 - 2026-12-30
+
+### Fixed
+- On/off settings such as `CROWDGPT_POOL_RESCUE`, `CROWDGPT_CROSS_CHECK_ENABLED` and `CROWDGPT_POWER_SOLO_ENABLED` now all accept 1/true/yes/on and 0/false/no/off, and anything else keeps the default and logs a warning. Before, `CROWDGPT_POOL_RESCUE=false` left rescue on and `CROWDGPT_CROSS_CHECK_ENABLED=true` turned cross-checking off (#201).
+- The `crossCheck` block of `/api/stats` and the other public payloads now shows the pool size and overflow seats matchmaking really uses (2 and 0 by default) instead of 3 and 1, and `maxCohortSize` in `/fl/round_status` includes the overflow seats. `CROWDGPT_POOL_OVERFLOW_MAX` also accepts values like `1.0` now (#201).
+- `/fl/round_status` now pulls `max_round_hours` in when an admin forces the round to end early, so clients stop training before the forced close (#201).
+- Corrected comments that gave the wrong outer momentum default (0.5, not 0.7) and the wrong power solo defaults and merge behaviour (#201).
+
 ## 3.48 - 2026-12-30
 
 ### Fixed
