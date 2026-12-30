@@ -4,6 +4,11 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.43 - 2026-12-29
+
+### Fixed
+- A very slow pool keeps its longer deadline when the server restarts. Before, the pool went back to the normal 75 minutes and could be dropped while its members were still training.
+
 ## 3.42 - 2026-12-28
 
 ### Fixed
