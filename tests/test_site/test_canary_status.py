@@ -56,6 +56,7 @@ class CanaryStatusRuntimeTests(unittest.TestCase):
             cwd=str(ROOT),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
             check=False,
         )
