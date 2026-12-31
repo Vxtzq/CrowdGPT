@@ -1,29 +1,26 @@
-# 📚 Contribute Training Data
+# Contribute training data
 
-CrowdGPT is trained on a decentralized, permissionless compute swarm. But the **data** must be high-quality and curated.
+CrowdGPT trains on volunteers' computers, but the text it learns from is picked and reviewed by hand.
 
-Our global dataset lives on HuggingFace: **[Vxtzq/CrowdGPT](https://huggingface.co/datasets/Vxtzq/CrowdGPT)**
+The current model, Crowd-v1.7, reads from [CrowdGPT/CrowdGPT-v2-600B](https://huggingface.co/datasets/CrowdGPT/CrowdGPT-v2-600B) on Hugging Face. Some solo tasks also read from a math set, [CrowdGPT/CrowdGPT-v2-MathMix-10B](https://huggingface.co/datasets/CrowdGPT/CrowdGPT-v2-MathMix-10B).
 
-## 🛡️ Is `.bin` safe?
-**Yes, from a security standpoint.** A `.bin` file is just raw bytes (specifically, pre-tokenized `uint32` integers). It cannot execute malicious code like a `.py` or `.exe` file. 
-**However**, the *content* of the tokens matters. We review all submissions to ensure the underlying text is high-quality, legal, and free of severe toxicity or PII. We do not train on unmoderated noise.
+## The format
 
-## 📦 The Format
-To ensure the swarm trains efficiently without downloading massive text files or running tokenizers on the fly, we use **pre-tokenized binary shards**.
-- **Format:** Raw binary (`.bin`), stored as `chunks/chunk_XXXX.bin` in the dataset repo
-- **Tokenizer:** Qwen3 (`Qwen/Qwen3-0.6B`, vocab size 151,669)
-- **Dtype:** `uint32` (the Qwen3 vocab does not fit in `uint16`)
-- **Shard Size:** Several hundred MB per file. Clients don't download whole shards: they fetch 10 MB slices with HTTP range requests.
-- **Sequence Length:** Tokens are packed continuously. The client automatically handles the sliding window (2048 tokens per sample).
+The text is stored already turned into tokens, so clients don't download raw text or run a tokenizer.
 
----
+- Files are `chunks/chunk_XXXX.bin`, about 400 MB each and some 3,000 of them.
+- Each file is a flat list of `uint16` token ids, packed one after another.
+- The tokenizer is Crowd-v1.7's own, with 65,536 tokens. It is in the dataset's `tokenizer/` folder.
+- Clients never download a whole file. They fetch 10 MB slices with HTTP range requests and cut them into samples of 4,096 tokens.
 
-## 🛠️ How to contribute data
+## Is a .bin file safe?
 
-Just make a pull request on https://huggingface.co/datasets/Vxtzq/CrowdGPT-Pending with plain text (`.txt`) files.
+Yes. It is only numbers, so it can't run anything the way a `.py` or `.exe` file can. What matters is the text behind the numbers, and that is checked before it is added.
 
-Or submit data at https://www.crowdgpt.net/#submit
+## How to give text
 
-You don't need to tokenize anything yourself: your data will be tokenized, and merged to the global dataset eventually.
+Send plain text through the form at https://crowdgpt.net/give-text/, or open a pull request with `.txt` files on [Vxtzq/CrowdGPT-Pending](https://huggingface.co/datasets/Vxtzq/CrowdGPT-Pending). You don't have to tokenize anything.
 
+Good to send are your own writing, public domain books and documents, and text under an open licence. Please don't send anything with private people's names, addresses or messages, other people's work without permission, or hateful or malicious text.
 
+Everything is read before it is used. Accepted text is tokenized and added to the public dataset later.
