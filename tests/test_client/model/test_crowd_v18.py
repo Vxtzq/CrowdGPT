@@ -8,7 +8,11 @@ import sys
 import unittest
 from pathlib import Path
 
-import torch
+try:
+    import numpy as _np  # noqa: F401
+    import torch
+except ImportError as _missing:
+    raise unittest.SkipTest(f"needs numpy and torch: {_missing}")
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
