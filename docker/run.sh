@@ -196,7 +196,10 @@ is_detached_up() {
 # Where the web UI is published on the host, and whether it asks for a token. Inside the
 # container it listens on 0.0.0.0, which is not loopback, so `auto` asks for one as `token` does.
 web_hint() {
-    [ "$(env_or_dotenv CROWDGPT_WEB)" = "1" ] || return 0
+    case "$(env_or_dotenv CROWDGPT_WEB | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+        1|true|yes|on) ;;
+        *) return 0 ;;
+    esac
     local host port auth url_host token=""
     host="$(env_or_dotenv CROWDGPT_WEB_PUBLISH)"; host="${host:-127.0.0.1}"
     port="$(env_or_dotenv CROWDGPT_WEB_PORT)"; port="${port:-8765}"

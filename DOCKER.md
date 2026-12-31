@@ -284,7 +284,7 @@ In web mode the container logs in with your credentials or saved session and sta
 
 | Variable | Default | Description |
 |---|---|---|
-| `CROWDGPT_WEB` | `0` | Set `1` to serve the web UI (adds `--web --no-tui`) |
+| `CROWDGPT_WEB` | `0` | Set `1` (or `true`, `yes`, `on`) to serve the web UI (adds `--web --no-tui`) |
 | `CROWDGPT_WEB_PUBLISH` | `127.0.0.1` | Host address the port is published on. `127.0.0.1` is this machine only; `0.0.0.0` is every interface |
 | `CROWDGPT_WEB_PORT` | `8765` | Port, `1`–`65535` |
 | `CROWDGPT_WEB_AUTH` | `auto` | `auto` asks for a token off loopback, `token` always, `none` never |
@@ -428,7 +428,7 @@ Set these in `.env` or in your shell:
 | `CROWDGPT_NO_UPDATE` | `0` | Set `1` to turn off client updates and run the image's client as built |
 | `CROWDGPT_ROCM_AUTOUPDATE` | unset | Deprecated, and the client warns when it is set. On ROCm, `0` turns client updates off like `CROWDGPT_NO_UPDATE=1`, but keeps running the client in `/data/client`; other values do nothing |
 | `CROWDGPT_NO_TOKENIZER` | `1` | Skip loading the tokenizer in headless mode |
-| `CROWDGPT_NO_TUI` | `0` | Set `1` to force plain log lines even when attached to a TTY |
+| `CROWDGPT_NO_TUI` | `0` | Set `1` (or `true`, `yes`, `on`) to force plain log lines even when attached to a TTY |
 | `CROWDGPT_DEBUG` | `0` | Verbose debug logging |
 | `CROWDGPT_EXTRA_ARGS` | empty | Extra CLI flags appended to `python client.py --headless` |
 | `CROWDGPT_WEB`, `CROWDGPT_WEB_*` | see [Web UI](#5-web-ui) | Serve the dashboard over HTTP: bind address, port, auth mode, token, autostart, allowed hosts |

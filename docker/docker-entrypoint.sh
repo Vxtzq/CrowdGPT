@@ -14,6 +14,13 @@ is_on() {
     esac
     return 1
 }
+# False only for 0, false, no or off in any case, so a switch that defaults on stays on otherwise.
+not_off() {
+    case "$(printf '%s' "${1:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+        0|false|no|off) return 1 ;;
+    esac
+    return 0
+}
 
 # Unset empty hardware-selector variables so CUDA/HIP/SYCL/OpenMP do not treat "" as 0 devices/threads.
 for _var in CUDA_VISIBLE_DEVICES HIP_VISIBLE_DEVICES ROCR_VISIBLE_DEVICES \
@@ -176,14 +183,14 @@ fi
 [ -n "${CROWDGPT_ROUNDS:-}" ]           && args+=(--rounds "$CROWDGPT_ROUNDS")
 [ -n "${CROWDGPT_USER:-}" ]             && args+=(--user "$CROWDGPT_USER")
 is_on "${CROWDGPT_NO_UPDATE:-0}"        && args+=(--no-update)
-[ "${CROWDGPT_NO_TOKENIZER:-1}" = "1" ] && args+=(--no-tokenizer)
-[ "${CROWDGPT_NO_TUI:-0}" = "1" ]       && args+=(--no-tui)
-[ "${CROWDGPT_DEBUG:-0}" = "1" ]        && args+=(--debug)
-[ "${CROWDGPT_WEB:-0}" = "1" ]          && args+=(--web --no-tui)
+not_off "${CROWDGPT_NO_TOKENIZER:-1}"   && args+=(--no-tokenizer)
+is_on "${CROWDGPT_NO_TUI:-0}"           && args+=(--no-tui)
+is_on "${CROWDGPT_DEBUG:-0}"            && args+=(--debug)
+is_on "${CROWDGPT_WEB:-0}"              && args+=(--web --no-tui)
 
 # Fall back to anonymous training only when no token, user, or saved session exists.
 if [ -z "${CROWDGPT_TOKEN:-}" ] && [ -z "${CROWDGPT_USER:-}" ] \
-   && [ "${CROWDGPT_ANON:-1}" = "1" ] \
+   && not_off "${CROWDGPT_ANON:-1}" \
    && [ ! -f "$DATA_DIR/checkpoints/auth_token.json" ]; then
     args+=(--anon)
 fi
