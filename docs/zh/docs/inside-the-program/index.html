@@ -30,14 +30,14 @@
 <b>发送</b><div><i class="one" style="--a:47;--b:66">任务 1</i><i class="other" style="--a:92;--b:100"></i></div>
 <b>心跳</b><div class="beat"></div>
 </div><figcaption>时间向右推进。未按比例绘制。</figcaption></figure>
-<div class="table" tabindex="0" role="region" aria-label="表格: 通道, 作用"><table><thead><tr><th scope="col">通道</th><th scope="col">作用</th></tr></thead><tbody><tr><td>下载</td><td>获取任务的文本；如果需要更新的模型，也一并获取。一份结果发送后，它可以提前获取新模型</td></tr><tr><td>训练</td><td>使用显卡。只有这个通道会用到显卡</td></tr><tr><td>发送</td><td>一次上传一份结果，按 64 MB 分块，连接断开时会重试</td></tr><tr><td>心跳</td><td>每 15 秒告诉服务器任务仍在进行，并得知任务是否已被关闭</td></tr></tbody></table></div>
+<div class="table" tabindex="0" role="region" aria-label="表格: 通道, 作用"><table><thead><tr><th scope="col">通道</th><th scope="col">作用</th></tr></thead><tbody><tr><td>下载</td><td>获取任务的文本；如果需要更新的模型，也一并获取。一份结果发送后，它可以提前获取新模型</td></tr><tr><td>训练</td><td>使用显卡。只有这个通道会用到显卡</td></tr><tr><td>发送</td><td>一次上传一份结果，按 64 MB 分块，连接断开时会重试。每一块最多有 15 分钟，等待限速的时间也算在内</td></tr><tr><td>心跳</td><td>每 15 秒告诉服务器任务仍在进行，并得知任务是否已被关闭</td></tr></tbody></table></div>
 <h2 id="the-path-of-a-task">一个任务的路线<a class="anchor" href="#the-path-of-a-task" aria-label="本节链接">#</a></h2>
 <figure class="arch"><ol class="stack slim">
-<li><h4>请求</h4><p>发送显卡名称、显存、精度和测得的速度。等待搭档。</p></li>
+<li><h4>请求</h4><p>发送显卡名称、显存、精度和测得的速度。等待搭档。连续 3 次被持久拒绝后不再请求。</p></li>
 <li><h4>获取模型</h4><p>从 Hugging Face 获取；如果没有变化，就用硬盘上的副本。</p></li>
-<li><h4>装进显卡</h4><p>计算显存里能放下多少。如果不够，就用更小的块再试一次。</p></li>
+<li><h4>装进显卡</h4><p>计算显存里能放下多少。如果不够，就用更小的块再试一次。</p><p class="exit">没有适合这块显卡的内核：任务立刻退回服务器</p></li>
 <li><h4>训练</h4><p>严格按照服务器要求的步数，并且和搭档顺序一致。</p><p class="exit">被停止，或者没能按时完成：什么都不发送</p></li>
-<li><h4>相减并压缩</h4><p>新模型减去旧模型。只保留最大的十六分之一。</p><p class="exit">出现无效数字：什么都不发送</p></li>
+<li><h4>相减并压缩</h4><p>新模型减去旧模型。只保留最大的十六分之一。</p><p class="exit">出现无效数字：什么都不发送，任务立刻退回服务器</p></li>
 <li class="end"><h4>交出</h4><p>结果进入发送通道，程序接着请求下一个任务。</p></li>
 </ol></figure>
 <h2 id="three-faces-one-engine">三种界面，一个引擎<a class="anchor" href="#three-faces-one-engine" aria-label="本节链接">#</a></h2>
@@ -57,7 +57,7 @@
 <h2 id="how-a-version-is-released">一个版本是如何发布的<a class="anchor" href="#how-a-version-is-released" aria-label="本节链接">#</a></h2>
 <ol><li>在 <code>client.py</code> 里提高版本号。</li><li>一个脚本把版本号和每个文件的 SHA-256 指纹写进 <code>docs/version.txt</code>，并用一把不放在 GitHub 上的密钥给这份列表签名。</li><li>签好名的版本进入 <code>release</code> 分支，那里只有已完成的版本。新的改动汇集在 <code>main</code>。</li><li>客户端获取这份列表，检查签名和指纹，然后安装。</li></ol>
 <p>签名覆盖 <code>client.py</code>、<code>client.html</code> 以及 <code>crowdgpt/</code> 里属于客户端的文件。其他文件的改动，只有在重新运行安装程序时才会到达电脑。</p>
-<p><a href="../../../zh/docs/updates/">更新</a>从另一面讲了同样的事。</p><nav class="next" aria-label="上一页和下一页"><a href="../../../zh/docs/architecture/" rel="prev"><span>上一页</span>架构</a><a href="../../../zh/docs/inside-the-server/" rel="next"><span>下一页</span>服务器内部</a></nav><p class="edit">已于 2026 年 12 月 20 日对照程序 4.37 版核对。 发现错误？ <a href="https://github.com/Vxtzq/CrowdGPT/issues" target="_blank" rel="noopener">在 GitHub 上告诉我们</a>.</p></article><div></div></div></main>
+<p><a href="../../../zh/docs/updates/">更新</a>从另一面讲了同样的事。</p><nav class="next" aria-label="上一页和下一页"><a href="../../../zh/docs/architecture/" rel="prev"><span>上一页</span>架构</a><a href="../../../zh/docs/inside-the-server/" rel="next"><span>下一页</span>服务器内部</a></nav><p class="edit">已于 2026 年 12 月 31 日对照程序 4.70 版核对。 发现错误？ <a href="https://github.com/Vxtzq/CrowdGPT/issues" target="_blank" rel="noopener">在 GitHub 上告诉我们</a>.</p></article><div></div></div></main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../../zh/" aria-label="CrowdGPT 首页"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>自由软件，采用 GPL&#8209;3.0 许可证。本站不使用 cookie。</p>
 <fieldset class="theme"><legend>颜色</legend><label><input type="radio" name="theme" value="" checked><span>跟随系统</span></label><label><input type="radio" name="theme" value="light"><span>浅色</span></label><label><input type="radio" name="theme" value="dark"><span>深色</span></label></fieldset></div>
 <nav aria-label="参与"><h2>参与</h2><a href="../../../zh/install/">安装</a><a href="../../../zh/docs/first-task/">你的第一个任务</a><a href="../../../zh/docs/is-it-safe/">安全吗？</a><a href="../../../zh/docs/uninstall/">停止或卸载</a><a href="../../../zh/give-text/">提供学习用的文本</a></nav>
