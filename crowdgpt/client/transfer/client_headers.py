@@ -2,7 +2,7 @@
 import os
 import torch
 
-from crowdgpt.client.core import launcher, device_id, config, throughput
+from crowdgpt.client.core import launcher, device_id, config, throughput, envvars
 from crowdgpt.client.transfer import delta_codec, spk3
 from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, optim_capability, batch_sizing
 from crowdgpt.client.model import compiling, crowd_v17
@@ -65,6 +65,7 @@ def _hardware_headers(force_mode=None):
         # Tells the coordinator this client honors crossCheck.targetWarmupSteps (linear warmup
         # across the first N optimizer steps of each cold-start pool).
         "X-Client-Target-Warmup": "1",
+        "X-Client-Async-Peer": "1" if config.USE_HF_WEIGHTS and not envvars._paradigm_name() else "",
         # Tells the coordinator whether this client runs compiled blocks or eager fallback
         # (DirectML / unsupported torch / compile failure) so strict matchmaking groups like peers.
         "X-Client-Compiled": "1" if compiling._predict_compiled() else "0",
