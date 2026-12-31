@@ -15,7 +15,7 @@ This policy applies to the official Windows installer bootstrap executable (`Cro
 
 - **Authors / Committers:** `@Vxtzq`, `@jpmlima`, `@drluc1`
 - **Reviewers:** `@Vxtzq`, `@jpmlima`, `@drluc1`, and many other
-- **Approvers:** `@Vxtzq`, `@jpmlima`, `@drluc1`, and many others
+- **Approvers:** `@Vxtzq`
 
 All committers, reviewers, and approvers use multi-factor authentication (MFA) on GitHub and SignPath.
 
