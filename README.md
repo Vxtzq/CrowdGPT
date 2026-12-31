@@ -34,7 +34,7 @@ CrowdGPT trains a language model on computers lent by volunteers. This repositor
 
 ## How it works
 
-The client asks the coordinator for a task and joins a pool with another volunteer whose hardware matches. Both download the current weights of [Crowd-v1.7](https://huggingface.co/CrowdGPT/Crowd-v1.7) from Hugging Face, train on the same slice of the dataset with the same seed and step count, and upload their weight delta in chunks. The coordinator compares the two deltas, applies them to the global model and publishes the new weights for the next tasks.
+The client asks the coordinator for a task and joins a pool with another volunteer whose machine trains at a similar speed. Both download the current weights of [Crowd-v1.7](https://huggingface.co/CrowdGPT/Crowd-v1.7) from Hugging Face, train on the same slice of the dataset with the same seed and step count, and upload their weight delta in chunks. The coordinator compares the two deltas, applies them to the global model and publishes the new weights for the next tasks.
 
 The client never runs code sent by the coordinator. It receives weights and data only, and new code reaches it as a client release signed with the maintainer's key (see [Updates](#updates)).
 
@@ -43,13 +43,13 @@ Crowd-v1.7 has about 1.01B parameters: a 661M-parameter core and a 350M-paramete
 <p align="center">
   <img
     src="./docs/benchmarks/benchv17.webp"
-    alt="Crowd-v1.6 benchmark results"
+    alt="Crowd-v1.7 benchmark results at step 1680"
     width="100%"
     style="width: 100%; max-width: 100%; height: auto; display: block; border-radius: 12px;"
   >
 </p>
 
-These are the results of Crowd-v1.6. They measure general English, not reasoning. They are run with [CrowdEval](https://github.com/Vxtzq/CrowdEval).
+These are the results of Crowd-v1.7 at step 1680 (14.11B tokens), next to Crowd-v1.6, Qwen3.5-0.8B, Qwen3-0.6B and Pythia-1B. They measure general English, not reasoning. They are run with [CrowdEval](https://github.com/Vxtzq/CrowdEval).
 
 ## Requirements
 
@@ -175,7 +175,7 @@ interrupted upload, choose the same device and peer setting again.
 
 ### Full SENECA benchmark
 
-In **SENECA Lab → Speed**, tick **Include the full benchmark**. Leaving this
+In **SENECA Lab → Speed**, tick **Add the full benchmark (24 + 600 microsteps)**. Leaving this
 off keeps the short Speed test local. The client fetches the verified test
 package automatically and asks before installing optional dependencies.
 
