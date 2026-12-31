@@ -23,6 +23,7 @@ class UnsupportedOptimizerError(ValueError):
 
 @dataclass(frozen=True)
 class ModelSpec:
+    """Registered model version/architecture dispatch spec (distinct from ``memory_estimate.ModelSpec``)."""
     version: str
     aliases: Tuple[str, ...]
     architectures: Tuple[str, ...]
@@ -43,6 +44,7 @@ class OptimizerSpec:
     aliases: Tuple[str, ...]
     build_optimizers: Optional[Callable] = None
     supports_solo_persist: bool = True
+    supports_optim_offload: bool = False
     capabilities: Tuple[str, ...] = ()
 
 
@@ -102,6 +104,7 @@ def _ensure_defaults() -> None:
             name="adamw",
             aliases=("adamw_fp32", "adamw32", "adamw8bit", "adamw8", "any"),
             supports_solo_persist=True,
+            supports_optim_offload=True,
         ))
         register_capability_provider(_spk3_capability_provider)
 
@@ -111,8 +114,14 @@ def register_model(spec: ModelSpec) -> ModelSpec:
     ver = str(spec.version or "").strip()
     if not ver:
         raise ValueError("ModelSpec.version must be non-empty")
+    ver_low = ver.lower()
     with _LOCK:
-        if ver not in _MODELS_BY_VERSION:
+        existing_key = next((k for k in _MODELS_BY_VERSION if k.lower() == ver_low), None)
+        if existing_key is not None and existing_key != ver:
+            _MODELS_BY_VERSION.pop(existing_key, None)
+            idx = _MODEL_ORDER.index(existing_key)
+            _MODEL_ORDER[idx] = ver
+        elif ver not in _MODELS_BY_VERSION:
             _MODEL_ORDER.append(ver)
         _MODELS_BY_VERSION[ver] = spec
     return spec
@@ -120,11 +129,14 @@ def register_model(spec: ModelSpec) -> ModelSpec:
 
 def unregister_model(version: str) -> Optional[ModelSpec]:
     _ensure_defaults()
-    ver = str(version or "").strip()
+    ver_low = str(version or "").strip().lower()
     with _LOCK:
-        spec = _MODELS_BY_VERSION.pop(ver, None)
-        if ver in _MODEL_ORDER:
-            _MODEL_ORDER.remove(ver)
+        existing_key = next((k for k in _MODELS_BY_VERSION if k.lower() == ver_low), None)
+        if existing_key is None:
+            return None
+        spec = _MODELS_BY_VERSION.pop(existing_key, None)
+        if existing_key in _MODEL_ORDER:
+            _MODEL_ORDER.remove(existing_key)
         return spec
 
 
@@ -140,7 +152,8 @@ def register_optimizer(spec: OptimizerSpec) -> OptimizerSpec:
 
 def unregister_optimizer(name: str) -> Optional[OptimizerSpec]:
     _ensure_defaults()
-    return _OPTIMIZERS_BY_NAME.pop(_norm_token(name), None)
+    with _LOCK:
+        return _OPTIMIZERS_BY_NAME.pop(_norm_token(name), None)
 
 
 def register_capability(cap: str) -> None:
@@ -240,9 +253,12 @@ def resolve_model_spec(model_version: Optional[str] = None,
         raise UnsupportedModelError(f"Unsupported architecture {raw_arch!r}")
 
     # Legacy heuristic: v1.7 configs without explicit modelVersion/architecture carried numCoreLayers.
-    if "numCoreLayers" in cfg:
-        return _MODELS_BY_VERSION["v1.7"]
-    return _MODELS_BY_VERSION["v1.6"]
+    fallback_key = "v1.7" if "numCoreLayers" in cfg else "v1.6"
+    with _LOCK:
+        fallback = _MODELS_BY_VERSION.get(fallback_key)
+    if fallback is None:
+        raise UnsupportedModelError(f"Default modelVersion {fallback_key!r} is not registered")
+    return fallback
 
 
 def resolve_optimizer_spec(model_cfg: Optional[dict] = None,
@@ -274,4 +290,8 @@ def resolve_optimizer_spec(model_cfg: Optional[dict] = None,
             if raw_cc == spec.name.lower() or raw_cc in {a.lower() for a in spec.aliases}:
                 return spec
 
-    return _OPTIMIZERS_BY_NAME["adamw"]
+    with _LOCK:
+        fallback = _OPTIMIZERS_BY_NAME.get("adamw")
+    if fallback is None:
+        raise UnsupportedOptimizerError("Default innerOptimizer 'adamw' is not registered")
+    return fallback

@@ -7,13 +7,26 @@ from crowdgpt.client.core import config
 from crowdgpt.client.device import device_state, optim_capability, accel
 
 
-def _is_v17_cfg(model_cfg):
+def _is_v17_cfg(model_cfg, model_version=None):
     if not isinstance(model_cfg, dict):
         return False
-    return (
-        str(model_cfg.get("architecture") or "") == "CrowdV17"
-        or str(model_cfg.get("modelVersion") or "").strip().lower() in ("v1.7", "1.7")
-    )
+    arch = str(model_cfg.get("architecture") or "").strip()
+    ver = str(model_version or model_cfg.get("modelVersion") or "").strip().lower()
+    if arch == "CrowdV17" or ver in ("v1.7", "1.7"):
+        return True
+    try:
+        from crowdgpt.client.model import registry
+    except Exception:
+        return "numCoreLayers" in model_cfg
+    try:
+        return bool(registry.resolve_model_spec(model_version=model_version, model_cfg=model_cfg).is_v17_family)
+    except registry.UnsupportedModelError:
+        if arch:
+            try:
+                return bool(registry.resolve_model_spec(model_cfg={"architecture": arch}).is_v17_family)
+            except registry.UnsupportedModelError:
+                pass
+        return "numCoreLayers" in model_cfg
 
 
 def _rocm_profile():

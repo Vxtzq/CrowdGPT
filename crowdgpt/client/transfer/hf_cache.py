@@ -11,6 +11,18 @@ log = logging.getLogger("client")
 MAX_CACHED_REVISIONS = 2; MAX_HF_CACHE_GB = 8.0; STALE_PART_AGE_SEC = 60 * 60; STALE_BAK_AGE_SEC = 24 * 60 * 60
 
 
+def _write_text_atomic(path: Path, text: str, *, encoding: str = "utf-8") -> None:
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
+    try:
+        tmp.write_text(text, encoding=encoding)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _load_role_anchors(blobs: Path, role: str) -> dict:
     """Return ``{target_filename: anchor_filename}`` for ``role`` (with legacy ``.anchor`` fallback)."""
     anchors = {}
@@ -24,11 +36,12 @@ def _load_role_anchors(blobs: Path, role: str) -> dict:
                         anchors[k] = v
         except (OSError, ValueError):
             pass
+        return anchors
     legacy = blobs / f"{role}.anchor"
     if legacy.is_file():
         try:
             target, anchor = legacy.read_text(encoding="ascii").splitlines()
-            if target and anchor and target not in anchors:
+            if target and anchor:
                 anchors[target] = anchor
         except (OSError, ValueError):
             pass
@@ -36,17 +49,11 @@ def _load_role_anchors(blobs: Path, role: str) -> dict:
 
 
 def record_role_anchor(blobs: Path, role: str, target_name: str, anchor_name: str) -> None:
-    """Persist ``target_name -> anchor_name`` so concurrent tracks do not overwrite each other's anchor."""
+    """Persist ``target_name -> anchor_name`` atomically so concurrent tracks do not overwrite each other's anchor."""
     anchors = _load_role_anchors(blobs, role)
     anchors[str(target_name)] = str(anchor_name)
-    try:
-        (blobs / f"{role}.anchors.json").write_text(json.dumps(anchors, sort_keys=True), encoding="utf-8")
-    except OSError:
-        pass
-    try:
-        (blobs / f"{role}.anchor").write_text(f"{target_name}\n{anchor_name}", encoding="ascii")
-    except OSError:
-        pass
+    _write_text_atomic(blobs / f"{role}.anchors.json", json.dumps(anchors, sort_keys=True), encoding="utf-8")
+    _write_text_atomic(blobs / f"{role}.anchor", f"{target_name}\n{anchor_name}", encoding="ascii")
 
 def _dir_size_bytes(path: Path) -> int:
     total = 0
@@ -104,13 +111,20 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
                     if anchors:
                         pruned_map = {t: a for t, a in anchors.items() if t in kept_targets}
                         if pruned_map != anchors:
-                            try:
-                                if pruned_map:
-                                    (blobs / f"{role}.anchors.json").write_text(json.dumps(pruned_map, sort_keys=True), encoding="utf-8")
-                                else:
+                            if pruned_map:
+                                _write_text_atomic(blobs / f"{role}.anchors.json", json.dumps(pruned_map, sort_keys=True), encoding="utf-8")
+                                newest_t = next((f.name for _, _, f in dated[:MAX_CACHED_REVISIONS] if f.name in pruned_map), None)
+                                if newest_t:
+                                    _write_text_atomic(blobs / f"{role}.anchor", f"{newest_t}\n{pruned_map[newest_t]}", encoding="ascii")
+                            else:
+                                try:
                                     (blobs / f"{role}.anchors.json").unlink(missing_ok=True)
-                            except OSError:
-                                pass
+                                except OSError:
+                                    pass
+                                try:
+                                    (blobs / f"{role}.anchor").unlink(missing_ok=True)
+                                except OSError:
+                                    pass
                 files = []
                 for f in blobs.glob("*.safetensors"):
                     st = _safe_stat(f)

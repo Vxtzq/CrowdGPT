@@ -14,9 +14,13 @@ def _is_v17_cfg(model_cfg):
     return memory_estimate._is_v17_cfg(model_cfg)
 
 def _model_cfg_for(model):
+    cfg = getattr(model, "model_cfg", None)
     if getattr(model, "_is_crowd_v17", False):
-        cfg = getattr(model, "model_cfg", None)
         return cfg if isinstance(cfg, dict) else {"architecture": "CrowdV17"}
+    if isinstance(cfg, dict):
+        ver = getattr(model, "model_version", None)
+        if memory_estimate._is_v17_cfg(cfg, model_version=ver if isinstance(ver, str) else None):
+            return cfg
     return None
 
 def _host_ram_spec(model_cfg=None):

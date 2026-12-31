@@ -5,7 +5,7 @@ import requests
 import torch
 
 from crowdgpt.client.core import storage, config
-from crowdgpt.client.transfer import checkpoint_diff, download, task_fetch, transport, upload
+from crowdgpt.client.transfer import checkpoint_diff, download, hf_cache, task_fetch, transport, upload
 
 log = logging.getLogger("client")
 
@@ -83,7 +83,14 @@ def _fetch_diff_role(meta, role, revision, repo, row, se, emit):
     # only when the requested commit contains no full target of its own.
     if required:
         if target.is_file() and target.stat().st_size == size and checkpoint_diff.digest(target, se) == row["targetSha256"]:
-            os.utime(target, None)
+            try:
+                now_ts = time.time()
+                if base.is_file():
+                    os.utime(base, (now_ts - 0.001, now_ts - 0.001))
+                os.utime(target, (now_ts, now_ts))
+                hf_cache.record_role_anchor(target.parent, role, target.name, base.name)
+            except OSError:
+                pass
             return target
         download._download_file_with_progress(
             url(meta["baseRevision"], label), base, emit, se, size, label,
@@ -115,20 +122,12 @@ def _fetch_diff_role(meta, role, revision, repo, row, se, emit):
         url(revision, label), target, emit, se, size, label, alternative=apply_patch,
         expected_sha256=row["targetSha256"])
     try:
-        os.utime(target, None)
+        now_ts = time.time()
         if required:
-            multi = target.parent / (role + ".anchors.json")
-            anchors = {}
-            if multi.is_file():
-                try:
-                    raw = json.loads(multi.read_text(encoding="utf-8"))
-                    if isinstance(raw, dict):
-                        anchors = {str(k): str(v) for k, v in raw.items() if k and v}
-                except (OSError, ValueError):
-                    anchors = {}
-            anchors[target.name] = base.name
-            multi.write_text(json.dumps(anchors, sort_keys=True), encoding="utf-8")
-            (target.parent / (role + ".anchor")).write_text(target.name + "\n" + base.name, encoding="ascii")
+            if base.is_file():
+                os.utime(base, (now_ts - 0.001, now_ts - 0.001))
+            hf_cache.record_role_anchor(target.parent, role, target.name, base.name)
+        os.utime(target, (now_ts, now_ts))
     except OSError:
         pass  # Cache pruning may evict the anchor. It can always be fetched again.
     return target

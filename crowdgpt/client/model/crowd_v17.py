@@ -1188,7 +1188,7 @@ class CrowdV17(nn.Module):
         cfg.setdefault("engramDim", 512)
         cfg.setdefault("engramLayer", 2)
         cfg.setdefault("weightTying", True)
-        if not memory_estimate._is_v17_cfg(cfg):
+        if not cfg.get("architecture") and not memory_estimate._is_v17_cfg(cfg):
             cfg["architecture"] = "CrowdV17"
 
         self.model_cfg = cfg

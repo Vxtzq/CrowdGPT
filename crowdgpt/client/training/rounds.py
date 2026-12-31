@@ -115,14 +115,14 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                         transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
                         detail = str(e).split("https://", 1)[0].split("http://", 1)[0][:180]
                         raise RuntimeError(
-                            f"v1.7 Hugging Face weights failed ({type(e).__name__}: {detail}). "
+                            f"{model_spec.version} Hugging Face weights failed ({type(e).__name__}: {detail}). "
                             "Skipping coordinator download for this task."
                         ) from None
                     emit('log', f"Hugging Face weight download failed: {e}"); emit('log', "Falling back to coordinator weight stream..."); iw = ie = None
                 else:
                     hf_cache.prune_hf_cache(log_fn=lambda m: emit('log', m))
             elif v17_task:
-                emit("log", "[CrowdV17] Task has no Hugging Face weights. Coordinator stream required.")
+                emit("log", f"[{model_spec.version}] Task has no Hugging Face weights. Coordinator stream required.")
         if iw is None or (need_engram and ie is None):
             emit('log', "Downloading weights from coordinator...")
             md, wb = task_fetch.fetch_task(srv, h, "bf16", se, emit, hb=hb)
@@ -130,8 +130,21 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = task_meta._parse_task_meta(md, emit)
             cc_lr, cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=emit)
             cc_warmup, cc_warmup_from_srv = learning_rate._parse_target_warmup_steps(md, emit=emit)
-            hb.tid = tid
             if not tid: emit('log', "Coordinator task metadata missing taskId."); return
+            _md_round = md.get("currentRound")
+            if _md_round is not None:
+                try:
+                    if int(_md_round) != int(cr):
+                        emit('log', f"Task {tid} belongs to round {_md_round} (expected {cr}); releasing to resync.")
+                        transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
+                        return
+                except (TypeError, ValueError):
+                    pass
+            if tid == upload._inflight_task_id and upload._upload_active():
+                emit('log', f"⏳ Task {tid} is the one whose delta is still uploading; waiting for it to land before taking new work.")
+                upload._wait_for_upload(se)
+                return
+            hb.tid = tid
             canary_info = task_meta.extract_canary_info(md, rs)
             canary_track_id = canary_info["trackId"] if canary_info else ""
             try:
@@ -192,7 +205,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                                    token_bytes=int(dc.get("tokenBytes", _def_tb) or _def_tb))   # the pool's targets, not a local bs: every member must size the slice alike
         if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} ({ds.n:,} windows for {cc_steps} steps x bs {_ds_bs}, none repeated until all are read; same slice and order for all members)")
 
-        offload = offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit, model_cfg=model_cfg)
+        offload = (
+            offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit, model_cfg=model_cfg)
+            if opt_spec.supports_optim_offload
+            else False
+        )
 
         std_predegrade = False
         predegrade = False
@@ -270,7 +287,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                          else cc_lr)
         _peak_eng_lr = (float(oe.lr) if hasattr(oe, "lr")
                         else (oe.param_groups[0]["lr"] if getattr(oe, "param_groups", None) else _peak_base_lr))
-        if any(isinstance(o, offload_adamw._OffloadAdamW) and not o.pinned for o in ob.opts):
+        if any(isinstance(o, offload_adamw._OffloadAdamW) and not o.pinned for o in (getattr(ob, "opts", ()) or ())):
             emit('log', "[OFFLOAD] page-locked RAM unavailable; using plain RAM (slower optimizer step)")
         uck = unit_checkpoint.UnitCheckpoint.from_env(tid)
         _resumed = uck.load(model, [ob, oe])
@@ -352,8 +369,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             solo_adamw.clear()
             if tid:
                 transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
-        reported_optim = ("adamw32" if getattr(model, "_r9700_fp32_moments", False) is True
-                          else optim_capability._predict_optim(device_state.train_backend, force_mode=optim_mode))
+        reported_optim = (
+            opt_spec.name if opt_spec.build_optimizers is not None
+            else ("adamw32" if getattr(model, "_r9700_fp32_moments", False) is True
+                  else optim_capability._predict_optim(device_state.train_backend, force_mode=optim_mode))
+        )
         emit('log', f"Backend: {device_state.train_backend} | autocast: {ua} | bs={bs} | accum={as_} | lr={_peak_base_lr:g} | warmup={getattr(nfg, 'warmup_steps', cc_warmup)} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if config.ENGRAM_ACTIVE else 'off'} | optim={reported_optim}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
         cs_ = time.time(); _train_t0 = time.monotonic(); _train_tt0 = tt; target_micro_steps = 100
         task_ce = loss_summary.NextTokenCE((_resumed or {}).get("next_token_ce"))

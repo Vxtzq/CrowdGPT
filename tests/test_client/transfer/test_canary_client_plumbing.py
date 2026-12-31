@@ -2,7 +2,6 @@
 import os
 import tempfile
 import threading
-import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -252,9 +251,73 @@ class CanaryCacheAndDashTests(unittest.TestCase):
 
         # dash.task_result settles accepted canary solo tasks immediately as "ok" without /api/public_log.
         t0 = 1_700_000_000.0
-        t_row = {"kind": "task", "ts": t0, "taskId": md["taskId"], "pool": "p1", "canaryTrackId": "v1.7-shadow"}
+        t_row = {"kind": "task", "ts": t0, "taskId": md["taskId"], "pool": "p1", "chunk": 4, "canaryTrackId": "v1.7-shadow"}
         end_row = {"kind": "task_end", "ts": t0 + 120.0, "taskId": md["taskId"], "result": "submitted", "canaryTrackId": "v1.7-shadow"}
         self.assertEqual(client.dash.task_result(t_row, [t_row, end_row], now=t0 + 20000.0), "ok")
+        # dash.build_activity also displays accepted canary tasks as "accepted" (never "waiting for the cross-check" / "no result found").
+        act = client.dash.build_activity([t_row, end_row], now=t0 + 20000.0)
+        end_items = [row for row in act if "accepted" in row["a"] or "Uploaded" in row["a"]]
+        self.assertEqual(len(end_items), 1)
+        self.assertEqual(end_items[0]["k"], "ok")
+        self.assertIn("canary (v1.7-shadow)", end_items[0]["b"])
+
+    def test_v18_registered_family_flows_through_memory_estimate_offload_and_case_registry(self):
+        # Default optimizer registry must remain strictly {"adamw"}.
+        self.assertEqual(set(client.registry._OPTIMIZERS_BY_NAME.keys()), {"adamw"})
+        self.assertTrue(client.registry.resolve_optimizer_spec().supports_optim_offload)
+
+        v18_spec = client.registry.ModelSpec(
+            version="v1.8",
+            aliases=("1.8",),
+            architectures=("CrowdV18",),
+            is_v17_family=True,
+            uses_deltanet_kernel=True,
+            default_token_bytes=2,
+        )
+        client.registry.register_model(v18_spec)
+        try:
+            # Case-insensitive replacement must not create duplicate entries in supported_model_versions().
+            client.registry.register_model(client.registry.ModelSpec(
+                version="V1.8", aliases=("1.8",), architectures=("CrowdV18",), is_v17_family=True,
+            ))
+            self.assertEqual(sum(1 for v in client.registry.supported_model_versions() if v.lower() == "v1.8"), 1)
+
+            cfg_v18 = {"modelVersion": "v1.8", "architecture": "CrowdV18", "dim": 1536, "vocabSize": 65536,
+                       "numEntryLayers": 6, "numCoreLayers": 8, "numExitLayers": 6, "numLoops": 2}
+            self.assertTrue(client.memory_estimate._is_v17_cfg(cfg_v18))
+            ms = client.memory_estimate.ModelSpec.from_config(cfg_v18)
+            self.assertTrue(ms.is_v17)
+            self.assertEqual(ms.n_phys_layers, 20)
+
+            # Stale modelConfig.modelVersion="v1.7" paired with architecture="CrowdV18" still resolves v1.7-family.
+            cfg_stale = dict(cfg_v18, modelVersion="v1.7")
+            self.assertTrue(client.memory_estimate._is_v17_cfg(cfg_stale))
+
+            # offload_plan._model_cfg_for recognizes registered v1.8 models even without _is_crowd_v17=True.
+            fake_model = SimpleNamespace(_is_crowd_v17=False, model_version="v1.8", model_cfg=cfg_v18)
+            self.assertEqual(client.offload_plan._model_cfg_for(fake_model), cfg_v18)
+        finally:
+            client.registry.unregister_model("v1.8")
+
+    def test_hf_cache_prune_cleans_legacy_anchor_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt = Path(tmp) / "checkpoints"
+            blobs = ckpt / "hf_weights" / "blobs"
+            blobs.mkdir(parents=True)
+            old_anchor = blobs / "model__000__10.safetensors"
+            old_target = blobs / "model__111__10.safetensors"
+            new1 = blobs / "model__222__10.safetensors"
+            new2 = blobs / "model__333__10.safetensors"
+            for p, ts in ((old_anchor, 100.0), (old_target, 150.0), (new1, 200.0), (new2, 300.0)):
+                p.write_bytes(b"x" * 10)
+                os.utime(p, (ts, ts))
+            client.hf_cache.record_role_anchor(blobs, "model", old_target.name, old_anchor.name)
+            with mock.patch.object(client.storage, "CHECKPOINT_DIR", ckpt), \
+                 mock.patch.object(client.hf_cache.launcher, "CLIENT_FILE", Path(tmp) / "client.py"), \
+                 mock.patch.object(client.hf_cache.upload, "_upload_active", lambda: False):
+                client.hf_cache.prune_hf_cache()
+            self.assertFalse((blobs / "model.anchors.json").exists())
+            self.assertFalse((blobs / "model.anchor").exists(), "legacy .anchor must be removed when all mappings expire")
 
 
 if __name__ == "__main__":

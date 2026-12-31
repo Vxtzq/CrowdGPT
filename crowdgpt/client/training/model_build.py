@@ -18,8 +18,9 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
     except registry.UnsupportedModelError as exc:
         raise errors.CohortAbort(str(exc)) from exc
     is_v17 = spec.is_v17_family or crowd_v17._is_v17_model_cfg(model_cfg)
+    has_custom_attn = isinstance(model_cfg, dict) and all(k in model_cfg for k in ("nHeads", "nKvHeads", "headDim"))
     kernel_select._select_attention(device, sl, accel._pick_autocast(bn) if autocast is None else autocast, emit,
-                                    shape=crowd_v17._v17_attn_shape(model_cfg) if is_v17 else None)
+                                    shape=crowd_v17._v17_attn_shape(model_cfg) if (is_v17 or has_custom_attn) else None)
     if spec.build_model is not None:
         model = spec.build_model(
             bn, device, model_cfg=model_cfg, gpu_layers=None, bs=bs, sl=sl,
@@ -45,7 +46,7 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
     if config.ENGRAM_ACTIVE and ie is not None and getattr(model, "engram", None) is not None:
         model.engram.table.weight.data.copy_(ie.view(model.engram.table.weight.shape))
         model.engram.table.to(model.engram_device)
-    if not getattr(model, "_is_crowd_v17", False):
+    if not (getattr(model, "_is_crowd_v17", False) or spec.is_v17_family):
         paradigm_hook._attach_paradigm(model, emit)
         mtp_hook._attach_mtp(model, emit)
     model.train()

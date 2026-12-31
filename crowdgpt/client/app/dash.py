@@ -429,6 +429,7 @@ def build_activity(items, now=None, limit=60, *, _idx=None):
     out = []
     chunks = {e.get("taskId"): e.get("chunk") for e in idx.tasks}
     pools = {e.get("taskId"): e.get("pool") for e in idx.tasks}
+    canary_tracks = {e.get("taskId"): e.get("canaryTrackId") for e in idx.tasks if e.get("canaryTrackId")}
     settled = set(idx.first_outcome_by_pool)
     last_try = {e.get("pool"): e for e in idx.tasks if e.get("pool")}
     statuses = idx.statuses
@@ -457,7 +458,11 @@ def build_activity(items, now=None, limit=60, *, _idx=None):
             c = chunks.get(e.get("taskId"))
             name = f"chunk {c:,}" if isinstance(c, int) else "this task"
             if e.get("result") == "submitted":
-                if pools.get(e.get("taskId")) not in settled:
+                ctrack = e.get("canaryTrackId") or canary_tracks.get(e.get("taskId"))
+                if ctrack:
+                    out.append({"ts": e["ts"], "k": "ok", "a": f"{name[0].upper() + name[1:]} accepted",
+                                "b": f"canary ({ctrack})"})
+                elif pools.get(e.get("taskId")) not in settled:
                     out.append({"ts": e["ts"], "k": "info", "a": f"Uploaded {name}",
                                 "b": "no result found" if now - e["ts"] > NO_RESULT_S else "waiting for the cross-check"})
             elif e.get("result") == "not_counted":
