@@ -23,6 +23,9 @@ _HAS_FLA_DELTANET = False
 _FLA_DELTANET_FAILED = False
 _FLA_IMPORT_REASON = "fla-core import failed"
 _FLA_FAILURE_REASON = "FLA kernel failed earlier in this process"
+# Refusals that depend on one GPU, keyed by CUDA device index.
+# They never turn FLA off for the other GPUs of the process.
+_FLA_DEVICE_REASONS = {}
 _fla_chunk_gated_delta_rule = None
 try:
     from fla.ops.gated_delta_rule import chunk_gated_delta_rule as _fla_chunk_gated_delta_rule  # type: ignore
@@ -46,7 +49,21 @@ def _fla_diagnostic():
         return _FLA_IMPORT_REASON
     if _FLA_DELTANET_FAILED:
         return _FLA_FAILURE_REASON
+    reason = _FLA_DEVICE_REASONS.get(_v17_cuda_index(device_state.train_device))
+    if reason:
+        return reason
     return "FLA unavailable for this device"
+
+
+def _v17_cuda_index(dev):
+    """CUDA index of ``dev``. A bare 'cuda' device means the current one."""
+    idx = getattr(dev, "index", None)
+    if idx is not None:
+        return int(idx)
+    try:
+        return int(torch.cuda.current_device())
+    except Exception:
+        return 0
 
 
 def _v17_parse_version_tuple(ver):
@@ -96,8 +113,8 @@ def _v17_fla_compatible_for_device(device=None):
         if getattr(torch.version, "hip", None) is None:
             cc_major, _ = torch.cuda.get_device_capability(dev)
             if cc_major >= 10 and not _v17_version_at_least(triton_ver, (3, 7, 1)):
-                _FLA_FAILURE_REASON = "Blackwell requires Triton 3.7.1 or newer"
-                _FLA_DELTANET_FAILED = True
+                # This refusal belongs to this GPU only. Other GPUs keep FLA.
+                _FLA_DEVICE_REASONS[_v17_cuda_index(dev)] = "Blackwell requires Triton 3.7.1 or newer"
                 return False
     except Exception:
         _FLA_FAILURE_REASON = "Triton or GPU capability check failed"
@@ -1035,7 +1052,10 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
             attn_cd = int(act_bytes or 2)
             n_dn, n_attn = _v17_count_eff_blocks(cfg, n_eff)
             hybrid = n_dn > 0
-            fused_dn = (attn_cd == 2 and deltanet_kernel == "fla")
+            # The caller sets cuda_gdn only when deltanet_cuda runs ahead of fla.
+            # An 'auto' model plans as 'fla' but still runs deltanet_cuda first.
+            # So budget fla only when deltanet_cuda will not run.
+            fused_dn = (attn_cd == 2 and deltanet_kernel == "fla" and not (cuda_gdn and hybrid))
             use_cuda_gdn_bf16 = bool(cuda_gdn and hybrid and cuda_gdn_bf16 and attn_cd == 2)
             use_cuda_gdn = bool(cuda_gdn and hybrid and (not fused_dn or use_cuda_gdn_bf16))
             use_cuda_swiglu = bool(cuda_lean_swiglu)

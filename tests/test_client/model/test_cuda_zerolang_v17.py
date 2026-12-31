@@ -336,6 +336,24 @@ class CudaCheckpointPlannerTest(unittest.TestCase):
         c_fla_v3, _ = plan(21.5, dn="fla", cuda_gdn=True, cuda_gdn_bf16=True, cuda_lean_swiglu=True)
         self.assertLessEqual(c_fla_v3, c_fla_only)
 
+        # An 'auto' model plans as 'fla' but runs deltanet_cuda v2 first without BF16-TC.
+        # The plan must then use the v2 budget, not the leaner fla one.
+        for budget in (14.4, 18.0, 22.0, 26.0, 30.0):
+            self.assertEqual(
+                plan(budget, dn="fla", cuda_gdn=True, cuda_lean_swiglu=True),
+                plan(budget, dn="torch", cuda_gdn=True, cuda_lean_swiglu=True),
+            )
+        self.assertGreater(
+            plan(22.0, dn="fla", cuda_gdn=True, cuda_lean_swiglu=True)[0],
+            plan(22.0, dn="fla", cuda_lean_swiglu=True)[0],
+        )
+        # With BF16-TC the v3 budget wins as before, whatever the planned kernel.
+        for budget in (14.4, 22.0):
+            self.assertEqual(
+                plan(budget, dn="fla", cuda_gdn=True, cuda_gdn_bf16=True, cuda_lean_swiglu=True),
+                plan(budget, dn="torch", cuda_gdn=True, cuda_gdn_bf16=True, cuda_lean_swiglu=True),
+            )
+
     def test_fla_cohort_prefers_deltanet_cuda_v3_on_sm80_bf16_and_falls_back_when_disabled(self):
         cfg = {"dim": 4 * 96, "nHeads": 4, "headDim": 96, "deltanetChunkSize": 64, "rmsNormEps": 1e-6}
         mod = crowd_v17._v17_GatedDeltaNetAttention(cfg, deltanet_kernel="fla").to(torch.bfloat16)

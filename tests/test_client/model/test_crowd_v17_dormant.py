@@ -1286,7 +1286,11 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
                          mock.patch.object(torch.cuda, "get_device_capability", return_value=cc):
                         got = C.crowd_v17._v17_fla_compatible_for_device(fake_dev)
                     self.assertIs(got, expected)
-                    self.assertIs(C.crowd_v17._FLA_DELTANET_FAILED, not expected)
+                    # A Blackwell refusal is per GPU. Triton too old is process wide.
+                    blackwell_only = (cc[0] >= 10 and hip_ver is None and not expected
+                                      and C.crowd_v17._v17_version_at_least(triton_ver, (3, 3, 0)))
+                    self.assertIs(C.crowd_v17._FLA_DELTANET_FAILED, not expected and not blackwell_only)
+                    C.crowd_v17._FLA_DEVICE_REASONS.clear()
 
             # Missing triton module disables fla safely
             C.crowd_v17._FLA_DELTANET_FAILED = False
@@ -1298,6 +1302,46 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             C.crowd_v17._HAS_FLA_DELTANET = old_has
             C.crowd_v17._FLA_DELTANET_FAILED = old_failed
             torch.version.hip = old_hip
+            if old_disable is not None:
+                os.environ["CROWD_V1_7_DISABLE_FLA"] = old_disable
+
+    def test_v17_blackwell_refusal_does_not_disable_fla_on_other_gpus(self):
+        ada = type("_FakeCudaDev", (), {"type": "cuda", "index": 0})()
+        blackwell = type("_FakeCudaDev", (), {"type": "cuda", "index": 1})()
+        caps = {0: (8, 9), 1: (12, 0)}
+        old_has = C.crowd_v17._HAS_FLA_DELTANET
+        old_failed = C.crowd_v17._FLA_DELTANET_FAILED
+        old_reasons = dict(C.crowd_v17._FLA_DEVICE_REASONS)
+        old_hip = getattr(torch.version, "hip", None)
+        old_device = C.device_state.train_device
+        old_disable = os.environ.pop("CROWD_V1_7_DISABLE_FLA", None)
+        try:
+            C.crowd_v17._HAS_FLA_DELTANET = True
+            C.crowd_v17._FLA_DELTANET_FAILED = False
+            C.crowd_v17._FLA_DEVICE_REASONS.clear()
+            torch.version.hip = None
+            fake_triton = type("triton", (), {"__version__": "3.4.0"})()
+            with mock.patch.dict(sys.modules, {"triton": fake_triton}), \
+                 mock.patch.object(torch.cuda, "get_device_capability", side_effect=lambda d: caps[d.index]):
+                self.assertTrue(C.crowd_v17._v17_fla_compatible_for_device(ada))
+                self.assertFalse(C.crowd_v17._v17_fla_compatible_for_device(blackwell))
+                # The primary keeps FLA and keeps advertising it.
+                self.assertFalse(C.crowd_v17._FLA_DELTANET_FAILED)
+                self.assertTrue(C.crowd_v17._v17_fla_compatible_for_device(ada))
+                self.assertEqual(C.crowd_v17._detect_deltanet_kernel(ada), "fla")
+                self.assertEqual(C.crowd_v17._detect_deltanet_kernel(blackwell), "torch")
+                # The local note for a Blackwell primary still names the reason.
+                C.device_state.train_device = blackwell
+                self.assertIn("3.7.1", C.crowd_v17._fla_diagnostic())
+                C.device_state.train_device = ada
+                self.assertNotIn("3.7.1", C.crowd_v17._fla_diagnostic())
+        finally:
+            C.crowd_v17._HAS_FLA_DELTANET = old_has
+            C.crowd_v17._FLA_DELTANET_FAILED = old_failed
+            C.crowd_v17._FLA_DEVICE_REASONS.clear()
+            C.crowd_v17._FLA_DEVICE_REASONS.update(old_reasons)
+            torch.version.hip = old_hip
+            C.device_state.train_device = old_device
             if old_disable is not None:
                 os.environ["CROWD_V1_7_DISABLE_FLA"] = old_disable
 
