@@ -88,7 +88,7 @@ services:
     # Same check as docker-compose.yml: healthy without the web UI; with it, /healthz must
     # answer inside the container.
     healthcheck:
-      test: ["CMD-SHELL", '[ "$$CROWDGPT_WEB" != "1" ] || curl -fsS "http://127.0.0.1:$${CROWDGPT_WEB_PORT}/healthz"']
+      test: ["CMD-SHELL", 'case "$$(printf %s "$$CROWDGPT_WEB" | tr -d "[:space:]" | tr "[:upper:]" "[:lower:]")" in 1|true|yes|on) curl -fsS "http://127.0.0.1:$${CROWDGPT_WEB_PORT}/healthz" ;; esac']
       interval: 30s
       timeout: 5s
       start_period: 2m

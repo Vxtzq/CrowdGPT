@@ -95,6 +95,58 @@ class EntrypointWebTest(EntrypointRun, unittest.TestCase):
 
 
 @unittest.skipIf(os.name == "nt" or shutil.which("bash") is None, "runs the Linux container's bash scripts")
+class EntrypointSwitchTest(EntrypointRun, unittest.TestCase):
+    """The switches take the same words as the client's env_flag and keep their defaults."""
+    ON = ("1", "true", "YES", "on", " On ")
+    OFF = ("0", "false", "NO", "off")
+    # variable, the flag it adds, on by default
+    SWITCHES = (
+        ("CROWDGPT_WEB", "--web", False),
+        ("CROWDGPT_DEBUG", "--debug", False),
+        ("CROWDGPT_NO_TUI", "--no-tui", False),
+        ("CROWDGPT_ANON", "--anon", True),
+        ("CROWDGPT_NO_TOKENIZER", "--no-tokenizer", True),
+    )
+
+    def test_defaults(self):
+        args = self.run_entrypoint({})[0]
+        for var, flag, default in self.SWITCHES:
+            with self.subTest(var=var):
+                self.assertEqual(flag in args, default)
+
+    def test_empty_value_keeps_the_default(self):
+        for var, flag, default in self.SWITCHES:
+            with self.subTest(var=var):
+                self.assertEqual(flag in self.run_entrypoint({var: ""})[0], default)
+
+    def test_on_words(self):
+        for var, flag, _ in self.SWITCHES:
+            for value in self.ON:
+                with self.subTest(var=var, value=value):
+                    self.assertIn(flag, self.run_entrypoint({var: value})[0])
+
+    def test_off_words(self):
+        for var, flag, _ in self.SWITCHES:
+            for value in self.OFF:
+                with self.subTest(var=var, value=value):
+                    self.assertNotIn(flag, self.run_entrypoint({var: value})[0])
+
+    def test_unknown_value_keeps_the_default(self):
+        for var, flag, default in self.SWITCHES:
+            with self.subTest(var=var):
+                self.assertEqual(flag in self.run_entrypoint({var: "maybe"})[0], default)
+
+    def test_web_on_also_turns_the_tui_off(self):
+        args = self.run_entrypoint({"CROWDGPT_WEB": "true"})[0]
+        self.assertIn("--web", args)
+        self.assertIn("--no-tui", args)
+
+    def test_anon_is_skipped_with_a_user(self):
+        args = self.run_entrypoint({"CROWDGPT_ANON": "yes", "CROWDGPT_USER": "someone"})[0]
+        self.assertNotIn("--anon", args)
+
+
+@unittest.skipIf(os.name == "nt" or shutil.which("bash") is None, "runs the Linux container's bash scripts")
 class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
     UPDATABLE = ("client.py", "client.html")
 
@@ -260,6 +312,12 @@ class RunShWebHintTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("Web UI: http://localhost:8765", err)
 
+    def test_any_on_word_prints_the_url(self):
+        for value in ("true", "Yes", "on"):
+            with self.subTest(value=value):
+                _, err = self.run_sh(["up", "-d"], {"CROWDGPT_WEB": value})
+                self.assertIn("Web UI: http://localhost:8765", err)
+
     def test_custom_port_and_lan_publish_address(self):
         _, err = self.run_sh(["up", "-d"], {
             "CROWDGPT_WEB": "1", "CROWDGPT_WEB_PUBLISH": "192.168.1.5", "CROWDGPT_WEB_PORT": "9000"})
@@ -287,6 +345,7 @@ class RunShWebHintTest(unittest.TestCase):
     def test_silent_when_web_off_not_detached_or_failed(self):
         cases = [
             (["up", "-d"], {}, 0),
+            (["up", "-d"], {"CROWDGPT_WEB": "false"}, 0),
             (["up"], {"CROWDGPT_WEB": "1"}, 0),
             (["logs", "-f"], {"CROWDGPT_WEB": "1"}, 0),
         ]
@@ -324,8 +383,7 @@ class ComposeWebTest(unittest.TestCase):
     def test_healthcheck_probes_healthz_only_when_web_is_on(self):
         test = self.service["healthcheck"]["test"]
         cmd = test[-1] if isinstance(test, list) else test
-        self.assertIn('[ "$$CROWDGPT_WEB" != "1" ] ||', cmd)
-        self.assertIn("curl -fsS", cmd)
+        self.assertIn('in 1|true|yes|on) curl -fsS', cmd)
 
     def probe_url(self, env):
         """Run the healthcheck in sh with a fake curl; return the URL it probes, or None."""
@@ -356,7 +414,16 @@ class ComposeWebTest(unittest.TestCase):
     @unittest.skipIf(os.name == "nt" or shutil.which("sh") is None,
                      "runs the container healthcheck in a POSIX shell")
     def test_healthcheck_skips_probe_when_web_is_off(self):
-        self.assertIsNone(self.probe_url({"CROWDGPT_WEB": "0"}))
+        for value in ("0", "false", "off", ""):
+            with self.subTest(value=value):
+                self.assertIsNone(self.probe_url({"CROWDGPT_WEB": value}))
+
+    @unittest.skipIf(os.name == "nt" or shutil.which("sh") is None,
+                     "runs the container healthcheck in a POSIX shell")
+    def test_healthcheck_probes_for_every_on_word(self):
+        for value in ("true", "YES", " on "):
+            with self.subTest(value=value):
+                self.assertEqual(self.probe_url({"CROWDGPT_WEB": value}), "http://127.0.0.1:8765/healthz")
 
 
     def test_updates_are_on_by_default(self):
