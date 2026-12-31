@@ -48,6 +48,10 @@ relying on the optional paths.
 | `CROWDGPT_ATTN_CHUNK` | per-arch | Query-chunk size for the manual chunked attention kernel. Unset tracks the RDNA2 Infinity Cache: 256 on gfx1030 (Navi 21, 128 MB) and gfx1031 (Navi 22, 96 MB), 128 on the smaller-cache gfx1032/33/34 (32 MB down to 16 MB), 64 elsewhere. The per-chunk score block is `[B, H, cs, S]` fp32; set this if a different size fits your card's cache better. |
 | `CROWDGPT_ROCM_BLAS` | per-arch | `rocblas` forces rocBLAS, `hipblaslt` forces hipBLASLt, `default` leaves PyTorch's default untouched. Unset prefers rocBLAS on `gfx1100` unless `TORCH_BLAS_PREFER_HIPBLASLT` is set. |
 
+The four measurement sections below were taken on the v1.6 model (`SotaGPT`, 2048 context).
+Crowd-v1.7 has 4096 context, a 4352-wide MLP and gated DeltaNet in 6 of its 8 core blocks, so
+its numbers on these cards will differ.
+
 ## Measured on gfx1201 (RX 9070 XT), Docker
 
 Hardware: Radeon RX 9070 XT (RDNA4, 16 GB), Fedora 44 host, rootless Podman with
@@ -114,7 +118,7 @@ ROCm 7.2.4, `torch 2.10.0+rocm7.2.4`, `gcnArchName gfx1100`.
 
 Hardware: Radeon PRO V620 (RDNA2 / gfx1030, 128 MB Infinity Cache, 32 GB GDDR6),
 system ROCm 6.4, torch 2.9.1+rocm6.4, trained in fp32 (autocast off - bf16 is emulated
-and slow on gfx10xx). Production cohort: bs2, sl2048, SotaGPT-30B GQA shape (16 heads,
+and slow on gfx10xx). Production cohort: bs2, sl2048, the v1.6 SotaGPT attention shape (16 heads,
 head_dim 96).
 
 | Check | Result |

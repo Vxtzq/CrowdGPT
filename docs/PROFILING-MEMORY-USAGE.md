@@ -72,6 +72,11 @@ flowchart TD
 | 8 | Hotspots | A list of rules reads the report and writes one sentence per problem found. | `diagnose` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L149) |
 | 9 | Report | The report is written as the `summary` row and logged line by line. | `format_report` and `end` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L195) |
 
+Sections 5c, 5d and 5e are only recorded on the v1.6 model (`SotaGPT`). Crowd-v1.7
+(`CrowdV17` in [model/crowd_v17.py](../crowdgpt/client/model/crowd_v17.py)) has no sections of
+its own, so a v1.7 report stops at `step.forward` and `step.backward`. The hotspot about blocks
+in system RAM still comes from the placement facts of step 4, but without the per-block times.
+
 ## The file
 
 One JSON object per line.
@@ -100,6 +105,9 @@ where the client is at its own highest reservation
 ([core/profiler.py](../crowdgpt/client/core/profiler.py#L100)).
 
 ## Reading the report
+
+This example is from a v1.6 round (24 blocks). A v1.7 round has 20 blocks and no `forward.*`
+lines.
 
 ```
 [PROFILE] 124.5 s profiled, 8 steps, median step 10186 ms

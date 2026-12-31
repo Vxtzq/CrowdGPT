@@ -8,6 +8,12 @@ converged.
 Nothing here is automatic. The ratchet is **off by default** and stays off
 until an evaluator answers.
 
+The evaluator in this repository only works with the v1.6 model. Its set,
+`ng-eval-v1`, is Qwen3 tokens in windows of 2048, and it builds `SotaGPT`.
+It cannot score Crowd-v1.7 (65,536-token vocabulary, 4096 context). Before
+`log` or `enforce` means anything on v1.7, the evaluator needs a set in the
+v1.7 tokenizer and a v1.7 model path.
+
 ## Two contracts, one service
 
 | Path | Dir | Payload | Answer | Purpose |
@@ -18,15 +24,15 @@ until an evaluator answers.
 `scripts/hivemind_eval_service.py` serves both from the same process, plus the
 HiveMind job/receipt routes. `/gate` downloads the staged candidate, verifies
 the declared SHA-256, and scores it on `ng-eval-v1` with `client.py`'s own
-model, so the gate measures the same forward pass the swarm trains. If it
-cannot measure, it answers 503 or 502 and **never invents a number**.
+model, so the gate measures the same forward pass the clients train (on v1.6,
+see above). If it cannot measure, it answers 503 or 502 and **never invents a number**.
 
 ## Modes
 
 | `CROWDGPT_LOSS_CHECK_MODE` | Behaviour |
 |---|---|
 | `off` (default) | the evaluator is never called, the ratchet history is not updated, and `/eval` publishing falls back to `lastAcceptedLoss` being unset |
-| `log` | the round is measured and the verdict is logged (`🟡 would reject`), nothing is rolled back |
+| `log` | the round is measured and the verdict is logged (`LOSS RATCHET: would reject`), nothing is rolled back |
 | `enforce` | a rejected round triggers `load_model_weights()` + `load_engram_weights()` and the step counter resets to the pre-round value |
 
 Related knobs: `CROWDGPT_LOSS_CHECK_URL`, `CROWDGPT_LOSS_CHECK_TOKEN`,
@@ -55,7 +61,7 @@ export CROWDGPT_LOSS_CHECK_MODE=log
 export CROWDGPT_LOSS_FAIL_OPEN=1
 ```
 
-Smoke test before any mode flip — a `503` here means the manifest or the
+Smoke test before any mode flip. A `503` here means the manifest or the
 scorer is missing, and flipping to `enforce` with `FAIL_OPEN=0` would then
 block every round:
 
@@ -129,5 +135,5 @@ Flip to `log` as soon as the gate is wired, run it for one week, then
 independent evaluator (different operator, different hardware) agrees with the
 first within 0.02 nats on 20 consecutive rounds. Rationale: a single evaluator
 is a single point of both failure and capture; while there is one, fail-open
-keeps the swarm training and the published number honest, and the ratchet's
+keeps training going and the published number honest, and the ratchet's
 value is catching regressions, not punishing outages.

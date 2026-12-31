@@ -8,7 +8,8 @@ useful soon, so they are no longer treated as dead code.
 - `crowdgpt/hivemind/bridge.py`: exact CrowdGPT delta pack/unpack, chunked Multi-Krum,
   and the loss-ratchet gate.
 - `crowdgpt/hivemind/loss_check.py`: the `CrowdV1` evaluator, signed `LossCheckReceipt`,
-  spot-check selection, and receipt verification.
+  spot-check selection, and receipt verification. `CrowdV1` is the v1.6 model (151,669-token
+  vocabulary, 24 layers, 2048 context). There is no Crowd-v1.7 evaluator yet.
 - `crowdgpt/hivemind/loss_check_service.py`: the FastAPI-side `LossCheckCoordinator`
   with persisted jobs, verification slots, and receipt handling.
 
@@ -21,7 +22,7 @@ useful soon, so they are no longer treated as dead code.
 - `crowdgpt.hivemind.bridge` is a candidate for delta/Multi-Krum compatibility tests, not
   a second client path.
 - Do not delete or bypass the modules; wire them behind an explicit adapter and
-  keep the existing three-user verification pool.
+  leave the coordinator's cross-check pools as they are (two members by default today).
 
 ## Evaluation adapter
 
@@ -75,12 +76,12 @@ loader(job) -> (base, candidate, heldout)
 
 `http(s)://` URLs are rejected with a clear error rather than an implicit
 network client. Deployments that fetch over HTTP inject their own callable, which
-is also how tests avoid a 658M checkpoint.
+is also how tests avoid a full v1.6 checkpoint.
 
 ### Testing without a checkpoint
 
-`tests/test_scripts/test_hivemind_eval_service.py` runs under the stdlib-only CI command
-`python -m unittest discover -s tests`. It covers:
+`tests/test_scripts/test_hivemind_eval_service.py` runs without torch, and CI runs it in the
+job that stubs torch (`python -m pytest`). It covers:
 
 - environment parsing, key/secret formats, secret-free summaries, and factory
   loading;
@@ -183,9 +184,10 @@ opening the state file itself.
 
 ## Current status
 
-This branch adds the adapter, its stdlib-compatible tests, and this document. It
-does not change the client, the coordinator, the existing modules, training, or
-the three-user verification pool.
+The adapter and its tests are on `main`. The client does not import any of it. The
+coordinator calls an evaluator only when `CROWDGPT_LOSS_CHECK_MODE` or
+`CROWDGPT_EVAL_URL` is set. Everything here scores the v1.6 model on `ng-eval-v1`
+(Qwen3 tokens, 2048 per window), so none of it can measure Crowd-v1.7 yet.
 
 ## Loss gate (`/gate`)
 
@@ -203,6 +205,6 @@ something else. Environment: `CROWDGPT_EVAL_MANIFEST`,
 
 The scorer downloads the URLs in `candidate`, verifies `modelSha256` /
 `engramSha256` when present, reads the flat bf16 payloads and scores the fixed
-`ng-eval-v1` windows with `client.py`'s own model. Refusals: `400` invalid
+`ng-eval-v1` windows with `client.py`'s own model, built as the v1.6 `SotaGPT`. Refusals: `400` invalid
 request, `503` no scorer, `502` download/verify/scoring failure. It never
 returns a loss it did not measure. Operating it: `docs/LOSS_CHECK_RUNBOOK.md`.

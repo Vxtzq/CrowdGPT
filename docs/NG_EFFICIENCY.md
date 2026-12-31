@@ -19,6 +19,10 @@ It drives `client.py`'s production step (`_fwl` → chunked cross-entropy, the
 same autocast pick, the same optimizers) rather than a synthetic matmul, so the
 number includes the parts that actually cost time.
 
+The harness builds the v1.6 model (`SotaGPT` at 2048 context), and `--round-seq`
+defaults to 2048. It does not measure Crowd-v1.7, and every number on this page
+was taken on v1.6.
+
 Output (`schema: ng-throughput-1`):
 
 | Field | Meaning |
@@ -72,7 +76,8 @@ kernel that passes the check, forward+backward at the training length),
 never tried by `auto` or `fastest`; it falls back to the normal order when
 the setup probe fails. The log line `⚡ Attention kernel: …` says which one ran.
 
-Block compilation is **always on, on every device** (there is no flag). It
+Block compilation is **always on, on every device** (there is no flag). The
+exception is v1.7 on ROCm with torch older than 2.10, which runs eager. It
 compiles the blocks resident on the training device (streamed blocks, the head
 and the loss stay eager). `CROWDGPT_COMPILE_BACKEND` defaults to `inductor`;
 `aot_eager` checks the plumbing without generating kernels. A compile failure at
@@ -93,7 +98,7 @@ vocab projection's backward into the split-K input gradient and the weight
 gradient.
 
 ```bash
-python tools/bench_throughput.py --device mps --steps 5 --profile
+python scripts/bench_throughput.py --device mps --steps 5 --profile
 ```
 
 `config.attention`, `config.attentionTried` and `config.compile` in the JSON
@@ -102,9 +107,8 @@ earlier Apple-silicon tokens/s from it are optimistic.
 
 ## What is not measured yet
 
-- **GPU/ROCm overheads.** The local RTX 4060 Ti is occupied by another
-  project's backfill, so `--overheads` has only run on CPU. Re-run it on the
-  ROCm host when it is free; the command is the same without `--device cpu`.
+- **GPU/ROCm overheads.** `--overheads` has only run on CPU. The command for a
+  GPU is the same without `--device cpu`.
 - **Codec loss impact (N2.3).** Requires 10 paired rounds `bf16` vs `ngd1` on
   one seed; blocked on an idle GPU.
 - **Fleet-level tokens/day.** `--devices N` is arithmetic, not a scheduler

@@ -19,12 +19,14 @@ place; the next attempt continues rather than restarting.
 ## Unit checkpoint
 
 `CROWDGPT_UNIT_CHECKPOINT_EVERY=<steps>` (default `0`, off) makes the trainer
-write `checkpoints/unit_resume/<task>.pt` every N optimizer steps. The file
+write `unit_resume/<task>.pt` in the worker's state folder (`checkpoints/`, or
+a `checkpoints/gpu-...` folder for a worker pinned with `--gpu`) every N optimizer steps. The file
 contains the model state, both optimizer states, and the counters needed to
 continue (micro-step, tokens, running loss sums). On a later process start with
 the same task id, the trainer loads it and logs `Resumed unit ... at step N`.
 The checkpoint is deleted when the delta is handed to the uploader. It is
-opt-in because a full state dict is about 1.4 GB.
+opt-in because a full state dict is about 1.4 GB. That figure is from v1.6. No v1.7
+figure is recorded here.
 
 ## Prefetch
 
@@ -35,6 +37,7 @@ for a task, so it cannot reserve a pool slot the client will not train.
 
 ## Tests
 
-`pytest tests/test_client/core/test_timing.py -q` → 6 passed: unit-checkpoint round-trip
-(model parameters and counters), cache path stability across revisions, plus
-the timing-log cases.
+`pytest tests/test_client/training/test_unit_checkpoint.py tests/test_client/transfer/test_cache_resume.py -q`
+covers the unit-checkpoint round-trip (model, optimizers, engram and counters) and
+the cache path stability across revisions. The timing-log cases are in
+`tests/test_client/core/test_timing.py`.

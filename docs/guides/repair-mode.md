@@ -4,7 +4,7 @@ A repair puts back every file of the client that differs from the signed release
 way a differing file gets replaced outside an update, and it only ever runs because someone asked
 for it: with `python client.py --repair`, or with the **Repair** button of the dashboard.
 
-Paths are relative to the repository root. Line numbers are those of the commit that added this
+Paths are relative to the repository root. Line numbers are those of the commit that last changed this
 file; the name next to each link is what to search for if they have moved. Terminal output and
 screenshots come from real runs against a locally signed release (the release address and the
 public key in `client.py` replaced by local ones, nothing else).
@@ -86,7 +86,7 @@ state is `release` or `unknown`; it then compares with the release on the networ
 Code: the state in
 [crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L21); it reaches
 the page through `_package_state_js` in
-[crowdgpt/client/app/webpage.py](../../crowdgpt/client/app/webpage.py#L22); the conditions are
+[crowdgpt/client/app/webpage.py](../../crowdgpt/client/app/webpage.py#L20); the conditions are
 `canRepair` and `renderDevNotice` in [client.html](../../client.html).
 
 ## 1a. From the command line
@@ -108,8 +108,8 @@ normal start: exit status 1 (SyntaxError: source code string cannot contain null
 
 It prints plain lines, opens no window and no port, and does not start training.
 
-Code: the lines before `_ensure_package()` in [client.py](../../client.py#L1114), `_repair_cli` at
-[L1016](../../client.py#L1016); the option is declared for `--help` in
+Code: the lines before `_ensure_package()` in [client.py](../../client.py#L1178), `_repair_cli` at
+[L1067](../../client.py#L1067); the option is declared for `--help` in
 [crowdgpt/client/app/arguments.py](../../crowdgpt/client/app/arguments.py).
 
 ## 1b. From the dashboard
@@ -121,9 +121,9 @@ differ, the list on demand, and a **Repair** button:
 
 Code: the notice and its texts in [client.html](../../client.html) (`renderDevNotice`); the state
 reaches the page through `_package_state_js` in
-[app/webpage.py](../../crowdgpt/client/app/webpage.py#L22); the method the button calls is
-`Api.repair` in [app/api_updates.py](../../crowdgpt/client/app/api_updates.py#L47), listed in
-`WEB_API_METHODS` in [app/web_app.py](../../crowdgpt/client/app/web_app.py#L55).
+[app/webpage.py](../../crowdgpt/client/app/webpage.py#L20); the method the button calls is
+`Api.repair` in [app/api_updates.py](../../crowdgpt/client/app/api_updates.py#L66), listed in
+`WEB_API_METHODS` in [app/web_app.py](../../crowdgpt/client/app/web_app.py#L64).
 
 ## 2. Confirmation and checks (dashboard only)
 
@@ -150,9 +150,9 @@ A repair call sent straight to the client's API at that moment was refused by th
 (The round in this picture is real but runs offline against the repository's fake coordinator,
 with the small CPU model of `crowdgpt-offline-round`; its loss means nothing.)
 
-Code: the refusals in `Api.repair`, [app/api_updates.py](../../crowdgpt/client/app/api_updates.py#L54);
+Code: the refusals in `Api.repair`, [app/api_updates.py](../../crowdgpt/client/app/api_updates.py#L66);
 `_REPAIR_RUNNING` and `REPAIR_UPLOAD_WAIT` in
-[app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L20).
+[app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L32).
 
 ## 3. Read the signed release from the network
 
@@ -164,8 +164,8 @@ point of a repair is to compare with the real release.
 [repair] Reading the signed release.
 ```
 
-Code: `_repair` in [client.py](../../client.py#L959), `_fetch_remote_version` at
-[L298](../../client.py#L298).
+Code: `_repair` in [client.py](../../client.py#L1003), `_fetch_remote_version` at
+[L199](../../client.py#L199).
 
 ## 4. Which release is it?
 
@@ -198,8 +198,8 @@ An undamaged install therefore downloads nothing:
 [repair] Nothing to repair: every file matches the signed release 4.23.
 ```
 
-Code: `_install_package` in [client.py](../../client.py#L865), called with `backup=True`;
-`_download_new_client` at [L331](../../client.py#L331) for `client.py` and `client.html`.
+Code: `_install_package` in [client.py](../../client.py#L869), called with `backup=True`;
+`_download_new_client` at [L289](../../client.py#L289) for `client.py` and `client.html`.
 
 ## 5b. The release is newer
 
@@ -267,7 +267,7 @@ The manifest the repair verified against is saved as `crowdgpt/release.txt` with
 The next start compares the files with it and reports the state `release`, so the dev-mode notice
 is gone and updates install on their own again.
 
-Code: `_save_release` in [client.py](../../client.py#L488).
+Code: `_save_release` in [client.py](../../client.py#L475).
 
 ## 9a. Command line: report and exit
 
@@ -303,9 +303,9 @@ If the repair fails, nothing restarts and the notice says so.
   server, a wrong hash, and the server stopped.
 - The dashboard's repair was run end to end in the web UI with real clicks, and in the desktop
   window on Qt's offscreen platform.
-- Nothing was run against the real release address, on Windows or on macOS. Until a release is
-  signed from this layout, a repair against the published release ends with "does not describe
-  the crowdgpt folder".
+- These runs were on one Linux machine, against a local release. Releases have been signed from
+  this layout since 4.37 (4.70 at the time of writing), so a repair now reads a published
+  release that describes the `crowdgpt` folder. No run on Windows or macOS is recorded here.
 
 ## Nothing else replaces a file
 

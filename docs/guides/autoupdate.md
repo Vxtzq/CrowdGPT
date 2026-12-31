@@ -74,8 +74,8 @@ manifest with an unsafe path or a root that is not a folder. Clients from before
 each check made against it: [release-signing.md](release-signing.md).
 
 Code: `cmd_release` and `_release_files` in [scripts/sign_release.py](../../scripts/sign_release.py);
-`_signed_path` in [client.py](../../client.py#L220), and `_parse_manifest`, which reads the `file`
-and `root:` lines, at [L250](../../client.py#L250). Procedure:
+`_signed_path` in [client.py](../../client.py#L116), and `_parse_manifest`, which reads the `file`
+and `root:` lines, at [L149](../../client.py#L149). Procedure:
 [SECURITY.md](../../SECURITY.md).
 
 ## 2. A running client looks for a release
@@ -86,11 +86,11 @@ The client checks in three places:
   [crowdgpt/client/app/cli.py](../../crowdgpt/client/app/cli.py#L50). With the policy `ask` it only
   says in the log that a newer release is available and how to install it; with `auto` it installs it and restarts.
   The desktop window and the web UI do the same from their warm-up thread,
-  [app/hw_warmup.py](../../crowdgpt/client/app/hw_warmup.py#L58): `ask` shows the notice, `auto` installs and
+  [app/hw_warmup.py](../../crowdgpt/client/app/hw_warmup.py#L61): `ask` shows the notice, `auto` installs and
   restarts at once, unless a round is training or an upload is in flight (then the release takes over at the next
   round boundary, which finds the files already in place).
 - **Between two rounds**, never during one: `_check_updates_between_rounds` in
-  [app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L119). The task that just ended is
+  [app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L135). The task that just ended is
   usually still uploading and a restart would kill the upload, so a release that is ready waits for it,
   then installs and restarts, with the files it had already downloaded and checked (a release is fetched once, not again after the wait). Stop, or stop after the current task, ends the wait and installs nothing.
   Without a `stop` (called outside the training loops) a running upload leaves the update for later.
@@ -104,7 +104,7 @@ The client checks in three places:
   while a round trains, an upload runs or a repair runs, and those are checked again right before the install
   ([CD-087](../for-agents/decision-records/CD-087-auto-installs-while-idle.md)). Dev mode makes `auto` behave as `ask`.
 
-The first two end in `check_for_update` in [client.py](../../client.py#L487), which takes a newer release from `_newer_release` and installs it with the manifest that read verified; the idle look does the same with `auto` and only offers with `ask`. `--no-update` turns all of
+The first two end in `check_for_update` in [client.py](../../client.py#L394), which takes a newer release from `_newer_release` and installs it with the manifest that read verified; the idle look does the same with `auto` and only offers with `ask`. `--no-update` turns all of
 this off (a launcher or a container then manages the files).
 
 ## 3. Is it allowed to update?
@@ -136,7 +136,7 @@ never installed unasked. The client says so once at start:
 See [dev-mode.md](dev-mode.md).
 
 Code: `_update_mode`, `_no_update_env` and `_dev_mode` in
-[app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L30).
+[app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L45).
 
 ## 4. Read the manifest and verify its signature
 
@@ -145,8 +145,8 @@ keys it carries. A manifest that fails the check, or carries a malformed hash or
 treated as if there were none. Then the version is compared: only a version newer than the
 running one is an update. A downgrade is never installed.
 
-Code: `_fetch_remote_version` in [client.py](../../client.py#L298), `_verify_manifest` at
-[L241](../../client.py#L241), `ed25519_verify` at [L195](../../client.py#L195).
+Code: `_fetch_remote_version` in [client.py](../../client.py#L199), `_verify_manifest` at
+[L137](../../client.py#L137), `ed25519_verify` at [L91](../../client.py#L91).
 
 ## 5. Download `client.py` and `client.html`
 
@@ -154,7 +154,7 @@ Both files are downloaded and each is compared with its hash in the manifest. Th
 must also compile and declare the announced version, and the page must look like the dashboard.
 One failed check and nothing is installed.
 
-Code: `_download_new_client` in [client.py](../../client.py#L382).
+Code: `_download_new_client` in [client.py](../../client.py#L289).
 
 ## 6. Replace the two files
 
@@ -184,14 +184,14 @@ It then leaves the signed manifest it installed from next to them, as
 `crowdgpt/release-pending.txt` with its signature: the handoff that tells the new `client.py` it
 has an update to finish (step 8).
 
-Code: `_apply_update` in [client.py](../../client.py#L410).
+Code: `_apply_update` in [client.py](../../client.py#L317).
 
 ## 7. Restart
 
 The client starts itself again with the same arguments. When the update landed between two
 rounds, the new process logs back in and resumes training by itself.
 
-Code: `_restart_self` in [client.py](../../client.py#L500).
+Code: `_restart_self` in [client.py](../../client.py#L407).
 
 ## 8. The new `client.py` checks its package
 
@@ -229,9 +229,9 @@ files must all match a signed manifest of this version, as step 13 judges. `--no
 not, because a client that cannot start is no update to ask about
 ([CD-086](../for-agents/decision-records/CD-086-broken-release-fixed-by-the-next.md)).
 
-Code: `_ensure_package` in [client.py](../../client.py#L895), `_must_fetch` and `_release_matches`
-just below it, `_local_release` at [L543](../../client.py#L543), `PENDING_FILE` at
-[L525](../../client.py#L525).
+Code: `_ensure_package` in [client.py](../../client.py#L814), `_must_fetch` and `_release_matches`
+just below it, `_local_release` at [L450](../../client.py#L450), `PENDING_FILE` at
+[L432](../../client.py#L432).
 
 ## 9. Show the update screen
 
@@ -272,15 +272,15 @@ next to its English `text` and `reason`, a message key for each (`key`, `reason_
 (`UPD_I18N`). A key the page does not know is shown in the English of the status. The terminal
 `[update]` lines stay English.
 
-Code: `_package_progress` in [client.py](../../client.py#L703) receives every step;
-`_update_screen_mode` at [L756](../../client.py#L756) picks desktop, web or terminal;
-`_update_screen_desktop` at [L846](../../client.py#L846) and `_update_screen_serve` at
-[L785](../../client.py#L785) show it.
+Code: `_package_progress` in [client.py](../../client.py#L615) receives every step;
+`_update_screen_mode` at [L675](../../client.py#L675) picks desktop, web or terminal;
+`_update_screen_desktop` at [L765](../../client.py#L765) and `_update_screen_serve` at
+[L704](../../client.py#L704) show it.
 
 ## 10. Download and check each package file
 
 The client reads the manifest again (step 4) and requires it to describe its own version. For
-each file its `file` lines list (145 of them when the pictures here were taken) it then:
+each file its `file` lines list (145 of them when the pictures here were taken, 185 in 4.70) it then:
 
 1. skips the file if the copy on disk already has the right hash;
 2. downloads it from `release`;
@@ -294,7 +294,7 @@ are no longer on `release`. The client then installs the newer release's `client
 `client.html` (steps 5 to 7) and starts over from step 8. This one path does not consult the
 update policy, because the client cannot start otherwise.
 
-Code: `_install_package` in [client.py](../../client.py#L946).
+Code: `_install_package` in [client.py](../../client.py#L869).
 
 ## 11. A download fails: wait and try again
 
@@ -321,8 +321,8 @@ repaired: the next start repeats step 8, and files that were already correct on 
 downloaded again.
 
 Code: the loop in `_ensure_package` and `_PACKAGE_RETRY_DELAYS` in
-[client.py](../../client.py#L895); the plain sentences in `_UPDATE_REASONS` at
-[L679](../../client.py#L679).
+[client.py](../../client.py#L812); the plain sentences in `_UPDATE_REASONS` at
+[L589](../../client.py#L589).
 
 ## 12. Write the files
 
@@ -351,7 +351,7 @@ and the page reloads itself:
 
 <img src="../screenshots/update-screen-web-after.png" width="560" alt="The same browser tab once the real web UI answered">
 
-Code: the end of `_install_package` and `_save_release` in [client.py](../../client.py#L568).
+Code: the end of `_install_package` and `_save_release` in [client.py](../../client.py#L475).
 
 ### Optional GPU packages
 
@@ -417,14 +417,14 @@ action: see [repair-mode.md](repair-mode.md).
 
 Code: `_package_state` in
 [crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L21) and
-`_local_release` in [client.py](../../client.py#L543), called from
-[client.py](../../client.py#L1243) once the package is imported.
+`_local_release` in [client.py](../../client.py#L450), called from
+[client.py](../../client.py#L1232) once the package is imported.
 
 ## 14. Start
 
 The client runs as before.
 
-Code: the lines after `_ensure_package()` in [client.py](../../client.py#L1210); `_fix_broken_package` at [L1176](../../client.py#L1176), `_is_release_install` at [L1131](../../client.py#L1131).
+Code: the lines after `_ensure_package()` in [client.py](../../client.py#L1180); `_fix_broken_package` at [L1144](../../client.py#L1144), `_is_release_install` at [L1086](../../client.py#L1086).
 
 ## What is trusted, in short
 
@@ -469,13 +469,14 @@ clients never read. Considered as alternatives: a version tag per release, and a
 signed manifest.
 
 **Clients up to 4.36 read `main`**, the branch that held the releases before `release` existed, and
-their `client.py` cannot be changed from here. Such a client fetches only `main`'s `docs/version.txt`
+their `client.py` cannot be changed from here. This was the plan for the move to `release` in 4.37,
+and it still applies to any 4.36 or older client that has not updated since. Such a client fetches only `main`'s `docs/version.txt`
 and `.sig`, `client.py` and `client.html` (by hash); its package then comes from `release`. So it
 updates as long as `main`'s manifest, `client.py` and `client.html` are the release's: right after a
 release commit, until a pull request changes one of those files (pull requests touching other files,
 the package included, do not close the window). `main` need not be frozen; changes to `client.py`,
 `client.html` and `docs/version.txt*` are held off for a while after a release, to give old clients
-time. The first release with this layout is made that way. A client that updates reads `release` from
+time. The first release with this layout, 4.37, was made that way. A client that updates reads `release` from
 then on; one that misses the window stays on its version until a later release, or until it is
 reinstalled (reinstalling over an install the client updated in place needs the install folder reset first, see
 [SECURITY.md](../../SECURITY.md)). The release is pushed to both branches in one atomic push (`git push --atomic origin main
@@ -495,7 +496,9 @@ from `main`, read only `release`, which still describes the old version, and ref
   removal of files in step 12 are covered by the tests only.
 - Steps 2 to 7 are upstream's existing updater, changed only to drop its third file. They were
   not re-run end to end here from an older client version.
-- Nothing was run against the real release address, on Windows or on macOS. Everything here was
-  exercised on one Linux machine. A set of virtual machines covering the platforms the client
-  supports (Windows, macOS, Linux with NVIDIA, AMD and Intel GPUs, and no GPU) would let these
-  same scenarios be replayed everywhere before a release.
+- The scenarios above were run on one Linux machine. Since 4.37 every release has been published
+  in this layout on `release` (4.70 at the time of writing), so installed clients update from the
+  real release address with each one. No run of these scenarios on Windows or macOS is recorded
+  here. A set of virtual machines covering the platforms the client supports (Windows, macOS,
+  Linux with NVIDIA, AMD and Intel GPUs, and no GPU) would let them be replayed everywhere before
+  a release.
