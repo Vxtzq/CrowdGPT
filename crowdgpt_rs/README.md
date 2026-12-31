@@ -1,11 +1,15 @@
 # crowdgpt-rs
 
-GPU client for the **CrowdGPT** volunteer network (a port of the Python client,
-which it identifies as `X-Client-Version: 4.45`). It trains both the
-**Crowd-v1.6** and the **Crowd-v1.7** models, whichever the coordinator's task
-asks for. It supports **NVIDIA (CUDA)**, **AMD (ROCm)** and **Apple (Metal)**
-with two training precisions, **fp32** and **bf16 autocast parity**. It runs on
-Linux and macOS; Windows is not supported (WSL2 works).
+GPU client for the CrowdGPT volunteer network, a port of the Python client. It
+trains both the Crowd-v1.6 and the Crowd-v1.7 models, whichever the
+coordinator's task asks for. It supports NVIDIA (CUDA), AMD (ROCm) and Apple
+(Metal) with two training precisions, fp32 and bf16 autocast parity. It runs on
+Linux and macOS. Windows is not supported (WSL2 works).
+
+When the Python client starts it, the binary reports the Python client's
+version to the coordinator (`CROWDGPT_CLIENT_VERSION`). Run on its own, it
+sends its built-in `X-Client-Version: 4.45`, so a coordinator with a higher
+minimum version refuses it with HTTP 426.
 
 The binary has three modes:
 

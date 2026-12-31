@@ -2,19 +2,20 @@
 
 The Docker setup runs `client.py` in `--headless` mode with an unprivileged user (`crowd`).
 
-- **The image** holds PyTorch, the GPU runtime and the other dependencies, plus the client at the version it was built with.
-- **The client updates itself.** It runs from `/data/client` and installs signed client releases as they come out, so you keep training when a release needs a newer client, without waiting for a new image. See [Updating CrowdGPT](#7-updating-crowdgpt).
-- **Persistent state** lives in the `crowdgpt-data` volume mounted at `/data` (`/app/checkpoints` is symlinked to `/data/checkpoints`), preserving:
-  - `checkpoints/auth_token.json` and `checkpoints/device_id.json`
-  - `checkpoints/selected_backend.json` and `checkpoints/selected_vram.json`
-  - `checkpoints/hf_weights/` (content-addressed model & engram weights)
-  - Hugging Face, Torch, CUDA, MIOpen, and SYCL caches
+The image holds PyTorch, the GPU runtime and the other dependencies, plus the client at the version it was built with. The client then updates itself. It runs from `/data/client` and installs signed client releases as they come out, so you keep training when a release needs a newer client, without waiting for a new image. See [Updating CrowdGPT](#7-updating-crowdgpt).
+
+State is kept in the `crowdgpt-data` volume mounted at `/data` (`/app/checkpoints` is symlinked to `/data/checkpoints`). It keeps these across rebuilds.
+
+- `checkpoints/auth_token.json` and `checkpoints/device_id.json`
+- `checkpoints/selected_backend.json` and `checkpoints/selected_vram.json`
+- `checkpoints/hf_weights/` (content-addressed model and engram weights)
+- Hugging Face, Torch, CUDA, MIOpen, and SYCL caches
 
 ---
 
-## 1. Prerequisites by Backend
+## 1. Prerequisites by backend
 
-| Backend | Host Requirements | Overlay used by `./docker/run.sh` |
+| Backend | Host requirements | Overlay used by `./docker/run.sh` |
 |---|---|---|
 | **NVIDIA CUDA** (with toolkit) | NVIDIA driver + [`nvidia-container-toolkit`](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) | `docker/docker-compose.cuda.yml` |
 | **NVIDIA CUDA** (no toolkit fallback) | NVIDIA driver only (auto-selected when toolkit is absent, or `CROWDGPT_CUDA_NORUNTIME=1`) | `docker/docker-compose.cuda-noruntime.yml` |
@@ -22,7 +23,7 @@ The Docker setup runs `client.py` in `--headless` mode with an unprivileged user
 | **Intel Arc / Data Center (XPU)** | `i915` or `xe` kernel driver exposing `/dev/dri` | `docker/docker-compose.xpu.yml` |
 | **CPU** | Docker Engine + Compose v2 | `docker/docker-compose.cpu.yml` |
 
-> ⚠️ **Security note:** The `cuda-noruntime` overlay runs the container in `--privileged` mode so it can create NVIDIA device nodes. Prefer installing [`nvidia-container-toolkit`](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) and using the standard `cuda` overlay if possible.
+The `cuda-noruntime` overlay runs the container in `--privileged` mode so it can create NVIDIA device nodes. Prefer installing [`nvidia-container-toolkit`](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) and using the standard `cuda` overlay if possible.
 
 ---
 
@@ -124,15 +125,16 @@ docker run -d --init --name crowdgpt --pull=always \
   ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-latest
 ```
 
-- **`.env`:** plain `run` does not read `.env` by itself, so `--env-file` passes it in.
-  Write values without quotes (`CROWDGPT_WEB_TOKEN=abc…`, not `"abc…"`), because
-  `--env-file` keeps quotes as part of the value. Drop the flag if you have no `.env`.
-- **Existing state:** Compose names its volume after the project, usually
-  `crowdgpt_crowdgpt-data`. To keep the login, device ID and downloaded weights from a
-  Compose install, mount that volume instead of `crowdgpt-data`.
-- **Build-time variables** (`BASE_IMAGE`, `TORCH_INDEX`, `BNB_ROCM_ARCH`) have no effect on a
-  prebuilt image.
-- **Logs and the web UI token:** `docker logs -f crowdgpt`. See [Web UI](#5-web-ui).
+Plain `run` does not read `.env` by itself, so `--env-file` passes it in. Write values
+without quotes (`CROWDGPT_WEB_TOKEN=abc…`, not `"abc…"`), because `--env-file` keeps quotes
+as part of the value. Drop the flag if you have no `.env`.
+
+Compose names its volume after the project, usually `crowdgpt_crowdgpt-data`. To keep the
+login, device ID and downloaded weights from a Compose install, mount that volume instead of
+`crowdgpt-data`.
+
+The build-time variables (`BASE_IMAGE`, `TORCH_INDEX`, `BNB_ROCM_ARCH`) have no effect on a
+prebuilt image. Logs and the web UI token are in `docker logs -f crowdgpt`, see [Web UI](#5-web-ui).
 
 The client updates itself while it runs. Pull a new image now and then for new dependencies
 and the modules the updater does not ship: run the same command again with `--replace`
@@ -239,18 +241,20 @@ See [docs/ROCM_TUNING.md](./docs/ROCM_TUNING.md) for measurements and ROCm tunin
 
 ---
 
-## 4. Accounts & Authentication
+## 4. Accounts and login
 
-By default, the container trains **anonymously** when no credentials or saved session are found.
+By default, the container trains anonymously when no credentials or saved session are found.
 
-### Option A — Register or log in interactively (saves token to `/data/checkpoints/auth_token.json`)
+### Option A, register or log in interactively
+
+This saves the token to `/data/checkpoints/auth_token.json`.
 
 ```bash
 ./docker/run.sh auto run --rm crowdgpt \
   python client.py --register --user YOUR_USER --email you@example.com
 ```
 
-### Option B — Configure `.env`
+### Option B, set it in `.env`
 
 Copy `.env.example` to `.env` and set either:
 
@@ -299,7 +303,7 @@ In web mode the container logs in with your credentials or saved session and sta
 |---|---|---|
 | `CROWDGPT_WEB` | `0` | Set `1` (or `true`, `yes`, `on`) to serve the web UI (adds `--web --no-tui`) |
 | `CROWDGPT_WEB_PUBLISH` | `127.0.0.1` | Host address the port is published on. `127.0.0.1` is this machine only; `0.0.0.0` is every interface |
-| `CROWDGPT_WEB_PORT` | `8765` | Port, `1`–`65535` |
+| `CROWDGPT_WEB_PORT` | `8765` | Port, `1` to `65535` |
 | `CROWDGPT_WEB_AUTH` | `auto` | `auto` asks for a token off loopback, `token` always, `none` never |
 | `CROWDGPT_WEB_TOKEN` | empty | Use this token (at least 16 characters) instead of the generated one |
 | `CROWDGPT_WEB_AUTOSTART` | `1` | Start training after login; `0` waits for **Start** in the page |
@@ -307,7 +311,7 @@ In web mode the container logs in with your credentials or saved session and sta
 
 ### SENECA Lab
 
-**SENECA Lab** appears after login when CrowdGPT requires a Web UI token.
+SENECA Lab appears after login when CrowdGPT requires a Web UI token.
 Use `CROWDGPT_WEB_AUTH=token` (or `--web-auth token`) to require one even on
 loopback. The default `auto` also works when the client listens off loopback.
 An account login or a reverse proxy password alone does not enable Lab.
@@ -339,7 +343,7 @@ Containers created before this change keep host networking until recreated: run 
 - It is generated on first start and saved in `/data/checkpoints/web_token` (owner-only, `0600`), so it survives rebuilds.
 - The log line `[web] open http://…/?token=…` is a ready-to-click link. Opening it stores the token in a cookie and drops it from the address bar.
 - Scripts can send it as `Authorization: Bearer <token>`.
-- **Rotate it:** delete the file and restart, or set `CROWDGPT_WEB_TOKEN`:
+- To rotate it, delete the file and restart, or set `CROWDGPT_WEB_TOKEN`:
   ```bash
   ./docker/run.sh auto exec crowdgpt rm /data/checkpoints/web_token
   ./docker/run.sh auto restart
@@ -349,7 +353,7 @@ Containers created before this change keep host networking until recreated: run 
 
 ---
 
-## 6. Verifying GPU Access & Diagnostics
+## 6. Checking GPU access
 
 Run the built-in environment doctor inside the container:
 
@@ -424,7 +428,7 @@ docker run --rm \
 
 ---
 
-## 8. Environment Variables
+## 8. Environment variables
 
 Set these in `.env` or in your shell:
 
@@ -471,7 +475,7 @@ Set these in `.env` or in your shell:
   bitsandbytes failed its self-test and the client is using fp32 AdamW. Make sure the image was built for your GPU (the `bitsandbytes arch:` line from `./docker/run.sh rocm build`), or set `BNB_ROCM_ARCH` explicitly and rebuild.
 - **`cuda-noruntime` only exposes the first GPU (`/dev/nvidia0`):**
   The noruntime fallback creates device nodes for a single GPU. Multi-GPU hosts should install `nvidia-container-toolkit` and use the standard `cuda` overlay, or run one container per GPU with explicit `CUDA_VISIBLE_DEVICES` values.
-  Each container trains on one GPU; to pick one of several visible GPUs, pass `--gpu N` through `CROWDGPT_EXTRA_ARGS`. It also gives that client its own device identity (see [Several GPUs in one machine](./README.md#several-gpus-in-one-machine)).
+  Each container trains on one GPU. To pick one of several visible GPUs, pass `--gpu N` through `CROWDGPT_EXTRA_ARGS`. It also gives that client its own device identity (see [Several GPUs](https://crowdgpt.net/docs/several-gpus/)).
 - **Web page answers `400 Bad Request`, or asks for a token you didn't expect:**
   Open it by the address the logs print. A reverse proxy or DNS name must be listed in `CROWDGPT_WEB_ALLOWED_HOSTS`; any non-loopback bind asks for the token under `auto`.
 - **ROCm base image override:**

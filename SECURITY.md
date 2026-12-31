@@ -4,6 +4,8 @@ CrowdGPT clients update themselves from this repository. To make sure nobody (a 
 bad merge, a stolen token) can push code that runs on your machine, **updates are cryptographically signed**.
 A client only installs an update that was signed by the maintainer's private key.
 
+To report a vulnerability, use GitHub's private vulnerability reporting, as the [Contributing](./README.md#contributing) section of the README says. Please don't open a public issue for it.
+
 ## The idea in 30 seconds
 
 | Piece | What it is | Where it lives |
@@ -71,7 +73,7 @@ prepared on it. `release` holds releases only: every commit on it is a signed re
 files), it only ever moves by fast-forward to a release commit of `main`, and nothing else is pushed to it. Clients update from the
 tip of `release`, and `install.sh` / `install.bat` clone it. A checkout of `main` is normally a development build: its signed files
 differ from the manifest until the next release is signed; a checkout of `release` is `release`. The signature check
-(`scripts/sign_release.py verify`) runs in CI on pushes to `release` and on pull requests that target it, and not on `main`. `release` must exist before installers that clone it are on `main` (it was created at 4.26 and has not moved since; it fast-forwards to the release that ships this change): a fresh install from it before the next release is a 4.36 client reading `main`, which migrates at the next release.
+(`scripts/sign_release.py verify`) runs in CI on pushes to `release` and on pull requests that target it, and not on `main`. `release` moves forward with every release, so it always holds the latest signed one.
 
 **Push the release commit to `main` and to `release` in one atomic push** (`git push --atomic origin main main:release`: both refs
 move or neither does), so that `release` never lags behind `main`'s release commit and never holds changed files with the old manifest,
@@ -111,6 +113,14 @@ until they update once); other code paths such as `install.sh` / `install.bat`.
 
 ## For users
 
+Nothing to do. If an update is refused you'll see `Update refused: <reason>` in the log (a warning) and the client keeps
+running the version you have. The reasons are: the manifest signature does not verify, the manifest gives no valid SHA-256 for
+`client.py` and `client.html`, a downloaded file does not match its hash, `client.py` does not compile or does not say it is
+the announced version, `client.html` is not a page or lacks its placeholders, or the files could not be installed. "Update
+now" in the dashboard shows the same reason, and says "No newer release" when there was nothing to refuse. A network error is
+not a refusal. It is logged at info level as `Update check: ...` and the next check tries again. Setting `UPDATE_PUBKEYS = []`
+makes a client refuse all updates ("this client holds no update key").
+
 At every start the client compares its own files (`client.py`, `client.html`, the `crowdgpt` package) with the signed
 manifest it has on disk, without the network. `--doctor` shows the result on the `package` line, and a start in `dev` mode logs
 one line naming the files. `release` means every file is the signed one. `dev` means some file differs: expected in a checkout
@@ -139,14 +149,6 @@ aside is dated when it is set aside). A `.bak` file is never loaded, compared or
 round is training, waits for an upload in flight, and in the web UI needs the access token like every other action. Limit: a
 repair is run by the `client.py` on disk. If that file was replaced by something hostile, do not expect it to repair itself:
 reinstall.
-
-Nothing to do. If an update is refused you'll see `Update refused: <reason>` in the log (a warning) and the client keeps
-running the version you have. The reasons are: the manifest signature does not verify, the manifest gives no valid SHA-256 for
-`client.py` and `client.html`, a downloaded file does not match its hash, `client.py` does not compile or does not say it is
-the announced version, `client.html` is not a page or lacks its placeholders, or the files could not be installed. "Update
-now" in the dashboard shows the same reason, and says "No newer release" when there was nothing to refuse. A network error is
-not a refusal: it is logged at info level as `Update check: ...` and the next check tries again. Setting `UPDATE_PUBKEYS = []`
-makes a client refuse all updates ("this client holds no update key").
 
 # Prebuilt Docker images
 
