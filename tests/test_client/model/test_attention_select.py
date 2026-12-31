@@ -521,7 +521,7 @@ class InductorSupportTest(_Clean):
             for width, cast in ((4, (False, None)), (2, (True, torch.bfloat16))):
                 client.multigpu._MultiGpuMicrobatchRunner(
                     primary, None, [0, 1], "ROCM", 2, 4096, True, width, False, emit)
-                select.assert_called_once_with(torch.device("cuda", 1), 4096, cast, emit)
+                select.assert_called_once_with(torch.device("cuda", 1), 4096, cast, emit, shape=(16, 4, 96))
                 select.reset_mock()
 
     def test_the_round_builds_with_the_autocast_it_trains_with(self):

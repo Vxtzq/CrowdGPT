@@ -33,8 +33,13 @@ _SDPA_GQA = _sdpa_supports_gqa()
 # logged.
 #
 # CROWDGPT_ATTN picks the policy:
-#   auto     (default) the same order the old inline dispatch tried, checked
-#            once on a small batch; the fleet keeps its numerics
+#   auto     (default) a per-device order (`_attn_default_order`), checked
+#            before training. The first kernel that passes is used. A new length,
+#            dtype or shape checks the pick again and keeps it if it passes. Two auto
+#            clients can run different kernels, so their numerics can differ.
+#            MPS puts flash_metal first at head dim 96, and mlx_metal ahead of it
+#            on Max and Ultra chips. NVIDIA FP32 times sdpa against sdpa_chunkbwd
+#            and keeps the faster one.
 #   fastest  time every candidate that passes the check and keep the quickest
 #   legacy   the old inline dispatch, verbatim
 #   sdpa | sdpa_expanded | chunked | sdpa_chunkbwd | flash_metal | mlx_metal | cudnn   force one kernel (checked, then auto order)
@@ -147,8 +152,9 @@ def _attn_sdpa_chunkbwd(q, k, v, cs=None):
 # M1 Max, bs 2, seq 2048, 16/4 heads: fwd 9.8 + dq 10.1 + dkdv 19.4 ms, about
 # 40 ms fwd+bwd vs 58 for sdpa_chunkbwd and 85 for SDPA. Compiled, sdpa_chunkbwd's
 # PyTorch backward is fused by inductor (44 ms) while this stays 40, so end to end
-# it is +2-4% (1168 -> 1211 tok/s; 933 -> 952 at the 12 GB plan): opt-in for now,
-# via CROWDGPT_ATTN=flash_metal, or CROWDGPT_ATTN=fastest when it wins the timing.
+# it is +2-4% (1168 -> 1211 tok/s, and 933 -> 952 at the 12 GB plan). It is the auto
+# default on MPS at head dim 96 when its shader compiles, after mlx_metal on Max and
+# Ultra chips. CROWDGPT_ATTN=flash_metal forces it.
 #
 # The register file is the constraint: about 36 live 8x8 fp32 matrices per
 # thread fit; more spill and run up to 9x slower. Hence K/V live in threadgroup
@@ -460,8 +466,9 @@ def _attn_flash_metal(q, k, v):
 # Scratch: two [bh_g, 512, 512] fp32 tiles during backward (s_buf is reused in-place for P; ~32 MiB at
 # n_grp=2, fitting inside Apple Silicon's SLC).
 # Sources are compiled per shape with torch.mps.compile_shader (function constants and kernel parameters
-# baked in). Default on MPS ahead of flash_metal when the head dim has an MLX tile; the setup check verifies
-# it first, and any shape it does not cover takes flash_metal. Regenerate the sources with
+# baked in). Default on MPS ahead of flash_metal on Max and Ultra chips when the head dim has an MLX tile.
+# Other chips use it through CROWDGPT_ATTN=mlx_metal or fastest. The setup check verifies it first, and any
+# shape it does not cover takes flash_metal. Regenerate the sources with
 # scripts/gen_mlx_metal.py (the sources live in mlx_metal_source.py).
 # ---------------------------------------------------------------------------
 
@@ -1292,14 +1299,14 @@ def _attn_mlx_metal(q, k, v):
 def _attn_chunked(q, k, v, cs=None):
     """Causal attention in query chunks with an fp32 softmax.
 
-    ``cs`` is the query-chunk size in rows; it defaults to ``_rocm_chunk_cs()``.
+    ``cs`` is the query-chunk size in rows. It defaults to ``_rocm_chunk_cs(q.device)``.
     64 everywhere except RDNA2 (gfx103x), where a larger chunk wins: it amortizes
     a backward that is launch-bound [dominated by launching many small GPU
     kernels rather than doing math], and the chunk's score block must fit RDNA2's
     Infinity Cache [its large on-die L3]. cs=64 was tuned on Apple MPS and a
     2 GB MX250. Exact for any cs.
     """
-    if cs is None: cs = _rocm_chunk_cs()
+    if cs is None: cs = _rocm_chunk_cs(q.device)
     nh = q.size(1); k = _expand_kv_heads(k, nh); v = _expand_kv_heads(v, nh)
     T = q.size(2); scale = 1.0 / math.sqrt(q.size(-1)); chunks = []
     for i in range(0, T, cs):
@@ -1333,7 +1340,7 @@ def _attn_legacy(q, k, v):
     if accel._is_directml(q):
         return F.scaled_dot_product_attention(q.contiguous().cpu(), k.contiguous().cpu(), v.contiguous().cpu(), is_causal=True, **gk).to(q.device)
     if q.device.type == 'cuda' and getattr(torch.version, 'hip', None):
-        if envvars.env_flag('CROWDGPT_ROCM_SDPA', _rocm_sdpa_default() != '0'):
+        if envvars.env_flag('CROWDGPT_ROCM_SDPA', _rocm_sdpa_default(q.device) != '0'):
             try: return F.scaled_dot_product_attention(q, k, v, dropout_p=0.0, is_causal=True, **gk)
             except RuntimeError as exc:
                 if accel._is_oom(exc): raise
@@ -1363,21 +1370,53 @@ _ROCM_GFX = None
 _ROCM_GFX_DEVICE = None
 _ROCM_CHUNK_CS = None
 _ROCM_CHUNK_DEVICE = None
+# (helper, index) -> value for cards other than the training device. A multi-GPU
+# replica can have another arch than the primary, so it gets its own entry.
+_ROCM_BY_INDEX = {}
 
-def _rocm_gfx():
-    """Active training GPU's ROCm target, bare and lower-cased ("gfx1030"), or ""
-    if there is no ROCm GPU. gcnArchName carries a feature suffix ("gfx1030:sramecc+:
-    xnack-"); the suffix is stripped so callers can match the target exactly."""
+def _rocm_other_index(device):
+    """The CUDA index of ``device`` when it is a card other than the training device, else None.
+
+    None keeps the training device's cached values. That covers no device, a CPU or MPS
+    tensor, a CUDA device without an index, and the training card itself.
+    """
+    if device is None or getattr(device, "type", None) != "cuda": return None
+    idx = getattr(device, "index", None)
+    if not isinstance(idx, int) or isinstance(idx, bool): return None
+    return None if idx == accel._cuda_device_index() else idx
+
+def _rocm_gfx(device=None):
+    """The ROCm target of ``device`` (default the training GPU), bare and lower-cased ("gfx1030").
+
+    It is "" if there is no ROCm GPU. gcnArchName carries a feature suffix ("gfx1030:sramecc+:
+    xnack-"). The suffix is stripped so callers can match the target exactly.
+    """
     global _ROCM_GFX, _ROCM_GFX_DEVICE
+    other = _rocm_other_index(device)
+    if other is not None:
+        key = ("gfx", other)
+        if key not in _ROCM_BY_INDEX: _ROCM_BY_INDEX[key] = accel._rocm_gfx_name(other)
+        return _ROCM_BY_INDEX[key]
     idx = accel._cuda_device_index()
     if _ROCM_GFX is None or (_ROCM_GFX_DEVICE is not None and _ROCM_GFX_DEVICE != idx):
         _ROCM_GFX = accel._rocm_gfx_name(idx)
         _ROCM_GFX_DEVICE = idx
     return _ROCM_GFX
 
-def _rocm_chunk_cs():
+def _rocm_chunk_cs_for(gfx):
+    cs = 0
+    try: cs = int(os.environ.get("CROWDGPT_ATTN_CHUNK", "0") or 0)
+    except ValueError: cs = 0
+    if cs <= 0:
+        if gfx.startswith(("gfx1030", "gfx1031", "gfx1201")): cs = 256
+        elif gfx.startswith("gfx103"): cs = 128                # smaller-cache RDNA2 (32 MB gfx1032 down to 16 MB gfx1034)
+        else: cs = 64
+    return cs
+
+def _rocm_chunk_cs(device=None):
     """Chunk size for `_attn_chunked` on this ROCm part (64 off ROCm).
 
+    ``device`` defaults to the training GPU. A replica card passes its own device.
     The kernel is exact for any cs; cs only trades kernel-launch count against
     wasted causal-diagonal work and the per-chunk score block [B, H, cs, S] fp32
     (64 MiB at cs=256, bs=2, sl=2048). RDNA2's Infinity Cache [its large on-die
@@ -1391,24 +1430,28 @@ def _rocm_chunk_cs():
     4096-token FP32 attention. `CROWDGPT_ATTN_CHUNK` overrides.
     """
     global _ROCM_CHUNK_CS, _ROCM_CHUNK_DEVICE
+    other = _rocm_other_index(device)
+    if other is not None:
+        key = ("cs", other)
+        if key not in _ROCM_BY_INDEX: _ROCM_BY_INDEX[key] = _rocm_chunk_cs_for(_rocm_gfx(device))
+        return _ROCM_BY_INDEX[key]
     idx = accel._cuda_device_index()
     if _ROCM_CHUNK_CS is not None and (_ROCM_CHUNK_DEVICE is None or _ROCM_CHUNK_DEVICE == idx):
         return _ROCM_CHUNK_CS
-    cs = 0
-    try: cs = int(os.environ.get("CROWDGPT_ATTN_CHUNK", "0") or 0)
-    except ValueError: cs = 0
-    if cs <= 0:
-        gfx = _rocm_gfx()
-        if gfx.startswith(("gfx1030", "gfx1031", "gfx1201")): cs = 256
-        elif gfx.startswith("gfx103"): cs = 128                # smaller-cache RDNA2 (32 MB gfx1032 down to 16 MB gfx1034)
-        else: cs = 64
+    cs = _rocm_chunk_cs_for(_rocm_gfx())
     _ROCM_CHUNK_CS = cs
     _ROCM_CHUNK_DEVICE = idx
     return cs
 
-def _rocm_sdpa_default():
+def _rocm_sdpa_default_for(gfx):
+    if gfx.startswith("gfx115"): return "0"
+    if gfx == "gfx1030": return "0"   # the measured RDNA2 part, chunked first and SDPA as fallback
+    return "1"
+
+def _rocm_sdpa_default(device=None):
     """Whether to try SDPA before the manual chunked attention on ROCm.
 
+    ``device`` defaults to the training GPU. A replica card passes its own device.
     gfx115x (Strix Halo / RDNA3.5 APUs) has no enabled AOTriton [Triton-compiled
     fused-attention kernels] flash or memory-efficient backend, so SDPA falls
     back to the `math` kernel [the naive, unfused path]. Measured on a Radeon
@@ -1420,13 +1463,15 @@ def _rocm_sdpa_default():
     keep SDPA. `CROWDGPT_ROCM_SDPA` overrides either way.
     """
     global _ROCM_SDPA_DEFAULT, _ROCM_SDPA_DEVICE
+    other = _rocm_other_index(device)
+    if other is not None:
+        key = ("sdpa", other)
+        if key not in _ROCM_BY_INDEX: _ROCM_BY_INDEX[key] = _rocm_sdpa_default_for(_rocm_gfx(device))
+        return _ROCM_BY_INDEX[key]
     idx = accel._cuda_device_index()
     if _ROCM_SDPA_DEFAULT is not None and (_ROCM_SDPA_DEVICE is None or _ROCM_SDPA_DEVICE == idx):
         return _ROCM_SDPA_DEFAULT
-    val = "1"
-    gfx = _rocm_gfx()
-    if gfx.startswith("gfx115"): val = "0"
-    elif gfx == "gfx1030": val = "0"   # the measured RDNA2 part: chunked first, SDPA as fallback
+    val = _rocm_sdpa_default_for(_rocm_gfx())
     _ROCM_SDPA_DEFAULT = val
     _ROCM_SDPA_DEVICE = idx
     return val

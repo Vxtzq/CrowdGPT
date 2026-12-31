@@ -17,12 +17,14 @@ class SotaGPT(nn.Module):
         super().__init__()
         self.main_device = device; self.accel_device = device; self.cpu_device  = torch.device('cpu'); self.backend_name = bn
         is_cpu = (device is None) or (device.type == 'cpu')
+        # ROCm devices report type 'cuda', so one check covers NVIDIA, AMD and Apple.
+        # Placement and the VRAM estimate below use the same flag.
+        _u8 = u8_override if u8_override is not None else (
+            optim_capability._optimizer_8bit_available(bn) and device is not None and device.type in ('cuda', 'mps'))
         if gpu_layers is None:
-            u8 = u8_override if u8_override is not None else (
-                optim_capability._optimizer_8bit_available(bn) and device is not None and device.type in ('cuda', 'mps'))
             head_gpu, gpu_layers, self.loss_chunk_hint = placement._plan_placement(
                 device, bn, placement._placement_budget_gb(), bs=bs, sl=sl,
-                u8=u8, act_bytes=act_bytes_override, offload=optim_offload,
+                u8=_u8, act_bytes=act_bytes_override, offload=optim_offload,
             )
         else:
             head_gpu = int(gpu_layers) >= config.N_LAYERS; self.loss_chunk_hint = config.LOSS_CHUNK
@@ -30,8 +32,6 @@ class SotaGPT(nn.Module):
         self.gpu_layer_set = set(range(self.gpu_layers))
         self.head_on_gpu = bool(head_gpu) and not is_cpu and not bool(force_head_cpu)
         self.optim_offload = bool(optim_offload) and not is_cpu   # read by _build_optimizers
-        _u8 = u8_override if u8_override is not None else (
-            optim_capability._optimizer_8bit_available(bn) and device is not None and device.type in ('cuda', 'rocm', 'mps'))
         # Caching streamed parameter copies removes the duplicate H2D copy that
         # checkpoint recompute would otherwise repeat. It costs ~849 MB on the
         # default model, so only do it when the budget leaves real headroom.
