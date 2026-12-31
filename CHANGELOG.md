@@ -12,7 +12,7 @@ release is signed. The format follows Keep a Changelog 1.1.0, with New in place 
 ## 4.69 - 2026-12-31
 
 ### New
-- Compare micro-batch sizes locally with `--batches`. On compatible coordinators, choose a local micro-batch size while keeping the same samples per optimiser update, and start a paired task before the second client joins (#566).
+- Compare micro-batch sizes locally with `scripts/bench_cohort_vram.py --batches`. On compatible coordinators, choose a local micro-batch size while keeping the same samples per optimiser update, and start a paired task before the second client joins (#566).
 - Added client support for experimental canary tracks, including capability headers, dual-revision weight caching, and per-track isolation for carried solo optimiser state and sparse error feedback (#577).
 
 ### Changed
