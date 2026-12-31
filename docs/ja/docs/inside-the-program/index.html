@@ -30,14 +30,14 @@
 <b>送信</b><div><i class="one" style="--a:47;--b:66">タスク 1</i><i class="other" style="--a:92;--b:100"></i></div>
 <b>ハートビート</b><div class="beat"></div>
 </div><figcaption>時間は右へ進みます。縮尺は正確ではありません。</figcaption></figure>
-<div class="table" tabindex="0" role="region" aria-label="表: レーン, 役割"><table><thead><tr><th scope="col">レーン</th><th scope="col">役割</th></tr></thead><tbody><tr><td>ダウンロード</td><td>タスクの文章と、新しいものが必要ならモデルを取得します。結果を送ったあとは、新しいモデルを前もって取得できます</td></tr><tr><td>学習</td><td>グラフィックボードを使います。使うのはこのレーンだけです</td></tr><tr><td>送信</td><td>結果を 1 つずつ 64 MB に分けて送り、接続が切れたらやり直します</td></tr><tr><td>ハートビート</td><td>15 秒ごとにタスクがまだ生きていることをサーバーに伝え、タスクが閉じられたかどうかを聞きます</td></tr></tbody></table></div>
+<div class="table" tabindex="0" role="region" aria-label="表: レーン, 役割"><table><thead><tr><th scope="col">レーン</th><th scope="col">役割</th></tr></thead><tbody><tr><td>ダウンロード</td><td>タスクの文章と、新しいものが必要ならモデルを取得します。結果を送ったあとは、新しいモデルを前もって取得できます</td></tr><tr><td>学習</td><td>グラフィックボードを使います。使うのはこのレーンだけです</td></tr><tr><td>送信</td><td>結果を 1 つずつ 64 MB に分けて送り、接続が切れたらやり直します。1 つの部分にかけられるのは最大 15 分で、レート制限で待つ時間もそこに含まれます</td></tr><tr><td>ハートビート</td><td>15 秒ごとにタスクがまだ生きていることをサーバーに伝え、タスクが閉じられたかどうかを聞きます</td></tr></tbody></table></div>
 <h2 id="the-path-of-a-task">タスクの流れ<a class="anchor" href="#the-path-of-a-task" aria-label="この節へのリンク">#</a></h2>
 <figure class="arch"><ol class="stack slim">
-<li><h4>求める</h4><p>ボードの名前、メモリー、精度、測った速さを送ります。相手を待ちます。</p></li>
+<li><h4>求める</h4><p>ボードの名前、メモリー、精度、測った速さを送ります。相手を待ちます。一時的でない拒否を 3 回受けると、求めるのをやめます。</p></li>
 <li><h4>モデルを取得する</h4><p>Hugging Face から。変わっていなければディスク上のコピーを使います。</p></li>
-<li><h4>ボードに収める</h4><p>メモリーに何が入るかを計算します。足りなければ、もっと小さな単位でやり直します。</p></li>
+<li><h4>ボードに収める</h4><p>メモリーに何が入るかを計算します。足りなければ、もっと小さな単位でやり直します。</p><p class="exit">ボードに合うカーネルがない：タスクはすぐにサーバーへ戻ります</p></li>
 <li><h4>学習</h4><p>サーバーに言われたステップ数ちょうどを、相手と同じ順番でこなします。</p><p class="exit">止められた、または時間内に終わらなかった：何も送りません</p></li>
-<li><h4>引き算して縮める</h4><p>新しいモデルから古いモデルを引きます。大きいほうから 16 分の 1 だけ残します。</p><p class="exit">無効な数がある：何も送りません</p></li>
+<li><h4>引き算して縮める</h4><p>新しいモデルから古いモデルを引きます。大きいほうから 16 分の 1 だけ残します。</p><p class="exit">無効な数がある：何も送らず、タスクはすぐにサーバーへ戻ります</p></li>
 <li class="end"><h4>引き渡す</h4><p>結果は送信のレーンに渡り、プログラムは次のタスクを求めます。</p></li>
 </ol></figure>
 <h2 id="three-faces-one-engine">3 つの顔、1 つのエンジン<a class="anchor" href="#three-faces-one-engine" aria-label="この節へのリンク">#</a></h2>
@@ -57,7 +57,7 @@
 <h2 id="how-a-version-is-released">バージョンの出し方<a class="anchor" href="#how-a-version-is-released" aria-label="この節へのリンク">#</a></h2>
 <ol><li><code>client.py</code> のバージョン番号を上げます。</li><li>スクリプトが <code>docs/version.txt</code> にバージョンと各ファイルの SHA-256 の指紋を書き出し、GitHub の外に置いた鍵でその一覧に署名します。</li><li>署名したバージョンは <code>release</code> ブランチに入ります。ここには完成したバージョンだけがあります。新しい作業は <code>main</code> に集まります。</li><li>クライアントは一覧を取得し、署名と指紋を確かめてからインストールします。</li></ol>
 <p>署名の対象は <code>client.py</code>、<code>client.html</code> と、<code>crowdgpt/</code> にあるクライアントのファイルです。それ以外の変更は、インストーラーをもう一度実行したときにだけパソコンに届きます。</p>
-<p><a href="../../../ja/docs/updates/">アップデート</a>では、同じことを反対側から説明しています。</p><nav class="next" aria-label="前後のページ"><a href="../../../ja/docs/architecture/" rel="prev"><span>前へ</span>アーキテクチャ</a><a href="../../../ja/docs/inside-the-server/" rel="next"><span>次へ</span>サーバーの内部</a></nav><p class="edit">2026 年 12 月 20 日に、プログラムのバージョン 4.37 で確認しました。 間違いを見つけましたか？ <a href="https://github.com/Vxtzq/CrowdGPT/issues" target="_blank" rel="noopener">GitHub で知らせる</a>.</p></article><div></div></div></main>
+<p><a href="../../../ja/docs/updates/">アップデート</a>では、同じことを反対側から説明しています。</p><nav class="next" aria-label="前後のページ"><a href="../../../ja/docs/architecture/" rel="prev"><span>前へ</span>アーキテクチャ</a><a href="../../../ja/docs/inside-the-server/" rel="next"><span>次へ</span>サーバーの内部</a></nav><p class="edit">2026 年 12 月 31 日に、プログラムのバージョン 4.70 で確認しました。 間違いを見つけましたか？ <a href="https://github.com/Vxtzq/CrowdGPT/issues" target="_blank" rel="noopener">GitHub で知らせる</a>.</p></article><div></div></div></main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../../ja/" aria-label="CrowdGPT トップページ"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>GPL&#8209;3.0 ライセンスの自由ソフトウェアです。このサイトは Cookie を使いません。</p>
 <fieldset class="theme"><legend>配色</legend><label><input type="radio" name="theme" value="" checked><span>システム</span></label><label><input type="radio" name="theme" value="light"><span>ライト</span></label><label><input type="radio" name="theme" value="dark"><span>ダーク</span></label></fieldset></div>
 <nav aria-label="参加する"><h2>参加する</h2><a href="../../../ja/install/">インストール</a><a href="../../../ja/docs/first-task/">はじめてのタスク</a><a href="../../../ja/docs/is-it-safe/">安全ですか？</a><a href="../../../ja/docs/uninstall/">停止・アンインストール</a><a href="../../../ja/give-text/">学習用の文章を提供する</a></nav>

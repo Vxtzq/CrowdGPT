@@ -146,7 +146,7 @@ crowdgpt --web --no-browser           # dashboard on http://127.0.0.1:8765
 | `--user NAME --password ...` | `CROWDGPT_PASSWORD`, `CROWDGPT_TOKEN` | Credentials for a headless run; prefer the password prompt of `--login` |
 | `--register --user NAME --email ...` | | Creates an account and saves the session |
 | `--gpus 0,1`, `--gpus all` | | Trains each task on several GPUs as one client (also in Settings) |
-| `--gpu N` | `CROWDGPT_GPU` | Runs this process as a separate client on GPU N |
+| `--gpu N` | `CROWDGPT_GPU` | Runs this process as a separate client on GPU N. Works with PyTorch and `v2-cuda`, `v2-rocm`, `v2-vulkan`, not with `rs-*`, `burn-*` or `v2-metal` (since 4.69 the client stops with a message) |
 | `--vram-gb N` | `CROWDGPT_VRAM_GB` | VRAM the client plans to use |
 | `--no-engram` | `CROWDGPT_ENGRAM=0` | Does not train the engram table |
 | `--no-update` | `CROWDGPT_NO_UPDATE=1` | Skips the update check |

@@ -50,6 +50,19 @@ You can also target a backend explicitly (or run `docker compose --env-file .env
 CROWDGPT_CUDA_NORUNTIME=1 ./docker/run.sh cuda up -d
 ```
 
+### Prebuilt NVIDIA and CPU images
+
+You can also pull a ready-made image instead of building one. They are published for each client release.
+
+| Tag | Meaning |
+|---|---|
+| `ghcr.io/vxtzq/crowdgpt:cuda-latest` | NVIDIA, the newest release |
+| `ghcr.io/vxtzq/crowdgpt:cpu-latest` | CPU only, the newest release |
+| `cuda-<version>-b<build>`, `cpu-<version>-b<build>` | One specific release build. Pin this to stay on a version. |
+| `cuda-test`, `cpu-test`, `xpu-test` | Pre-release builds for testing. Not for normal use. Intel Arc images are only published here. |
+
+The `docker run` command for `cuda-latest` is in the [README](./README.md#docker). AMD images are in [AMD ROCm](#3-amd-rocm).
+
 ---
 
 ## 3. AMD ROCm
@@ -444,9 +457,9 @@ Set these in `.env` or in your shell:
 ## 9. Troubleshooting
 
 - **NVIDIA Blackwell (RTX 50-series) `ArchIncompatible` (`sm_120`):**
-  Build with the CUDA 13.0 PyTorch 2.14.1 image:
+  Your image is an old local build. The default base image already supports these cards, so rebuild it, or pull `ghcr.io/vxtzq/crowdgpt:cuda-latest`:
   ```bash
-  BASE_IMAGE=pytorch/pytorch:2.14.1-cuda13.0-cudnn9-runtime ./docker/run.sh cuda build
+  ./docker/run.sh cuda build
   ```
 - **NVIDIA host without `nvidia-container-toolkit`:**
   `./docker/run.sh` automatically falls back to `docker/docker-compose.cuda-noruntime.yml` when `nvidia-container-toolkit` is not detected. You can also force it explicitly with `CROWDGPT_CUDA_NORUNTIME=1 ./docker/run.sh cuda up -d`.
