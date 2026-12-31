@@ -33,7 +33,7 @@ log = logging.getLogger("client")
 # when the client was this one file.
 CLIENT_FILE = Path(__file__)
 
-CLIENT_VERSION = "4.68"
+CLIENT_VERSION = "4.69"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.py"
 HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.html"
