@@ -375,8 +375,10 @@ def _publish_backends(api, data):
         best = burn_backend.preferred_backend(avail)
         if best != sel and (burn_backend.is_rs_backend(best) or burn_backend.is_rs_backend(sel)):
             api.selected_backend = best
+    # Send the server OS so a browser on another OS renders this machine's backend list.
     api.emit('backends', {'available': avail,
-                          'current': api.selected_backend, 'probing': False})
+                          'current': api.selected_backend, 'probing': False,
+                          'os': platform.system()})
     gpus = data.get("gpus") or []
     gpu_ev = gpu_pin._gpus_event(gpus)
     api.emit('gpus', gpu_ev)

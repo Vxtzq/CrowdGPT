@@ -1,5 +1,6 @@
 """The dashboard API's device settings: backends, GPU, memory budget."""
 import json
+import platform
 import threading
 from crowdgpt.client.core import storage, training_opts
 from crowdgpt.client.device import gpu_pin, hwprobe, vram_budget, burn_backend, v2_release
@@ -16,8 +17,10 @@ class DeviceSettings:
         probing = cached is None
         probe = hwprobe._HW_PROBE.get("data") or {}
         avail = burn_backend.with_available(cached or {"cpu": True}, probe)
+        # Send the server OS so a browser on another OS renders this machine's backend list.
         self.emit('backends', {'available': avail,
-                               'current': self.selected_backend, 'probing': probing})
+                               'current': self.selected_backend, 'probing': probing,
+                               'os': platform.system()})
         self.emit('vram', {'current': self.vram_gb})
         gpus = hwprobe._BACKEND_CACHE.get("gpus") or []
         gpu_ev = gpu_pin._gpus_event(gpus)
