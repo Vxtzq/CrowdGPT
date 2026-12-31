@@ -77,7 +77,7 @@ def _small_v17_cfg(**overrides):
 class CrowdV17LayoutAndContractTests(unittest.TestCase):
     def test_headers_advertise_v16_v17_and_deltanet_kernel(self):
         hdrs = C.client_headers._hardware_headers()
-        self.assertEqual(hdrs.get("X-Client-Model-Versions"), "v1.6,v1.7")
+        self.assertEqual(hdrs.get("X-Client-Model-Versions"), "v1.6,v1.7,v1.8")
         self.assertIn(hdrs.get("X-Client-DeltaNet-Kernel"), ("fla", "torch"))
 
     def test_v16_task_keeps_sotagpt_dormant(self):

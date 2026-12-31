@@ -125,6 +125,9 @@ def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit, *, wind
                 model.zero_grad(set_to_none=True)
                 raise errors.CohortMemoryAbort("Out of memory during gradient accumulation. Skipping incomplete update.") from e
             retry = True
+            _on_oom = getattr(model, "_on_oom_retry", None)
+            if callable(_on_oom):
+                _on_oom()
             # Checkpointing is the cheapest rung: restore it before giving up GPU
             # residency or lowering the batch size.
             if getattr(model, "_is_crowd_v17", False) and _v17_step_up_checkpointing(model, emit):

@@ -11,22 +11,24 @@ from support.stub_client import _Events, client
 
 
 class ModelAndOptimizerRegistryTests(unittest.TestCase):
-    def test_defaults_advertise_only_v16_and_v17_without_experimental_candidates(self):
+    def test_defaults_advertise_v16_v17_and_v18_canary_candidate(self):
         reg = client.registry
-        self.assertEqual(reg.supported_model_versions(), ("v1.6", "v1.7"))
+        self.assertEqual(reg.supported_model_versions(), ("v1.6", "v1.7", "v1.8"))
         self.assertEqual(reg.resolve_model_spec(None, None).version, "v1.6")
         self.assertEqual(reg.resolve_model_spec("v1.6", {"architecture": "SotaGPT"}).version, "v1.6")
         self.assertEqual(reg.resolve_model_spec("v1.7", {"architecture": "CrowdV17"}).version, "v1.7")
+        self.assertEqual(reg.resolve_model_spec("v1.8", {"architecture": "CrowdV18"}).version, "v1.8")
         self.assertEqual(reg.resolve_optimizer_spec({"modelVersion": "v1.7"}, "any").name, "adamw")
+        self.assertEqual(reg.resolve_optimizer_spec({"modelVersion": "v1.8", "innerOptimizer": "normuon"}, "any").name, "normuon")
 
     def test_unregistered_model_or_inner_optimizer_raises_cleanly(self):
         reg = client.registry
         with self.assertRaises(reg.UnsupportedModelError):
-            reg.resolve_model_spec("v1.8", {"modelVersion": "v1.8", "architecture": "CrowdV18"})
+            reg.resolve_model_spec("v1.9", {"modelVersion": "v1.9", "architecture": "CrowdV19"})
         with self.assertRaises(reg.UnsupportedModelError):
             reg.resolve_model_spec("v1.7", {"modelVersion": "v1.7", "architecture": "UnknownArch"})
         with self.assertRaises(reg.UnsupportedOptimizerError):
-            reg.resolve_optimizer_spec({"modelVersion": "v1.7", "innerOptimizer": "normuon"}, "any")
+            reg.resolve_optimizer_spec({"modelVersion": "v1.7", "innerOptimizer": "unknown_opt"}, "any")
 
     def test_stacked_candidate_can_register_model_optimizer_and_capabilities(self):
         reg = client.registry
@@ -67,13 +69,13 @@ class ModelAndOptimizerRegistryTests(unittest.TestCase):
         finally:
             reg.unregister_model("v1.8-test")
             reg.unregister_optimizer("dummy_opt")
-        self.assertEqual(reg.supported_model_versions(), ("v1.6", "v1.7"))
+        self.assertEqual(reg.supported_model_versions(), ("v1.6", "v1.7", "v1.8"))
 
 
 class ProtocolHeadersAnd426Tests(unittest.TestCase):
     def test_protocol_and_hardware_headers_include_capabilities_and_spk3(self):
         proto = client.client_headers._protocol_headers()
-        self.assertEqual(proto["X-Client-Model-Versions"], "v1.6,v1.7")
+        self.assertEqual(proto["X-Client-Model-Versions"], "v1.6,v1.7,v1.8")
         self.assertIn("X-Client-Capabilities", proto)
         self.assertIn("X-Client-SPK3", proto)
         self.assertIn("X-Client-Engram-Codec", proto)
@@ -262,42 +264,42 @@ class CanaryCacheAndDashTests(unittest.TestCase):
         self.assertIn("canary (v1.7-shadow)", end_items[0]["b"])
 
     def test_v18_registered_family_flows_through_memory_estimate_offload_and_case_registry(self):
-        # Default optimizer registry must remain strictly {"adamw"}.
-        self.assertEqual(set(client.registry._OPTIMIZERS_BY_NAME.keys()), {"adamw"})
+        # Default optimizer registry contains adamw and v1.8's normuon.
+        self.assertEqual(set(client.registry._OPTIMIZERS_BY_NAME.keys()), {"adamw", "normuon"})
         self.assertTrue(client.registry.resolve_optimizer_spec().supports_optim_offload)
 
-        v18_spec = client.registry.ModelSpec(
-            version="v1.8",
-            aliases=("1.8",),
-            architectures=("CrowdV18",),
+        v19_spec = client.registry.ModelSpec(
+            version="v1.9-test",
+            aliases=("1.9-test",),
+            architectures=("CrowdV19Test",),
             is_v17_family=True,
             uses_deltanet_kernel=True,
             default_token_bytes=2,
         )
-        client.registry.register_model(v18_spec)
+        client.registry.register_model(v19_spec)
         try:
             # Case-insensitive replacement must not create duplicate entries in supported_model_versions().
             client.registry.register_model(client.registry.ModelSpec(
-                version="V1.8", aliases=("1.8",), architectures=("CrowdV18",), is_v17_family=True,
+                version="V1.9-TEST", aliases=("1.9-test",), architectures=("CrowdV19Test",), is_v17_family=True,
             ))
-            self.assertEqual(sum(1 for v in client.registry.supported_model_versions() if v.lower() == "v1.8"), 1)
+            self.assertEqual(sum(1 for v in client.registry.supported_model_versions() if v.lower() == "v1.9-test"), 1)
 
-            cfg_v18 = {"modelVersion": "v1.8", "architecture": "CrowdV18", "dim": 1536, "vocabSize": 65536,
+            cfg_v19 = {"modelVersion": "v1.9-test", "architecture": "CrowdV19Test", "dim": 1536, "vocabSize": 65536,
                        "numEntryLayers": 6, "numCoreLayers": 8, "numExitLayers": 6, "numLoops": 2}
-            self.assertTrue(client.memory_estimate._is_v17_cfg(cfg_v18))
-            ms = client.memory_estimate.ModelSpec.from_config(cfg_v18)
+            self.assertTrue(client.memory_estimate._is_v17_cfg(cfg_v19))
+            ms = client.memory_estimate.ModelSpec.from_config(cfg_v19)
             self.assertTrue(ms.is_v17)
             self.assertEqual(ms.n_phys_layers, 20)
 
-            # Stale modelConfig.modelVersion="v1.7" paired with architecture="CrowdV18" still resolves v1.7-family.
-            cfg_stale = dict(cfg_v18, modelVersion="v1.7")
+            # Stale modelConfig.modelVersion="v1.7" paired with architecture="CrowdV19Test" still resolves v1.7-family.
+            cfg_stale = dict(cfg_v19, modelVersion="v1.7")
             self.assertTrue(client.memory_estimate._is_v17_cfg(cfg_stale))
 
-            # offload_plan._model_cfg_for recognizes registered v1.8 models even without _is_crowd_v17=True.
-            fake_model = SimpleNamespace(_is_crowd_v17=False, model_version="v1.8", model_cfg=cfg_v18)
-            self.assertEqual(client.offload_plan._model_cfg_for(fake_model), cfg_v18)
+            # offload_plan._model_cfg_for recognizes registered v1.7-family models even without _is_crowd_v17=True.
+            fake_model = SimpleNamespace(_is_crowd_v17=False, model_version="v1.9-test", model_cfg=cfg_v19)
+            self.assertEqual(client.offload_plan._model_cfg_for(fake_model), cfg_v19)
         finally:
-            client.registry.unregister_model("v1.8")
+            client.registry.unregister_model("v1.9-test")
 
     def test_hf_cache_prune_cleans_legacy_anchor_file(self):
         with tempfile.TemporaryDirectory() as tmp:

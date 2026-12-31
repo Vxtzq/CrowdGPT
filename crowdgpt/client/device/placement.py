@@ -66,9 +66,10 @@ def _plan_placement(device, backend_name, budget_gb, bs=1, sl=config.MAX_SEQ_LEN
 
 def _v17_plan_placement(cfg, device, backend_name, budget_gb, bs=1, sl=4096,
                         u8=False, loss_chunk=1024, act_bytes=None, offload=False):
-    """VRAM placement planner for Crowd-v1.7 (20 physical blocks + 65k tied embedding)."""
+    """VRAM placement planner for Crowd-v1.7/v1.8 (20 physical blocks + 65k tied embedding)."""
     raw_cfg = cfg if isinstance(cfg, dict) else {}
-    spec = memory_estimate.ModelSpec.from_config({**raw_cfg, "architecture": "CrowdV17"})
+    arch = raw_cfg.get("architecture") or "CrowdV17"
+    spec = memory_estimate.ModelSpec.from_config({**raw_cfg, "architecture": arch})
     lc = int(raw_cfg.get("chunkedCeTokens", loss_chunk) or loss_chunk)
     if backend_name == "ROCM":
         lc = min(lc, 512)
@@ -76,8 +77,8 @@ def _v17_plan_placement(cfg, device, backend_name, budget_gb, bs=1, sl=4096,
         return False, 0, min(lc, 256)
     GB = 1024 ** 3
     cd = act_bytes if act_bytes is not None else (2 if device.type in ("cuda", "xpu") else 4)
-    opt_b = 0 if offload else (2 if u8 else 8)
-    extra_res = spec.extra_params * (4 + 4 + opt_b)
+    opt_b = memory_estimate._effective_opt_bytes(spec, u8, offload=offload)
+    extra_res = int(spec.extra_params * (4 + 4 + opt_b)) + memory_estimate._v18_extra_vram_bytes(spec, bs, sl)
 
     def fixed_cost(chunk_tok):
         return (

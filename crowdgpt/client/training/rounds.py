@@ -291,9 +291,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         else:
             ob, oe = adamw._build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr)
         # Capture peak LRs BEFORE UnitCheckpoint.load (which may restore a mid-warmup lr into param_groups)
-        _peak_base_lr = (ob.opts[0].param_groups[0]["lr"]
-                         if getattr(ob, "opts", None) and getattr(ob.opts[0], "param_groups", None)
-                         else cc_lr)
+        _opt0_grp0 = (ob.opts[0].param_groups[0]
+                      if getattr(ob, "opts", None) and getattr(ob.opts[0], "param_groups", None)
+                      else None)
+        _peak_base_lr = (float(_opt0_grp0["lr"]) / max(1e-12, float(_opt0_grp0.get("lr_scale", 1.0)))
+                         if _opt0_grp0 is not None else cc_lr)
         _peak_eng_lr = (float(oe.lr) if hasattr(oe, "lr")
                         else (oe.param_groups[0]["lr"] if getattr(oe, "param_groups", None) else _peak_base_lr))
         if any(isinstance(o, offload_adamw._OffloadAdamW) and not o.pinned for o in (getattr(ob, "opts", ()) or ())):
@@ -337,8 +339,13 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         if _resumed:
             nfg.applied = int(_resumed.get("opt_steps", 0))
 
+        _bc_ctrl = None
+        _bc_probe = None
+
         def _on_step_down(_ladder):
             nonlocal ob, oe, _oom_placement_changed
+            if _bc_probe is not None:
+                _bc_probe.invalidate()
             if not degrade_ladder._oom_rung_changes_placement(_ladder.stage):
                 emit('log', "   reduced loss chunk; keeping optimizer state")
                 return
@@ -468,9 +475,29 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                                **window_ce.fields(accum_count), 'tps': jsonsafe.safe_float(tt / max(elapsed_total, 1)),
                                'global_step': gs, 'round': cr, 'time_left': jsonsafe.safe_float(max(0, rem_time / 60))})
 
+        if (_is_solo_task and int(as_) >= 2
+                and bool((model_cfg or {}).get("batchCtrlMonotonic", False))
+                and (multi_runner is None or not multi_runner.active)):
+            from crowdgpt.client.training import batch_ctrl
+            _bc_hi = max(int(as_), int((model_cfg or {}).get("batchCtrlMaxAccum", max(as_, 16))))
+            _bc_ctrl = batch_ctrl.MonotonicNoiseBatch(
+                tok_micro=mbt, start=int(as_), lo=int(as_), hi=_bc_hi,
+                ema=float((model_cfg or {}).get("batchCtrlEma", 0.8)),
+                warm=int((model_cfg or {}).get("batchCtrlWarm", 5)),
+                mult=float((model_cfg or {}).get("batchCtrlMult", 1.0)),
+                rate=float((model_cfg or {}).get("batchCtrlRate", 1.5)),
+                monotonic=True,
+            )
+            _bc_probe = batch_ctrl.MicroNoiseProbe(model)
+            model._on_oom_retry = _bc_probe.invalidate
+            emit('log', f"[BATCH_CTRL] monotonic noise-scale ramp enabled (start accum={as_}, max={_bc_hi})")
+
         while _outer_continue():
+            ls = 1.0 / max(1, int(as_))
             ob.zero_grad(set_to_none=True); als = 0.0; accum_count = 0
             window_ce = loss_summary.NextTokenCE()
+            if _bc_probe is not None:
+                _bc_probe.reset()
             if multi_runner is not None and multi_runner.active:
                 window_batches = []
                 for mi in range(as_):
@@ -502,12 +529,20 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     with profiler.section("data"): x, y = ds.get_batch(bs, seed=sd, step=micro_step)
                     want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0))
                     with profiler.section("step"): lo, cards = trainstep._train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit, window=window)
+                    if _bc_probe is not None and as_ >= 2:
+                        _bc_probe.after_microbatch(ls)
                     raw_lo, ce = trainstep._step_metrics(model, lo)
                     _record_step(raw_lo, x.numel(), cards, ce)
                     del lo, x, y
                 window.clear()
             if hb.should_stop() or se.is_set() or accum_count == 0: break
             gradients._rescale_partial_grads(model, as_, accum_count)
+            if _bc_ctrl is not None and _bc_probe is not None and accum_count >= 2:
+                _sm_sq, _bg_sq = _bc_probe.parts(accum_count)
+                _next_as = _bc_ctrl.observe(_sm_sq, _bg_sq, accum_count)
+                if _next_as != as_:
+                    emit('log', f"[BATCH_CTRL] monotonic accum ramp {as_} -> {_next_as}")
+                    as_ = _next_as
             with profiler.section("optimizer"):
                 if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
             if multi_runner is not None and multi_runner.active:
@@ -517,6 +552,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                                loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
                                loss_count=round_loss_count, opt_steps=nfg.applied, next_token_ce=task_ce.state())
 
+        model._on_oom_retry = None
         _train_s = time.monotonic() - _train_t0
         timing.phase("train", _train_s, tokens=tt, steps=micro_step)
         # Also when the round ended or the pool timed out mid-task: those tokens were trained at

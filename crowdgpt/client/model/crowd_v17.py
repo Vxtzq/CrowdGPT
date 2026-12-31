@@ -17,7 +17,7 @@ from crowdgpt.client.training import head_projection, saved_act_compress
 log = logging.getLogger("client")
 GB = 1024 ** 3
 
-SUPPORTED_MODEL_VERSIONS = ("v1.6", "v1.7")
+SUPPORTED_MODEL_VERSIONS = ("v1.6", "v1.7", "v1.8")
 
 _HAS_FLA_DELTANET = False
 _FLA_DELTANET_FAILED = False
@@ -987,10 +987,27 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
         return n_eff, True
     try:
         GB = 1024 ** 3
-        d = int(cfg["dim"]); h_mlp = int(cfg.get("mlpHidden", 4352)); vocab = int(cfg["vocabSize"])
-        opt_b = 0 if offload else (2 if u8 else 8)
+        d = int(cfg["dim"]); vocab = int(cfg["vocabSize"])
+        is_v18 = (
+            str(cfg.get("architecture") or "").strip() == "CrowdV18"
+            or str(cfg.get("innerOptimizer") or "").strip().lower() == "normuon"
+        )
+        default_h = 6528 if str(cfg.get("mlpAct") or "").strip().lower() == "relu2" else 4352
+        h_mlp = int(cfg.get("mlpHidden", default_h))
+        if is_v18:
+            core_ws = cfg.get("mlpCoreWidths")
+            if isinstance(core_ws, (list, tuple)) and core_ws:
+                h_mlp = max(h_mlp, max(int(w) for w in core_ws))
+            opt_b = 3.5 if offload else (4.0 if u8 else 5.0)
+            v18_extra_base = (
+                (18 * bs * sl * d * 2 if bool(cfg.get("muddBoundaries", False)) else 0)
+                + (450 * 1024 * 1024 if str(cfg.get("innerOptimizer") or "").strip().lower() == "normuon" else 0)
+            )
+        else:
+            opt_b = 0 if offload else (2 if u8 else 8)
+            v18_extra_base = 0
         total_core = 661_049_233 if (d == 1536 and vocab == 65536) else (
-            vocab * d + n_phys * (d * h_mlp * 3 + d * d * 4) + d * d * 2
+            vocab * d + n_phys * (d * h_mlp * (2 if str(cfg.get("mlpAct") or "").strip().lower() == "relu2" else 3) + d * d * 4) + d * d * 2
         )
 
         if is_mps:
@@ -1031,9 +1048,10 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
             ce_chunk = min(bs * sl, max(32, int(cfg.get("chunkedCeTokens", 1024) or 1024)))
             head_bytes = 2 * ce_chunk * vocab * 4 + vocab * d * attn_cd
             base_bytes = (
-                total_core * (4 + 4 + opt_b)
+                int(total_core * (4 + 4 + opt_b))
                 + n_eff * bs * sl * d * res_cd
                 + head_bytes
+                + v18_extra_base
                 + int(config.ALLOCATOR_RESERVE_GB * GB)
             )
             spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
@@ -1092,9 +1110,10 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
             ce_chunk = min(bs * sl, max(32, int(cfg.get("chunkedCeTokens", 1024) or 1024)))
             head_bytes = 2 * ce_chunk * vocab * attn_cd + vocab * d * attn_cd
             base_bytes = (
-                total_core * (4 + 4 + opt_b)
+                int(total_core * (4 + 4 + opt_b))
                 + n_eff * bs * sl * d * 4  # residual stream stays fp32 in CrowdV17
                 + head_bytes
+                + v18_extra_base
                 + int(config.ALLOCATOR_RESERVE_GB * GB)
             )
             spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
@@ -1124,8 +1143,9 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
         block_bytes = bs * sl * (10 * d + 2 * h_mlp) * cd
         per_eff_block = int(2.5 * block_bytes)
         base_bytes = (
-            total_core * (4 + 4 + opt_b)
+            int(total_core * (4 + 4 + opt_b))
             + n_eff * bs * sl * d * cd
+            + v18_extra_base
             + int(config.ALLOCATOR_RESERVE_GB * GB)
         )
         spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes

@@ -12,7 +12,7 @@ def _is_v17_cfg(model_cfg, model_version=None):
         return False
     arch = str(model_cfg.get("architecture") or "").strip()
     ver = str(model_version or model_cfg.get("modelVersion") or "").strip().lower()
-    if arch == "CrowdV17" or ver in ("v1.7", "1.7"):
+    if arch in ("CrowdV17", "CrowdV18") or ver in ("v1.7", "1.7", "v1.8", "1.8"):
         return True
     try:
         from crowdgpt.client.model import registry
@@ -85,13 +85,17 @@ class ModelSpec:
     engram_size: int
     engram_flat_bytes: int
     default_ce_chunk: int
+    inner_optimizer: str = "adamw"
+    mudd_boundaries: bool = False
 
     @classmethod
     def from_config(cls, model_cfg=None) -> "ModelSpec":
         if _is_v17_cfg(model_cfg):
             dim = int(model_cfg.get("dim", 1536))
             vocab_size = int(model_cfg.get("vocabSize", 65536))
-            mlp_hidden = int(model_cfg.get("mlpHidden", 4352))
+            mlp_act = str(model_cfg.get("mlpAct") or "").strip().lower()
+            default_h = 6528 if mlp_act == "relu2" else 4352
+            mlp_hidden = int(model_cfg.get("mlpHidden", default_h))
             n_entry = int(model_cfg.get("numEntryLayers", 6))
             n_core = int(model_cfg.get("numCoreLayers", 8))
             n_exit = int(model_cfg.get("numExitLayers", 6))
@@ -100,19 +104,29 @@ class ModelSpec:
             raw_eff = model_cfg.get("effectiveLayers")
             n_eff_layers = int(raw_eff) if raw_eff else (n_entry + n_core * n_loops + n_exit)
             head_params = vocab_size * dim * (1 if model_cfg.get("weightTying", True) else 2)
-            per_block_params = dim * mlp_hidden * 3 + dim * dim * 4
+            mlp_mult = 2 if mlp_act == "relu2" else 3
+            all_ws = []
+            for key in ("mlpEntryWidths", "mlpCoreWidths", "mlpExitWidths"):
+                ws = model_cfg.get(key)
+                if isinstance(ws, (list, tuple)) and ws:
+                    all_ws.extend(int(w) for w in ws)
+            act_mlp_hidden = max([mlp_hidden, *all_ws]) if all_ws else mlp_hidden
+            avg_mlp_hidden = (sum(all_ws) // len(all_ws)) if (all_ws and len(all_ws) == n_phys_layers) else mlp_hidden
+            per_block_params = dim * avg_mlp_hidden * mlp_mult + dim * dim * 4
             eng_buckets = max(0, int(model_cfg.get("engramBuckets", 683593) or 0))
             eng_dim = max(0, int(model_cfg.get("engramDim", 512) or 0)) if eng_buckets > 0 else 0
             mtp_params = (dim * dim * 2) if float(model_cfg.get("mtpWeight", 0.2) or 0.0) > 0.0 else 0
-            extra_params = mtp_params + dim * eng_dim
+            extra_params = mtp_params + dim * eng_dim * (2 if bool(model_cfg.get("ctxEngram", False)) else 1)
             dense_params = head_params + n_phys_layers * per_block_params + extra_params
             engram_size = eng_buckets * eng_dim
             default_ce_chunk = max(32, int(model_cfg.get("chunkedCeTokens") or 1024))
+            inner_opt = str(model_cfg.get("innerOptimizer") or "adamw").strip().lower()
+            mudd_b = bool(model_cfg.get("muddBoundaries", False))
             return cls(
                 is_v17=True,
                 dim=dim,
                 vocab_size=vocab_size,
-                mlp_hidden=mlp_hidden,
+                mlp_hidden=act_mlp_hidden,
                 n_phys_layers=n_phys_layers,
                 n_eff_layers=n_eff_layers,
                 head_params=head_params,
@@ -123,6 +137,8 @@ class ModelSpec:
                 engram_size=engram_size,
                 engram_flat_bytes=engram_size * 2,
                 default_ce_chunk=default_ce_chunk,
+                inner_optimizer=inner_opt,
+                mudd_boundaries=mudd_b,
             )
         per_block_params = _bytes_per_block_params()
         head_params = config.VOCAB_SIZE * config.DIM
@@ -145,16 +161,35 @@ class ModelSpec:
         )
 
 
+def _effective_opt_bytes(spec, u8, offload=False):
+    """Per-parameter GPU optimizer state bytes (accounts for GPU-resident FP32 NorMuon moments)."""
+    if getattr(spec, "inner_optimizer", "adamw") == "normuon":
+        # ~83% of dense core params are 2-D trunk matrices with FP32 NorMuon momentum on GPU
+        # (not offloaded by _OffloadAdamW), plus ~17% AdamW params.
+        return 3.5 if offload else (4.0 if u8 else 5.0)
+    return 0 if offload else (2 if u8 else 8)
+
+
+def _v18_extra_vram_bytes(spec, bs, sl):
+    """Extra resident/workspace bytes for v1.8 MUDD boundary snapshots and NorMuon chunked step."""
+    extra = 0
+    if getattr(spec, "mudd_boundaries", False):
+        extra += 18 * bs * sl * spec.dim * 2
+    if getattr(spec, "inner_optimizer", "adamw") == "normuon":
+        extra += 450 * 1024 * 1024
+    return int(extra)
+
+
 def estimate_vram_bytes_for_spec(spec, bs, sl, u8, offload=False):
-    opt_b = 0 if offload else (2 if u8 else 8)
-    param_bytes = spec.dense_params * (4 + 4 + opt_b)
+    opt_b = _effective_opt_bytes(spec, u8, offload=offload)
+    param_bytes = int(spec.dense_params * (4 + 4 + opt_b))
     if spec.is_v17:
         act = spec.n_eff_layers * bs * sl * spec.dim * 4 + bs * sl * (spec.dim * 14 + spec.mlp_hidden * 3) * 4
         loss = min(bs * sl, spec.default_ce_chunk) * spec.vocab_size * 4 * 2
     else:
         act = spec.n_eff_layers * bs * sl * spec.dim * 4 + bs * sl * (spec.dim * 12 + spec.mlp_hidden * 3) * 4
         loss = bs * spec.default_ce_chunk * spec.vocab_size * 4
-    workspace = int(config.ALLOCATOR_RESERVE_GB * 1024 ** 3)
+    workspace = int(config.ALLOCATOR_RESERVE_GB * 1024 ** 3) + _v18_extra_vram_bytes(spec, bs, sl)
     return int(param_bytes + act + loss + workspace)
 
 
