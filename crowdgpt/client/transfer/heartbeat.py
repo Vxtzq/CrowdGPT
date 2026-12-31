@@ -22,6 +22,7 @@ class HeartbeatManager:
         self.stop_training = threading.Event(); self.shutdown = threading.Event()
         self.se = se; self.emit = emit; self.tid = None
         self.rejected = None   # reason text once the coordinator blocks this client; run_single_round_wrapper raises it
+        self.rejected_status = 403
         self._lock = threading.Lock()
         self._closed = False        # set by close(): from then on a refusal can no longer change this round
         self._handed_over = False   # set by commit(): this round's delta file now belongs to the uploader
@@ -37,12 +38,12 @@ class HeartbeatManager:
             self.stop_training.set()
         self.emit("round_note", reason)
         self.emit("log", reason)
-    def _reject(self, reason):
+    def _reject(self, reason, *, status=403):
         """Heartbeat thread: record a refusal, unless the round was already closed (then the next round's
         wait_for_round reports it). A refusal after the hand-over is still recorded. Returns whether it was."""
         with self._lock:
             if self._closed: return False
-            self.rejected = reason; self.stop_training.set(); return True
+            self.rejected = reason; self.rejected_status = int(status); self.stop_training.set(); return True
     def commit(self):
         """Main thread, before handing the delta to the uploader: True (and the file is the uploader's from now on)
         if no refusal was recorded yet, False if one was (the caller discards the delta). This does not stop
@@ -94,7 +95,14 @@ class HeartbeatManager:
                                                  emit=self.emit, se=self.se)
                 if r.status_code == 403:
                     detail = transport._http_detail(r) or "forbidden"
-                    if self._reject(f"coordinator rejected: HTTP 403 — {detail}"): self._log_refusal(detail)
+                    if self._reject(f"coordinator rejected: HTTP 403 — {detail}", status=403): self._log_refusal(detail)
+                    return
+                if r.status_code == 426:
+                    detail = transport._http_detail(r) or "update required"
+                    req_ver = (r.headers.get("X-Required-Model-Version") or "").strip()
+                    if req_ver and req_ver not in detail:
+                        detail = f"{detail} (requires {req_ver})"
+                    if self._reject(f"update required: HTTP 426 — {detail}", status=426): self._log_refusal(detail)
                     return
                 if r.status_code == 200:
                     st = r.json()

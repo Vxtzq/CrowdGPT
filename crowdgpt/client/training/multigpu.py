@@ -3,7 +3,7 @@ import torch
 
 from crowdgpt.client.core import config
 from crowdgpt.client.device import accel, hardware, vram_budget, offload_plan
-from crowdgpt.client.model import transformer, crowd_v17, kernel_select
+from crowdgpt.client.model import transformer, crowd_v17, kernel_select, registry
 from crowdgpt.client.training import degrade_ladder, trainstep
 
 
@@ -103,14 +103,31 @@ class _MultiGpuMicrobatchRunner:
                 vram_budget.install_hard_vram_cap(dev, config.SAFETY_MARGIN_GB)
                 accel._clear_accel_cache(dev)
                 with vram_budget._card_budget(dev):
+                    _p_ver = getattr(primary, "model_version", None)
+                    _p_ver = _p_ver if isinstance(_p_ver, str) else None
+                    _p_cfg = getattr(primary, "model_cfg", None)
+                    _p_cfg = _p_cfg if isinstance(_p_cfg, dict) else None
+                    spec = registry.resolve_model_spec(
+                        model_version=_p_ver,
+                        model_cfg=_p_cfg or (
+                            {"modelVersion": "v1.7"} if getattr(primary, "_is_crowd_v17", False) else None
+                        ),
+                    )
                     if bn in ("CUDA", "ROCM") and act_bytes_override in (2, 4):
                         autocast = (True, torch.bfloat16) if act_bytes_override == 2 else (False, None)
-                        shape = (crowd_v17._v17_attn_shape(getattr(primary, "model_cfg", None))
-                                 if getattr(primary, "_is_crowd_v17", False) else None)
+                        has_custom_attn = isinstance(_p_cfg, dict) and all(k in _p_cfg for k in ("nHeads", "nKvHeads", "headDim"))
+                        shape = (crowd_v17._v17_attn_shape(_p_cfg)
+                                 if (getattr(primary, "_is_crowd_v17", False) or spec.is_v17_family or has_custom_attn) else None)
                         kernel_select._select_attention(dev, sl, autocast, emit, shape=shape)
-                    if getattr(primary, "_is_crowd_v17", False):
+                    if spec.build_replica is not None:
+                        rep = spec.build_replica(
+                            bn, dev, primary, bs=bs, sl=sl,
+                            u8_override=u8_override, act_bytes_override=act_bytes_override,
+                            force_head_cpu=force_head_cpu, allow_bf16_saved_acts=allow_bf16_saved_acts,
+                        )
+                    elif getattr(primary, "_is_crowd_v17", False) or spec.is_v17_family:
                         rep = crowd_v17.CrowdV17(
-                            bn, dev, model_cfg=getattr(primary, "model_cfg", None),
+                            bn, dev, model_cfg=_p_cfg,
                             gpu_layers=None, bs=bs, sl=sl,
                             u8_override=u8_override, act_bytes_override=act_bytes_override,
                             force_head_cpu=force_head_cpu, optim_offload=True,
@@ -123,6 +140,8 @@ class _MultiGpuMicrobatchRunner:
                             u8_override=u8_override, act_bytes_override=act_bytes_override,
                             force_head_cpu=force_head_cpu, optim_offload=True,
                         )
+                    if not isinstance(getattr(rep, "model_version", None), str):
+                        rep.model_version = spec.version
                 # Replicas never build a GPU or host-RAM optimizer: optim_offload=True above avoids
                 # reserving phantom GPU optimizer VRAM during placement, while clearing the flag
                 # afterwards keeps DegradeLadder host-RAM delta checks accurate.

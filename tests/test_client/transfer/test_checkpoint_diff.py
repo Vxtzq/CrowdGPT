@@ -96,12 +96,22 @@ class CheckpointDiffTests(unittest.TestCase):
         client.hf_cache.prune_hf_cache()
         self.assertTrue(self.base.is_file())
         self.assertTrue(self.dest.is_file())
+        # One newer revision (e.g. a canary track) keeps both the canonical target AND its patch anchor warm.
         latest = w._weight_blob_path("model", "c"*64, 1, "other")
         latest.write_bytes(b"z")
         os.utime(latest, (2_000_000_000, 2_000_000_000))
         client.hf_cache.prune_hf_cache()
+        self.assertTrue(self.base.is_file())
+        self.assertTrue(self.dest.is_file())
+        # A second newer revision pushes dest past MAX_CACHED_REVISIONS=2, pruning both dest and its anchor.
+        newest = w._weight_blob_path("model", "d"*64, 1, "newer")
+        newest.write_bytes(b"w")
+        os.utime(newest, (2_100_000_000, 2_100_000_000))
+        client.hf_cache.prune_hf_cache()
         self.assertFalse(self.base.exists())
         self.assertFalse(self.dest.exists())
+        self.assertTrue(latest.is_file())
+        self.assertTrue(newest.is_file())
 
     def test_prefetch_and_foreground_share_verified_target(self):
         w.prefetch_latest_hf_weights(repo_id=REPO)

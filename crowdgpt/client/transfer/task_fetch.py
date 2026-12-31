@@ -44,6 +44,9 @@ def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
                 raise errors.CoordinatorRejected(f"coordinator rejected: HTTP 403{' — ' + detail if detail else ''}", status=403)
             if r.status_code == 426:
                 detail = transport._http_detail(r)
+                req_ver = (r.headers.get("X-Required-Model-Version") or "").strip()
+                if req_ver and req_ver not in (detail or ""):
+                    detail = f"{detail} (requires {req_ver})" if detail else f"requires modelVersion {req_ver}"
                 emit('log', f"⬆️ update required by the coordinator: {detail or 'install a newer client'}")
                 raise errors.CoordinatorRejected(f"update required: HTTP 426{' — ' + detail if detail else ''}", status=426)
             if r.headers.get("X-Status") == "wait":
@@ -71,6 +74,9 @@ def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
                         if heartbeat._sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb):
                             return None
                         continue
+                    _ctrack = (r.headers.get("X-Canary-Track") or "").strip()
+                    if _ctrack and not md.get("canary") and not md.get("canaryTrackId"):
+                        md["canary"] = {"trackId": _ctrack}
                     _report_kernel(md, headers, emit)
                     return md
                 raw = r.content
@@ -78,6 +84,9 @@ def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
                     ml = struct.unpack('<I', raw[:4])[0]
                     if len(raw) >= 4 + ml:
                         md = json.loads(raw[4:4 + ml].decode())
+                        _ctrack = (r.headers.get("X-Canary-Track") or "").strip()
+                        if _ctrack and not md.get("canary") and not md.get("canaryTrackId"):
+                            md["canary"] = {"trackId": _ctrack}
                         _report_kernel(md, headers, emit)
                         return md
                 raise RuntimeError("Invalid task metadata response")
@@ -150,7 +159,11 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
                 emit('login_error', {'code': 'forbidden'})
                 raise errors.CoordinatorRejected(f"coordinator rejected: HTTP 403{' — ' + detail if detail else ''}", status=403)
             if r.status_code == 426:
-                detail = transport._http_detail(r); r.close(); emit('overlay_hide', {})
+                detail = transport._http_detail(r)
+                req_ver = (r.headers.get("X-Required-Model-Version") or "").strip()
+                if req_ver and req_ver not in (detail or ""):
+                    detail = f"{detail} (requires {req_ver})" if detail else f"requires modelVersion {req_ver}"
+                r.close(); emit('overlay_hide', {})
                 emit('log', f"⬆️ update required by the coordinator: {detail or 'update the client'}")
                 raise errors.CoordinatorRejected(f"update required: HTTP 426{' — ' + detail if detail else ''}", status=426)
             if r.status_code != 200:
@@ -209,6 +222,9 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
                 if heartbeat._sleep_unless_stopped(se, 5, hb=hb): return None, None
                 continue
             md = json.loads(bytes(buf[4:4 + ml]).decode()); wb = memoryview(buf)[4 + ml:]
+            _ctrack = (r.headers.get("X-Canary-Track") or "").strip()
+            if _ctrack and not md.get("canary") and not md.get("canaryTrackId"):
+                md["canary"] = {"trackId": _ctrack}
             emit('log', f"/fl/task inline: metadata OK, weights={len(wb):,} bytes")
             expected = _inline_weight_sizes(md)[2]
             if len(wb) < expected:

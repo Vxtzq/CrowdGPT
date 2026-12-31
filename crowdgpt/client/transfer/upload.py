@@ -146,18 +146,24 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
                 emit("log", f"❌ Round lost — client update required (HTTP 426): {detail or 'update the client'}")
             else:
                 emit("log", f"❌ Round lost — submit failed (HTTP {code}): {detail}")
+        canary_tid = (j.get("canaryTrackId") if r is not None and r.status_code == 200 and isinstance(j, dict) else None) or (meta or {}).get("canaryTrackId")
+        _end_extra = {"canaryTrackId": canary_tid} if canary_tid else {}
         if r is not None and r.status_code == 200:
             emit("task_end", {"taskId": meta.get("taskId"), "result": "submitted" if accepted else "not_counted",
-                              "detail": "" if accepted else j.get("reason", "duplicate")})
+                              "detail": "" if accepted else j.get("reason", "duplicate"), **_end_extra})
         else:
             emit("task_end", {"taskId": meta.get("taskId"), "result": "lost",
-                              "detail": f"HTTP {r.status_code}: {transport._http_detail(r)}" if r is not None else "no response"})
+                              "detail": f"HTTP {r.status_code}: {transport._http_detail(r)}" if r is not None else "no response", **_end_extra})
     except errors.UploadUnconfirmed as e:
         emit("log", f"⚠️ Upload not confirmed: {e}. It may still have counted.")
-        emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "not_counted", "detail": str(e)[:160]})
+        _ct = (meta or {}).get("canaryTrackId")
+        emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "not_counted", "detail": str(e)[:160],
+                          **({"canaryTrackId": _ct} if _ct else {})})
     except Exception as e:
         emit("log", f"Upload failed: {e}")
-        emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "lost", "detail": str(e)[:160]})
+        _ct = (meta or {}).get("canaryTrackId")
+        emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "lost", "detail": str(e)[:160],
+                          **({"canaryTrackId": _ct} if _ct else {})})
     finally:
         try: os.unlink(delta_path)
         except OSError: pass

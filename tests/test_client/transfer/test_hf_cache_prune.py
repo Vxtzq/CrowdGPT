@@ -23,7 +23,8 @@ class PruneHfCacheToctouTests(unittest.TestCase):
             blobs.mkdir(parents=True)
             vanished = _make_blob(blobs, "model__aaa__10.safetensors", 10, 100.0)
             old_blob = _make_blob(blobs, "model__bbb__10.safetensors", 10, 200.0)
-            new_blob = _make_blob(blobs, "model__ccc__10.safetensors", 10, 300.0)
+            mid_blob = _make_blob(blobs, "model__ccc__10.safetensors", 10, 300.0)
+            new_blob = _make_blob(blobs, "model__ddd__10.safetensors", 10, 400.0)
             stale_part = ckpt / "stale.part"
             stale_part.write_bytes(b"partial")
             os.utime(stale_part, (1.0, 1.0))
@@ -42,7 +43,8 @@ class PruneHfCacheToctouTests(unittest.TestCase):
                  mock.patch.object(Path, "stat", racing_stat):
                 client.hf_cache.prune_hf_cache(log_fn=logs.append)
 
-            self.assertFalse(old_blob.exists(), "older revision should still be pruned")
+            self.assertFalse(old_blob.exists(), "revision beyond MAX_CACHED_REVISIONS=2 should be pruned")
+            self.assertTrue(mid_blob.exists(), "second newest revision should be kept (canonical + canary)")
             self.assertTrue(new_blob.exists(), "newest revision should be kept")
             self.assertFalse(stale_part.exists(), "stale .part cleanup must still run")
 

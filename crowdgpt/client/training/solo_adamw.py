@@ -258,12 +258,14 @@ def _compute_step_gap(meta, global_step):
     return None
 
 
-def _meta_expiry_reason(meta, *, model_version: str, global_step, now_ts: float, cfg: dict):
+def _meta_expiry_reason(meta, *, model_version: str, global_step, now_ts: float, cfg: dict, track_id: str = ""):
     """Return a non-None reset reason if saved metadata is invalid or expired."""
     if not isinstance(meta, dict) or meta.get("schema") != SCHEMA or not meta.get("token"):
         return "reset_corrupt"
     if str(meta.get("model_version") or "") != str(model_version or ""):
         return "reset_model"
+    if str(meta.get("track_id") or "") != str(track_id or ""):
+        return "reset_track"
     gap = _compute_step_gap(meta, global_step)
     if gap is not None and gap < 0:
         return "reset_rollback"
@@ -302,6 +304,7 @@ def maybe_restore(
     resumed_unit: bool = False,
     global_step=None,
     model_version: str = "",
+    track_id: str = "",
     warmup_steps: int = 0,
     expected_opt_steps=None,
     emit=None,
@@ -335,7 +338,7 @@ def maybe_restore(
         # Paired cross-check tasks always cold-start; prune any already-expired solo state.
         if meta is not None:
             expired = _meta_expiry_reason(
-                meta, model_version=model_version, global_step=global_step, now_ts=now, cfg=cfg
+                meta, model_version=model_version, global_step=global_step, now_ts=now, cfg=cfg, track_id=track_id
             )
             if expired is not None or not state_path.exists():
                 clear()
@@ -350,7 +353,9 @@ def maybe_restore(
             clear()
         return {"warm": False, "skip_warmup": False, "status": "fresh", "tasks": 0, "step_gap": None}
 
-    reason = _meta_expiry_reason(meta, model_version=model_version, global_step=global_step, now_ts=now, cfg=cfg)
+    reason = _meta_expiry_reason(
+        meta, model_version=model_version, global_step=global_step, now_ts=now, cfg=cfg, track_id=track_id
+    )
     if reason is not None:
         clear()
         return {"warm": False, "skip_warmup": False, "status": reason, "tasks": 0, "step_gap": gap}
@@ -412,6 +417,7 @@ def maybe_save(
     model=None,
     global_step=None,
     model_version: str = "",
+    track_id: str = "",
     opt_steps: int = 0,
     prev_tasks: int = 0,
     emit=None,
@@ -459,6 +465,7 @@ def maybe_save(
             "schema": SCHEMA,
             "token": token,
             "model_version": str(model_version or ""),
+            "track_id": str(track_id or ""),
             "global_step": step_now,
             "saved_at": now,
             "layout": _layout_json(ob),

@@ -79,12 +79,43 @@ def _parse_task_meta(md, emit):
     return tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim
 
 
+def extract_canary_info(md=None, rs=None):
+    """Extract normalized canary metadata ``{trackId, label, routeReason}`` or ``None`` for canonical."""
+    md = md if isinstance(md, dict) else {}
+    rs = rs if isinstance(rs, dict) else {}
+    c = md.get("canary")
+    track_id = ""
+    label = ""
+    route_reason = ""
+    if isinstance(c, dict):
+        track_id = str(c.get("trackId") or "").strip()
+        label = str(c.get("label") or "").strip()
+        route_reason = str(c.get("routeReason") or "").strip()
+    if not track_id:
+        track_id = str(md.get("canaryTrackId") or "").strip()
+    if not track_id and rs.get("canary"):
+        track_id = str(rs.get("canaryTrackId") or "").strip()
+        if not route_reason:
+            route_reason = str(rs.get("canaryRouteReason") or "").strip()
+    if not track_id:
+        return None
+    return {
+        "trackId": track_id,
+        "label": label or track_id,
+        "routeReason": route_reason,
+    }
+
+
 def _task_event(md, tid, steps, rnd):
     """What the overview shows about a task, from its metadata. peerGpus comes only from
     coordinators that send it (the GPU names of the other pool members)."""
     sc = md.get("shardConfig") or {}
     dc = md.get("datasetConfig") or {}
     peers = sc.get("peerGpus")
-    return {"taskId": tid, "pool": sc.get("shardId"), "chunk": dc.get("chunkIdx"), "steps": steps, "round": rnd,
-            "epoch": dc.get("epoch"), "poolSize": sc.get("total"),
-            "peers": [str(p)[:64] for p in peers][:8] if isinstance(peers, list) else None}
+    ev = {"taskId": tid, "pool": sc.get("shardId"), "chunk": dc.get("chunkIdx"), "steps": steps, "round": rnd,
+          "epoch": dc.get("epoch"), "poolSize": sc.get("total"),
+          "peers": [str(p)[:64] for p in peers][:8] if isinstance(peers, list) else None}
+    cinfo = extract_canary_info(md)
+    if cinfo is not None:
+        ev["canaryTrackId"] = cinfo["trackId"]
+    return ev

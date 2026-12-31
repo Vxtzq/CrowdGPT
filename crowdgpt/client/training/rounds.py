@@ -4,10 +4,10 @@ import torch
 
 from crowdgpt.client.core import launcher, phase_timing, profiler, errors, storage, device_id, config, jsonsafe, throughput, envvars
 from crowdgpt.client.transfer import (
-    dataset, heartbeat, round_wait, task_fetch, delta_codec, dense_delta, sparse_delta, delta_encode, upload, hf_cache, weights, transport,
+    client_headers, dataset, heartbeat, round_wait, task_fetch, delta_codec, dense_delta, sparse_delta, delta_encode, upload, hf_cache, weights, transport,
 )
 from crowdgpt.client.device import device_state, memory_probe, accel, hardware, optim_capability, batch_sizing, placement, offload_plan
-from crowdgpt.client.model import tokenizer, crowd_v17
+from crowdgpt.client.model import tokenizer, crowd_v17, registry
 from crowdgpt.client.training import (
     degrade_ladder, trainstep, model_build, multigpu, offload_adamw, adamw, solo_adamw, unit_checkpoint, gradients,
     projection, guard, heap, learning_rate, task_meta, round_autocast, loss_summary, r9700,
@@ -25,8 +25,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     if device_id.DEVICE_ID: h["X-Client-Device"] = device_id.DEVICE_ID
     h["X-Client-Version"] = launcher.CLIENT_VERSION   # the server version-gates /fl/submit too
     h["X-Client-Engram-Codec"] = delta_codec.ENGRAM_CODEC_CAPABILITY
-    h["X-Client-Model-Versions"] = ",".join(crowd_v17.SUPPORTED_MODEL_VERSIONS)
-    h["X-Client-DeltaNet-Kernel"] = crowd_v17._detect_deltanet_kernel()
+    h.update(client_headers._protocol_headers())
     emit('status', 'waiting'); rs = round_wait.wait_for_round(srv, h, se, emit, stop_after=stop_after)
     if not rs:
         timing.finish(ok=False, error="no_round")
@@ -51,13 +50,33 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         cc_lr, cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=emit)
         cc_warmup, cc_warmup_from_srv = learning_rate._parse_target_warmup_steps(md, emit=emit)
         if not tid: return
+        # Defensive round-match check (e.g. canary lease ended between /fl/round_status and /fl/task).
+        _md_round = md.get("currentRound")
+        if _md_round is not None:
+            try:
+                if int(_md_round) != int(cr):
+                    emit('log', f"Task {tid} belongs to round {_md_round} (expected {cr}); releasing to resync.")
+                    transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
+                    return
+            except (TypeError, ValueError):
+                pass
+        canary_info = task_meta.extract_canary_info(md, rs)
+        canary_track_id = canary_info["trackId"] if canary_info else ""
+        if canary_info:
+            emit('log', f"[CANARY] track={canary_track_id} round={cr} model={md.get('modelVersion') or 'unknown'}"
+                        + (f" reason={canary_info['routeReason']}" if canary_info.get("routeReason") else ""))
+        try:
+            model_spec = registry.resolve_model_spec(md.get("modelVersion"), md.get("modelConfig"))
+            opt_spec = registry.resolve_optimizer_spec(md.get("modelConfig"), cc_optim)
+        except (registry.UnsupportedModelError, registry.UnsupportedOptimizerError) as exc:
+            raise errors.CohortAbort(str(exc)) from exc
         if tid == upload._inflight_task_id and upload._upload_active():
             emit('log', f"⏳ Task {tid} is the one whose delta is still uploading; waiting for it to land before taking new work.")
             upload._wait_for_upload(se)
             return
         # Older coordinators can reissue a task after a lost release. Reject it
         # before fetching the same weights again, using the normal release path.
-        if (cohort_mode and crowd_v17._FLA_DELTANET_FAILED and crowd_v17._is_v17_model_cfg(md.get("modelConfig"))
+        if (cohort_mode and crowd_v17._FLA_DELTANET_FAILED and model_spec.uses_deltanet_kernel
                 and (md.get("crossCheck") or {}).get("targetDeltaNetKernel") == "fla"):
             raise errors.CohortKernelAbort(f"Task {tid} still requires FLA after a kernel failure. Requesting a Torch task.")
         hb.tid = tid; iw = ie = None
@@ -81,7 +100,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         need_engram = bool(config.ENGRAM_ACTIVE and task_fetch._expected_weight_params(md)[1] > 0)
         if config.USE_HF_WEIGHTS:
             wcfg = md.get("weights") or {}
-            v17_task = crowd_v17._is_v17_model_cfg(md.get("modelConfig")) or crowd_v17._is_v17_model_cfg(md)
+            v17_task = bool(model_spec.hf_no_stream_fallback)
             if wcfg.get("source") == "huggingface":
                 try:
                     emit('log', "Checking weights on Hugging Face..."); iw, ie = weights.fetch_weights_from_hf(md, se, emit)
@@ -96,14 +115,14 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                         transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
                         detail = str(e).split("https://", 1)[0].split("http://", 1)[0][:180]
                         raise RuntimeError(
-                            f"v1.7 Hugging Face weights failed ({type(e).__name__}: {detail}). "
+                            f"{model_spec.version} Hugging Face weights failed ({type(e).__name__}: {detail}). "
                             "Skipping coordinator download for this task."
                         ) from None
                     emit('log', f"Hugging Face weight download failed: {e}"); emit('log', "Falling back to coordinator weight stream..."); iw = ie = None
                 else:
                     hf_cache.prune_hf_cache(log_fn=lambda m: emit('log', m))
             elif v17_task:
-                emit("log", "[CrowdV17] Task has no Hugging Face weights. Coordinator stream required.")
+                emit("log", f"[{model_spec.version}] Task has no Hugging Face weights. Coordinator stream required.")
         if iw is None or (need_engram and ie is None):
             emit('log', "Downloading weights from coordinator...")
             md, wb = task_fetch.fetch_task(srv, h, "bf16", se, emit, hb=hb)
@@ -111,8 +130,28 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = task_meta._parse_task_meta(md, emit)
             cc_lr, cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=emit)
             cc_warmup, cc_warmup_from_srv = learning_rate._parse_target_warmup_steps(md, emit=emit)
-            hb.tid = tid
             if not tid: emit('log', "Coordinator task metadata missing taskId."); return
+            _md_round = md.get("currentRound")
+            if _md_round is not None:
+                try:
+                    if int(_md_round) != int(cr):
+                        emit('log', f"Task {tid} belongs to round {_md_round} (expected {cr}); releasing to resync.")
+                        transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
+                        return
+                except (TypeError, ValueError):
+                    pass
+            if tid == upload._inflight_task_id and upload._upload_active():
+                emit('log', f"⏳ Task {tid} is the one whose delta is still uploading; waiting for it to land before taking new work.")
+                upload._wait_for_upload(se)
+                return
+            hb.tid = tid
+            canary_info = task_meta.extract_canary_info(md, rs)
+            canary_track_id = canary_info["trackId"] if canary_info else ""
+            try:
+                model_spec = registry.resolve_model_spec(md.get("modelVersion"), md.get("modelConfig"))
+                opt_spec = registry.resolve_optimizer_spec(md.get("modelConfig"), cc_optim)
+            except (registry.UnsupportedModelError, registry.UnsupportedOptimizerError) as exc:
+                raise errors.CohortAbort(str(exc)) from exc
             optim_mode = task_meta._cohort_optimizer(cc_optim, emit)
             ua, ad, _autocast_ok = round_autocast.resolve(device_state.train_backend, cohort_mode, cc_autocast, emit)
             if not _autocast_ok:
@@ -135,25 +174,22 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         emit('task', task_meta._task_event(md, tid, cc_steps, cr))
         emit('status', 'preparing'); emit('log', "Preparing model...")
         model_cfg = md.get("modelConfig") or None
-        is_v17 = crowd_v17._is_v17_model_cfg(model_cfg)
-        tokenizer._ACTIVE_PREVIEW_VERSION = "v1.7" if is_v17 else "v1.6"
-        if is_v17:
+        is_v17 = bool(model_spec.is_v17_family)
+        tokenizer._ACTIVE_PREVIEW_VERSION = model_spec.preview_tokenizer_version
+        if model_spec.preview_tokenizer_version == "v1.7":
             tokenizer.start_v17_tokenizer_loader()
-        cc_dn_kernel = ((md.get("crossCheck") or {}).get("targetDeltaNetKernel") if cohort_mode else "auto") if is_v17 else None
-        if is_v17 and cohort_mode and cc_dn_kernel == "fla" and (not ua or not crowd_v17._v17_fla_compatible_for_device(device_state.train_device)):
+        cc_dn_kernel = ((md.get("crossCheck") or {}).get("targetDeltaNetKernel") if cohort_mode else "auto") if model_spec.uses_deltanet_kernel else None
+        if model_spec.uses_deltanet_kernel and cohort_mode and cc_dn_kernel == "fla" and (not ua or not crowd_v17._v17_fla_compatible_for_device(device_state.train_device)):
             if ua:
                 crowd_v17._FLA_DELTANET_FAILED = True
             raise errors.CohortKernelAbort("server assigned 'fla' DeltaNet kernel, but fla is unavailable on this device/dtype; rejoining next round as 'torch'.")
         _beta_step = projection._emb_shared_beta(md.get("createdAt"), override=(model_cfg or {}).get("embShared"))
-        dc = md.get("datasetConfig", {}); sc = md.get("shardConfig", {}); slot = sc.get("slot", 0)
-        if cohort_mode: slot = int(cc_seed or 0)   # same for every pool member (identical shard), different for every pool
-        ds = dataset.StreamingShardDataset(dc.get("repoId", config.DATASET_REPO_ID), dc.get("chunkIdx", 0), dc.get("subChunkSize", 10 * 1024 * 1024), dc.get("tokensPerSample", sl + 1), slot, at, cohort_mode=cohort_mode,
-                                   steps=cc_steps or 0, bs=cc_bs or 0,
-                                   token_bytes=int(dc.get("tokenBytes", 2 if is_v17 else 4) or (2 if is_v17 else 4)))   # the pool's targets, not a local bs: every member must size the slice alike
-        if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} ({ds.n:,} windows for {cc_steps} steps x bs {cc_bs}, none repeated until all are read; same slice and order for all members)")
-
-        _bs_est = (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg)
-                   if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode))
+        _bs_est = (
+            model_spec.recommend_batch_size(sl, force_mode=optim_mode, model_cfg=model_cfg)
+            if model_spec.recommend_batch_size is not None
+            else (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg)
+                  if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode))
+        )
         batch_sizing._BS_STATE["declared"] = int(_bs_est)
         if is_v17:
             batch_sizing._BS_STATE["declared_v17"] = int(_bs_est)
@@ -167,7 +203,20 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             emit('log', f"[COHORT] Local layout: bs={cc_bs} accum={cc_accum} micro-steps={cc_steps}")
         bs = int(cc_bs) if (cohort_mode and cc_bs and int(cc_bs) > 0) else _bs_est
 
-        offload = offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit, model_cfg=model_cfg)
+        dc = md.get("datasetConfig", {}); sc = md.get("shardConfig", {}); slot = sc.get("slot", 0)
+        if cohort_mode: slot = int(cc_seed or 0)   # same for every pool member (identical shard), different for every pool
+        _ds_bs = int(cc_bs) if (cohort_mode and cc_bs and int(cc_bs) > 0) else int(bs)
+        _def_tb = int(model_spec.default_token_bytes)
+        ds = dataset.StreamingShardDataset(dc.get("repoId", config.DATASET_REPO_ID), dc.get("chunkIdx", 0), dc.get("subChunkSize", 10 * 1024 * 1024), dc.get("tokensPerSample", sl + 1), slot, at, cohort_mode=cohort_mode,
+                                   steps=cc_steps or 0, bs=_ds_bs,
+                                   token_bytes=int(dc.get("tokenBytes", _def_tb) or _def_tb))   # the pool's targets, not a local bs: every member must size the slice alike
+        if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} ({ds.n:,} windows for {cc_steps} steps x bs {_ds_bs}, none repeated until all are read; same slice and order for all members)")
+
+        offload = (
+            offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit, model_cfg=model_cfg)
+            if opt_spec.supports_optim_offload
+            else False
+        )
 
         std_predegrade = False
         predegrade = False
@@ -175,8 +224,12 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             std_predegrade = placement._cohort_predegrade(cc_bs, _bs_est)
             predegrade = std_predegrade
             if predegrade and offload:
-                _bs_est_offload = (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg, offload=True)
-                                   if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode, offload=True))
+                _bs_est_offload = (
+                    model_spec.recommend_batch_size(sl, force_mode=optim_mode, model_cfg=model_cfg, offload=True)
+                    if model_spec.recommend_batch_size is not None
+                    else (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg, offload=True)
+                          if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode, offload=True))
+                )
                 predegrade = placement._cohort_predegrade(cc_bs, _bs_est_offload)
                 if predegrade:
                     emit('log', f"[COHORT] target bs={cc_bs} exceeds local estimate (bs={_bs_est_offload} with offload); pre-degrading the head placement")
@@ -189,7 +242,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                                                          predegrade, offload, cohort_mode, cc_bs, autocast=(ua, ad),
                                                          model_cfg=model_cfg, deltanet_kernel=cc_dn_kernel,
                                                          allow_bf16_saved_acts=_allow_bf16_saved_acts,
-                                                         fallback_predegrade=std_predegrade)
+                                                         fallback_predegrade=std_predegrade,
+                                                         model_version=md.get("modelVersion"))
         if model is None: return
         if repacked and (bs != cc_bs or getattr(model, "paradigm_obj", None) is not None):
             raise errors.CohortAbort("The model could not preserve the selected cohort batch layout.")
@@ -231,14 +285,18 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         _force_lr = bool(cohort_mode and cc_lr_from_srv)
         if _force_lr and (os.environ.get("CROWDGPT_CLIENT_LR") or os.environ.get("CROWDGPT_CLIENT_ENGRAM_LR")):
             emit('log', f"[COHORT] honoring server targetLr={cc_lr:g} (ignoring local CROWDGPT_CLIENT_*LR override)")
-        ls = 1.0 / as_; ob, oe = adamw._build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr)
+        ls = 1.0 / as_
+        if opt_spec.build_optimizers is not None:
+            ob, oe = opt_spec.build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr, model_cfg=model_cfg)
+        else:
+            ob, oe = adamw._build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr)
         # Capture peak LRs BEFORE UnitCheckpoint.load (which may restore a mid-warmup lr into param_groups)
         _peak_base_lr = (ob.opts[0].param_groups[0]["lr"]
                          if getattr(ob, "opts", None) and getattr(ob.opts[0], "param_groups", None)
                          else cc_lr)
         _peak_eng_lr = (float(oe.lr) if hasattr(oe, "lr")
                         else (oe.param_groups[0]["lr"] if getattr(oe, "param_groups", None) else _peak_base_lr))
-        if any(isinstance(o, offload_adamw._OffloadAdamW) and not o.pinned for o in ob.opts):
+        if any(isinstance(o, offload_adamw._OffloadAdamW) and not o.pinned for o in (getattr(ob, "opts", ()) or ())):
             emit('log', "[OFFLOAD] page-locked RAM unavailable; using plain RAM (slower optimizer step)")
         # A checkpoint's micro-step cursor is only meaningful with its original layout.
         resume_id = f"{tid}-bs{cc_bs}-accum{cc_accum}" if repacked else tid
@@ -253,16 +311,21 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             emit('log', f"♻️ Resumed unit {tid} at step {micro_step} from {uck.path.name}")
         _is_solo_task = solo_adamw.is_solo_task(md, cohort_mode)
         _expected_opt_steps = max(1, math.ceil(int(cc_steps) / max(1, int(as_)))) if (cohort_mode and cc_steps) else None
-        _solo_adamw_info = solo_adamw.maybe_restore(
-            ob,
-            model=model,
-            is_solo=_is_solo_task,
-            resumed_unit=bool(_resumed),
-            global_step=gs,
-            model_version=str(md.get("modelVersion") or ""),
-            warmup_steps=cc_warmup,
-            expected_opt_steps=_expected_opt_steps,
-            emit=emit,
+        _solo_adamw_info = (
+            solo_adamw.maybe_restore(
+                ob,
+                model=model,
+                is_solo=_is_solo_task,
+                resumed_unit=bool(_resumed),
+                global_step=gs,
+                model_version=str(md.get("modelVersion") or ""),
+                track_id=canary_track_id,
+                warmup_steps=cc_warmup,
+                expected_opt_steps=_expected_opt_steps,
+                emit=emit,
+            )
+            if opt_spec.supports_solo_persist
+            else {"warm": False, "skip_warmup": False, "status": "unsupported", "tasks": 0, "step_gap": None}
         )
         _oom_placement_changed = False
 
@@ -289,7 +352,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             sparse_delta._sparse_reset_feedback()
             # Preserve optim_mode and targetLr: flipping back to native/1e-4 mid-round would
             # submit a delta trained with wrong hyperparameters, silently failing cross-check
-            ob, oe = adamw._build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr); emit('log', "   rebuilt optimizers for new placement")
+            if opt_spec.build_optimizers is not None:
+                ob, oe = opt_spec.build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr, model_cfg=model_cfg)
+            else:
+                ob, oe = adamw._build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr)
+            emit('log', "   rebuilt optimizers for new placement")
 
         ladder = degrade_ladder.DegradeLadder(model, on_step_down=_on_step_down, allow_cpu_fallback=not cohort_mode)
         if (len(storage._MULTI_GPU_INDICES) >= 2 and getattr(model, "paradigm_obj", None) is None
@@ -313,8 +380,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             solo_adamw.clear()
             if tid:
                 transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
-        reported_optim = ("adamw32" if getattr(model, "_r9700_fp32_moments", False) is True
-                          else optim_capability._predict_optim(device_state.train_backend, force_mode=optim_mode))
+        reported_optim = (
+            opt_spec.name if opt_spec.build_optimizers is not None
+            else ("adamw32" if getattr(model, "_r9700_fp32_moments", False) is True
+                  else optim_capability._predict_optim(device_state.train_backend, force_mode=optim_mode))
+        )
         emit('log', f"Backend: {device_state.train_backend} | autocast: {ua} | bs={bs} | accum={as_} | lr={_peak_base_lr:g} | warmup={getattr(nfg, 'warmup_steps', cc_warmup)} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if config.ENGRAM_ACTIVE else 'off'} | optim={reported_optim}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
         cs_ = time.time(); _train_t0 = time.monotonic(); _train_tt0 = tt; target_micro_steps = 100
         task_ce = loss_summary.NextTokenCE((_resumed or {}).get("next_token_ce"))
@@ -491,12 +561,13 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         for _o in (ob, oe):
             try: _o.zero_grad(set_to_none=True)
             except Exception: pass
-        if _is_solo_task and nfg.applied > 0 and not _oom_placement_changed:
+        if _is_solo_task and opt_spec.supports_solo_persist and nfg.applied > 0 and not _oom_placement_changed:
             solo_adamw.maybe_save(
                 ob,
                 model=model,
                 global_step=gs,
                 model_version=str(md.get("modelVersion") or ""),
+                track_id=canary_track_id,
                 opt_steps=int(nfg.applied),
                 prev_tasks=int(_solo_adamw_info.get("tasks", 0)),
                 emit=emit,
@@ -509,7 +580,10 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         for _p in model.parameters(): _p.grad = None
         accel._clear_accel_cache(device_state.train_device); heap._trim_heap()
 
+        _ticket_id = (md.get("ticket") or {}).get("ticketId") if isinstance(md.get("ticket"), dict) else None
         submit_extra = {
+            **({"ticketId": _ticket_id} if _ticket_id else {}),
+            **({"canaryTrackId": canary_track_id} if canary_track_id else {}),
             **({"controlCodec": md["crossCheck"]["controlCodec"]}
                if (md.get("crossCheck") or {}).get("controlCodec") else {}),
             "paradigm": envvars._paradigm_name() or "backprop",
@@ -535,6 +609,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             "is_solo": _is_solo_task,
             "global_step": gs,
             "model_version": str(md.get("modelVersion") or ""),
+            "track_id": canary_track_id,
             "opt_steps": int(nfg.applied),
             "warmup_steps": int(cc_warmup or 0),
             "target_lr": float(_peak_base_lr),
@@ -597,4 +672,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         # Another round error is named in the message and stays chained as __context__.
         if rejected is not None and not se.is_set():
             if exc_type is None or issubclass(exc_type, KeyboardInterrupt) or (issubclass(exc_type, Exception) and not issubclass(exc_type, (errors.AuthRejected, errors.CoordinatorRejected))):
-                raise errors.CoordinatorRejected(rejected + (f" (the round had also failed: {exc_text})" if exc_text else ""), status=403)
+                raise errors.CoordinatorRejected(
+                    rejected + (f" (the round had also failed: {exc_text})" if exc_text else ""),
+                    status=int(getattr(hb, "rejected_status", 403)),
+                )

@@ -1,5 +1,5 @@
 """Pruning old weight revisions and stale partial files."""
-import logging, shutil, time
+import json, logging, os, shutil, time
 from pathlib import Path
 
 from crowdgpt.client.core import launcher, storage
@@ -8,7 +8,52 @@ from crowdgpt.client.transfer import download, upload
 log = logging.getLogger("client")
 
 
-MAX_CACHED_REVISIONS = 1; MAX_HF_CACHE_GB = 6.0; STALE_PART_AGE_SEC = 60 * 60; STALE_BAK_AGE_SEC = 24 * 60 * 60
+MAX_CACHED_REVISIONS = 2; MAX_HF_CACHE_GB = 8.0; STALE_PART_AGE_SEC = 60 * 60; STALE_BAK_AGE_SEC = 24 * 60 * 60
+
+
+def _write_text_atomic(path: Path, text: str, *, encoding: str = "utf-8") -> None:
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
+    try:
+        tmp.write_text(text, encoding=encoding)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _load_role_anchors(blobs: Path, role: str) -> dict:
+    """Return ``{target_filename: anchor_filename}`` for ``role`` (with legacy ``.anchor`` fallback)."""
+    anchors = {}
+    multi = blobs / f"{role}.anchors.json"
+    if multi.is_file():
+        try:
+            raw = json.loads(multi.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if isinstance(k, str) and isinstance(v, str) and k and v:
+                        anchors[k] = v
+        except (OSError, ValueError):
+            pass
+        return anchors
+    legacy = blobs / f"{role}.anchor"
+    if legacy.is_file():
+        try:
+            target, anchor = legacy.read_text(encoding="ascii").splitlines()
+            if target and anchor:
+                anchors[target] = anchor
+        except (OSError, ValueError):
+            pass
+    return anchors
+
+
+def record_role_anchor(blobs: Path, role: str, target_name: str, anchor_name: str) -> None:
+    """Persist ``target_name -> anchor_name`` atomically so concurrent tracks do not overwrite each other's anchor."""
+    anchors = _load_role_anchors(blobs, role)
+    anchors[str(target_name)] = str(anchor_name)
+    _write_text_atomic(blobs / f"{role}.anchors.json", json.dumps(anchors, sort_keys=True), encoding="utf-8")
+    _write_text_atomic(blobs / f"{role}.anchor", f"{target_name}\n{anchor_name}", encoding="ascii")
 
 def _dir_size_bytes(path: Path) -> int:
     total = 0
@@ -53,16 +98,33 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
                         st = _safe_stat(p)
                         if st is not None: dated.append((st.st_mtime, st.st_size, p))
                     dated.sort(key=lambda item: item[0], reverse=True)
-                    # Several intermediate commits can share one full anchor.
-                    # Retain it only while its target is current, subject to the same size cap.
-                    try:
-                        target, anchor = (blobs / (role + ".anchor")).read_text(encoding="ascii").splitlines()
-                    except (OSError, ValueError):
-                        target = anchor = None
+                    # Several intermediate commits (and separate tracks such as canonical + canary)
+                    # can each rely on a full anchor. Retain every anchor whose target stays within
+                    # the newest MAX_CACHED_REVISIONS window, subject to the overall size cap.
+                    anchors = _load_role_anchors(blobs, role)
+                    kept_targets = {f.name for _, _, f in dated[:MAX_CACHED_REVISIONS]}
+                    protected_anchors = {anchors[t] for t in kept_targets if t in anchors}
                     for _, sz, f in dated[MAX_CACHED_REVISIONS:]:
-                        if dated and dated[0][2].name == target and f.name == anchor: continue
+                        if f.name in protected_anchors: continue
                         try: f.unlink(); _log(f"[cache] pruned old {role} weights ({sz/1024**2:.0f} MB)")
                         except Exception: pass
+                    if anchors:
+                        pruned_map = {t: a for t, a in anchors.items() if t in kept_targets}
+                        if pruned_map != anchors:
+                            if pruned_map:
+                                _write_text_atomic(blobs / f"{role}.anchors.json", json.dumps(pruned_map, sort_keys=True), encoding="utf-8")
+                                newest_t = next((f.name for _, _, f in dated[:MAX_CACHED_REVISIONS] if f.name in pruned_map), None)
+                                if newest_t:
+                                    _write_text_atomic(blobs / f"{role}.anchor", f"{newest_t}\n{pruned_map[newest_t]}", encoding="ascii")
+                            else:
+                                try:
+                                    (blobs / f"{role}.anchors.json").unlink(missing_ok=True)
+                                except OSError:
+                                    pass
+                                try:
+                                    (blobs / f"{role}.anchor").unlink(missing_ok=True)
+                                except OSError:
+                                    pass
                 files = []
                 for f in blobs.glob("*.safetensors"):
                     st = _safe_stat(f)

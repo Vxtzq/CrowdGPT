@@ -5,9 +5,20 @@ import torch
 from crowdgpt.client.core import launcher, device_id, config, throughput, envvars
 from crowdgpt.client.transfer import delta_codec, spk3
 from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, optim_capability, batch_sizing
-from crowdgpt.client.model import compiling, crowd_v17
+from crowdgpt.client.model import compiling, crowd_v17, registry
 
 _LAST_AUTOCAST = None   # "bf16"/"fp32" as last reported to the coordinator, once a backend is set up
+
+
+def _protocol_headers():
+    """Protocol/capability headers shared between /fl/round_status and /fl/task."""
+    return {
+        "X-Client-SPK3": spk3.TAG if delta_codec.SPARSE_CONTAINER == "sk2" and not os.getenv("CROWDGPT_DELTA_CODEC") else "",
+        "X-Client-Engram-Codec": delta_codec.ENGRAM_CODEC_CAPABILITY,
+        "X-Client-Model-Versions": ",".join(registry.supported_model_versions()),
+        "X-Client-Capabilities": ",".join(registry.client_capabilities()),
+        "X-Client-DeltaNet-Kernel": crowd_v17._detect_deltanet_kernel(),
+    }
 
 
 def _hardware_headers(force_mode=None):
@@ -69,9 +80,8 @@ def _hardware_headers(force_mode=None):
         # Tells the coordinator whether this client runs compiled blocks or eager fallback
         # (DirectML / unsupported torch / compile failure) so strict matchmaking groups like peers.
         "X-Client-Compiled": "1" if compiling._predict_compiled() else "0",
-        # Dormant Crowd-v1.7 readiness: ignored on v1.6 servers; lets v1.7 servers verify
-        # client support and pair fla-core vs pure-PyTorch DeltaNet cohorts cleanly.
-        "X-Client-Model-Versions": ",".join(crowd_v17.SUPPORTED_MODEL_VERSIONS),
+        "X-Client-Model-Versions": ",".join(registry.supported_model_versions()),
+        "X-Client-Capabilities": ",".join(registry.client_capabilities()),
         "X-Client-DeltaNet-Kernel": crowd_v17._detect_deltanet_kernel(),
         "X-Client-Batch-Size-V17": str(bs_v17),
         "X-Client-Batch-Size-Declared-V17": str(int(batch_sizing._BS_STATE.get("declared_v17") or bs_v17)),

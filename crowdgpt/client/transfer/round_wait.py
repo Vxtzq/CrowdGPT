@@ -41,6 +41,14 @@ def wait_for_round(srv, h, se, emit, stop_after=None):
                 detail = transport._http_detail(r); hide()
                 emit('log', f"⛔ coordinator refused the round status request (403): {detail or 'forbidden'}")
                 raise errors.CoordinatorRejected(f"coordinator rejected: HTTP 403{' — ' + detail if detail else ''}", status=403)
+            elif r.status_code == 426:
+                detail = transport._http_detail(r)
+                req_ver = (r.headers.get("X-Required-Model-Version") or "").strip()
+                if req_ver and req_ver not in (detail or ""):
+                    detail = f"{detail} (requires {req_ver})" if detail else f"requires modelVersion {req_ver}"
+                hide()
+                emit('log', f"⬆️ update required by the coordinator: {detail or 'install a newer client'}")
+                raise errors.CoordinatorRejected(f"update required: HTTP 426{' — ' + detail if detail else ''}", status=426)
             else:
                 now = time.time()
                 detail = transport._http_detail(r)
