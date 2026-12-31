@@ -24,9 +24,9 @@ file; the symbol name next to each link is what to search for if they have moved
 |---|---|---|
 | Volunteer client | Runs on a volunteer's machine: trains the shared model on a slice of data for a round and sends back a weight delta. | `client.py`, `crowdgpt/client/` |
 | Coordinator | Hands out tasks, cross-checks and merges the deltas, publishes the new weights. | `server.crowdgpt.net`. Its code is not in this repository. |
-| Hugging Face | Stores the base weights (`Vxtzq/Crowd-v1.6`) and the pre-tokenised training shards (`Vxtzq/CrowdGPT`). | External. Names in [crowdgpt/client/core/config.py](../crowdgpt/client/core/config.py#L5) |
+| Hugging Face | Stores the base weights and the pre-tokenised training shards. Each task names both repositories. Today they are `CrowdGPT/Crowd-v1.7` and `CrowdGPT/CrowdGPT-v2-600B`. | External. The task's `weights.repo` and `datasetConfig.repoId`. The names in [crowdgpt/client/core/config.py](../crowdgpt/client/core/config.py) are only fallbacks and still name the v1.6 repositories. |
 | Release channel | The signed manifest and the client files that installed clients update from. | `docs/version.txt`, `docs/version.txt.sig`, this repository's `release` branch, which holds signed releases only (work happens on `main`, the development branch) |
-| Evaluator | Measures a model's loss on held-out text, for publishing and for the coordinator's accept-or-roll-back gate. | `crowdgpt/ng/`, `crowdgpt/hivemind/`, `scripts/hivemind_eval_service.py` |
+| Evaluator | Measures a model's loss on held-out text, for publishing and for the coordinator's accept-or-roll-back gate. The gate is off unless the coordinator sets `CROWDGPT_LOSS_CHECK_MODE`. The evaluator and its set `eval/ng-eval-v1` only work with the v1.6 model (Qwen3 tokens, 2048 per window), so they cannot score Crowd-v1.7 yet. | `crowdgpt/ng/`, `crowdgpt/hivemind/`, `scripts/hivemind_eval_service.py` |
 | Installer and containers | Put a working client on a machine. | `installer.py`, `install.sh`, `install.bat`, `docker/` |
 | Public site | Landing page and network status. | `docs/` (GitHub Pages), `data/` |
 
@@ -61,13 +61,13 @@ flowchart TD
     subgraph COORD["Coordinator (not in this repository)"]
         S1["Receive deltas"] --> S2["Cross-check pool members<br/>against each other"]
         S2 --> S3["Merge into a candidate model"]
-        S3 --> S4{"Held-out loss gate<br/>(optional)"}
+        S3 --> S4{"Held-out loss gate<br/>(optional, off by default)"}
         S4 -- accepted --> S5["Publish new base weights<br/>and the round's records"]
         S4 -- rejected --> S6["Roll the round back"]
     end
 
     subgraph EVAL["Evaluator"]
-        E1["Evaluation set pinned by hash<br/>eval/ng-eval-v1"] --> E2["Held-out loss with interval<br/>crowdgpt/ng/eval.py"]
+        E1["Evaluation set pinned by hash<br/>eval/ng-eval-v1 (v1.6 only)"] --> E2["Held-out loss with interval<br/>crowdgpt/ng/eval.py"]
     end
 
     subgraph PUB["Public"]
@@ -158,6 +158,7 @@ arrives through the signed release channel.
   and every other file is pinned by hash in the signed manifest.
 - **A volunteer's delta** is not trusted by the coordinator on its own: members of a pool train
   the same task with the same seed and are compared with each other, and a round can be measured
-  on held-out data before it is accepted.
+  on held-out data before it is accepted when the coordinator turns that gate on.
 - **A published loss** is reproducible by anyone: the evaluation set is pinned by hash and
-  `scripts/reproduce_eval.py` recomputes the number from a fresh clone.
+  `scripts/reproduce_eval.py` recomputes the number from a fresh clone. This holds for the v1.6
+  model only. This repository has no pinned set for Crowd-v1.7 yet.

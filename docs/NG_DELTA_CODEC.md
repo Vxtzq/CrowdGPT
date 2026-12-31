@@ -1,19 +1,26 @@
 # Opt-in 1-bit delta codec (NGD1 / NGD2)
 
-`CROWDGPT_DELTA_CODEC=ngd1` (default `off`) makes the client upload a framed 1-bit
-container instead of the usual gzip-compressed bf16 delta. It is opt-in because it only
-works against a coordinator that ships the matching decoder: `load_delta_from_disk` in
-the current server reads the dense bf16 stream and has no `deltaCodec` branch, so an
-`ngd1` upload is unreadable there. Leave the flag unset unless you are running a server
-that decodes it.
+`CROWDGPT_DELTA_CODEC=ngd1` makes the client upload a framed 1-bit container instead of
+the base delta the round would otherwise use. Today that is the sparse SK2 container,
+because the coordinator asks for `sparse` in every task (`crossCheck.targetDeltaCodec`).
+With the local setting `off` it is the gzip-compressed dense bf16 delta. It is opt-in
+because it only works against a coordinator that reads it: `load_delta_from_disk` in the
+current server reads the dense bf16 stream and has no `ngd1` branch, so an `ngd1` upload
+is unreadable there. Leave the flag unset unless you are running a server that decodes it.
 
 ## When it is used
 
-The round loop picks the codec just before writing the delta:
+`encode` in `crowdgpt/client/transfer/delta_encode.py` picks the codec just before writing
+the delta:
 
 ```python
-_codec = "ngd1" if (DELTA_CODEC == "ngd1" and not has_engram) else "off"
+_codec = ("sparse" if _sparse_cfg is not None
+          else ("ngd1" if (_codec_want == "ngd1" and not has_engram) else "off"))
 ```
+
+`_codec_want` is the local `CROWDGPT_DELTA_CODEC` when it is set, otherwise the
+coordinator's choice (`_effective_codec` in `delta_codec.py`). The NGD1 file is written by
+`_write_delta_file_ngd1` in `crowdgpt/client/transfer/ngd1.py`.
 
 - A delta with engram tail rows always uses the dense path; the container has no engram
   section.
@@ -46,7 +53,7 @@ the final block of a frame is zero-padded to 1024 for the bit stream, and dividi
 
 Synthetic fixture, not a captured production delta: 4,000,000 float32 values drawn as
 `np.random.default_rng(7).standard_normal(4_000_000) * 0.01`, encoded with
-`client._ngd1_compress`.
+`_ngd1_compress` in `crowdgpt/client/transfer/ngd1.py`.
 
 | measure | value |
 |---|---|
@@ -56,7 +63,8 @@ Synthetic fixture, not a captured production delta: 4,000,000 float32 values dra
 | bytes per value | 0.12646 |
 | mean absolute error | 0.004827 |
 | mean absolute value | 0.007979 |
-| projected for 657,787,392 base params | 83.2 MB |
+| projected for 657,787,392 base params (v1.6) | 83.2 MB |
+| projected for 661,049,233 base params (Crowd-v1.7) | 83.6 MB |
 
 The projection is arithmetic from the measured bytes-per-value, not a captured delta.
 Reconstruction keeps one sign and one block scale per 1024 values, so this is a bandwidth
@@ -75,8 +83,10 @@ the layout above:
 
 ## Caveats
 
-- No server decoder is vendored in this repository. The flag exists so the client side can
-  be tested and shipped ahead of the coordinator change.
+- No server decoder is vendored in this repository. The server repository has one
+  (`iter_frames` in `src/crowdgpt_server/orchestrator/compression.py`), but nothing in the
+  coordinator calls it yet. The flag exists so the client side can be tested and shipped
+  ahead of the coordinator change.
 - The direct-upload path still sends `Content-Encoding: gzip` for every delta, including
   an `NGD2` body that is not gzip. A proxy that honours that header cannot read the body;
   the coordinator has to select the reader from the metadata `deltaCodec` field.

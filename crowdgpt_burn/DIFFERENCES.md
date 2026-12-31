@@ -12,10 +12,13 @@ This file lists where it differs:
 
 Names in `code` are client.py's.
 
+It was written for the Crowd-v1.6 task, which crowdgpt-burn still runs with `--v16`. Crowd-v1.7 is
+now its default, and what differs on that path is in [V17_CHECK.md](V17_CHECK.md).
+
 ## By design
 
-- **fp32 only.** There is no bf16 autocast and no AdamW8bit.
-  - A pool task that asks for bf16 (`targetAutocast`) is skipped.
+- **Precision.** Burn computes in bf16 by default on CUDA and Metal, and in fp32 on Vulkan and CPUs (`CROWDGPT_BURN_DTYPE=bf16|fp32` overrides it). There is no AdamW8bit.
+  - A pool task that asks for bf16 (`targetAutocast`) is skipped on a device that computes in fp32.
   - One that asks for AdamW8bit stops training, as `CohortAbort` does on a backend without it.
 - **Pool tasks only.** A task without complete `crossCheck` targets is skipped.
   - client.py trains such a task in its non-cohort mode, but the server discards a delta from outside a pool.
@@ -29,15 +32,15 @@ Names in `code` are client.py's.
 
   In crowdgpt-burn running out of GPU memory is a panic, and a panic during training stops training (exit code 6), as it would come back every round. So `oomDownscales` is always 0.
 - **Batch size.** It is always the pool's `targetBatchSize`. With a `targetBatchSize` of 0 (the server's per-client mode), training stops.
-- **Backend.** `X-Client-Backend` is `BURN-` and Burn's runtime: `BURN-VULKAN` or `BURN-CPU`. client.py's names are PyTorch's runtimes (`CUDA`, `ROCM`, `MPS`, ...). The coordinator pools only clients with the same backend, so crowdgpt-burn trains alongside other crowdgpt-burn clients on the same runtime.
-- **Version.** `X-Client-Version` is 4.24, the client.py release whose protocol crowdgpt-burn speaks.
+- **Backend.** `X-Client-Backend` is `BURN-` and Burn's runtime: `BURN-CUDA`, `BURN-ROCM`, `BURN-VULKAN`, `BURN-METAL` or `BURN-CPU`. client.py's names are PyTorch's runtimes (`CUDA`, `ROCM`, `MPS`, ...). The coordinator pools only clients with the same backend, so crowdgpt-burn trains alongside other crowdgpt-burn clients on the same runtime.
+- **Version.** `X-Client-Version` is 4.24 on a v1.6 task and 4.56 on a v1.7 task, the client.py releases whose protocol crowdgpt-burn speaks.
 - **GPU memory** is measured through Vulkan, the API Burn trains through: the device-local heap, and what `VK_EXT_memory_budget` leaves this process of it. client.py asks CUDA or ROCm. The margins and the share of RAM an integrated GPU may take are client.py's, and so is `--vram-gb`, which only lowers the figure.
 - **GPU name.** `X-Client-Gpu-Name` is the adapter's name from wgpu, which can differ from torch's. `X-Client-Compute-Cap` is empty, as client.py sends it off CUDA.
 - **Own state.** The saved session (`auth_token.json`), the install's id (`device_id.json`) and the measured speed (`throughput.json`) are crowdgpt-burn's own, in `checkpoints/crowdgpt-burn/`. To the coordinator it is another device, and the two clients' speeds don't mix.
 - **Delta files** go to `checkpoints/crowdgpt-burn/` too. client.py deletes the `delta-*.gz` files in `checkpoints/` that are older than an hour, even one crowdgpt-burn is still uploading. crowdgpt-burn removes its own the same way.
 - **Signing in.** `crowdgpt-burn login` and `crowdgpt-burn register` are commands, not client.py's `--login` and `--register` options; like them they save the session and ask for a password that isn't given. `crowdgpt-burn run` takes `--user` with `--password` (or `CROWDGPT_PASSWORD`), `--token` (or `CROWDGPT_TOKEN`), the saved session, or `--anon`. It never asks for a password.
 - **Between rounds** the wait doubles after each failed round, from 10 s to 5 min, as client.html's loop does. `client.py --headless` always waits 10 s.
-- **Stopping.** At the first Ctrl+C or SIGTERM every wait and download ends; some of client.py's retries sleep through it. As in client.py, an upload gets 15 s more. The dashboard's s, which stops and starts training, ends them the same way.
+- **Stopping.** At the first Ctrl+C or SIGTERM every wait and download ends; some of client.py's retries sleep through it. As in client.py, an upload gets 15 s more. The dashboard's s key, which stops and starts training, ends them the same way.
 - **Upload timeouts.** Every upload request may wait 900 s for the server. client.py waits 60 s for `/fl/submit/init`, 300 s for a chunk, 600 s for a direct upload and 900 s for `/fl/submit/finalize`.
 - **State folder.** `checkpoints` is the folder where the installer puts client.py:
   - `~/.local/share/crowdgpt` on Linux;
@@ -53,11 +56,13 @@ Names in `code` are client.py's.
   - When it closes after a refusal or a task this client can't train, the reason is printed again. client.py prints a fixed message per exit code.
   - The terminal's raw mode makes Ctrl+C a key, which does what the signal does. q counts as the first Ctrl+C: another quits at once. In client.py two more Ctrl+C are needed after q.
 - **No `torch.compile`.** client.py compiles the blocks by default (`X-Client-Compiled`). This only changes rounding.
+- **Apple GPUs.** client.py trains on MPS. crowdgpt-burn enables Burn's Metal runtime alongside Vulkan, so on macOS it trains on Metal, in bf16 by default (`CROWDGPT_BURN_DTYPE=fp32` to force fp32; master weights and AdamW moments stay fp32), and budgets the unified memory as `0.75 * RAM - 1 GB` (override with `CROWDGPT_UMA_VRAM_SHARE`, as in client.py).
+- **AMD GPUs.** `--device rocm` runs Burn's HIP runtime (`BURN-ROCM`) and requires the system ROCm/HIP libraries; it is built alongside the other backends and chosen from the GUI when an AMD card is detected.
 
 ## Same math, other last bits
 
 - **Attention.** Its backward is written by hand, as FlashAttention's is: it recomputes the attention weights a block of query positions at a time (`--attn-chunk`) rather than keeping them, as torch's fused attention does. Its sums run in another order.
-- **Loss on the CPU.** On the real weights, torch's fp32 `log_softmax` over 151,669 entries is off by about 7e-5. crowdgpt-burn's value agrees with a 64-bit cross-entropy.
+- **Loss on the CPU.** On the real weights, torch's fp32 `log_softmax` over v1.6's 151,669 entries is off by about 7e-5. crowdgpt-burn's value agrees with a 64-bit cross-entropy.
 - **SPK2 ties.** When values tie in |value| at a chunk's top-m cut, crowdgpt-burn keeps the lowest offsets. numpy's `argpartition` picks a different way depending on the CPU (with AVX2 or without).
 - **Engram rows.** Row masses are summed the way ATen's 8-lane CPU kernel sums them. A torch build with AVX-512 (16 lanes), or a GPU engram, can differ in the last bit, and so pick other rows at the cut.
 - **Reported losses.** The loss of a micro-step is the fp32 mean over its tokens. client.py instead multiplies the fp32 `loss / accum` back up in Python floats. `loss`, `lastLoss` and `lossStd` can therefore differ in their last bits. The server only checks that `loss` lies in [1, 20].
@@ -79,8 +84,6 @@ Names in `code` are client.py's.
   - Coordinators: `CROWDGPT_ORCHESTRATORS`, further coordinators to move on to when one can't be reached. crowdgpt-burn already moves on, but knows only `--server`.
   - Mid-task checkpoints: `CROWDGPT_UNIT_CHECKPOINT_EVERY` (`UnitCheckpoint`), off by default.
 - **Several GPUs:** `--gpu` workers and `CROWDGPT_GPUS`.
-- **Apple GPUs.** client.py trains on MPS. crowdgpt-burn enables Burn's Metal runtime alongside Vulkan, so on macOS it trains on Metal, in bf16 by default (`CROWDGPT_BURN_DTYPE=fp32` to force fp32; master weights and AdamW moments stay fp32), and budgets the unified memory as `0.75 * RAM - 1 GB` (override with `CROWDGPT_UMA_VRAM_SHARE`, as in client.py).
-- **AMD GPUs.** `--device rocm` runs Burn's HIP runtime (`BURN-ROCM`) and requires the system ROCm/HIP libraries; it is built alongside the other backends and chosen from the GUI when an AMD card is detected.
 - **Other modes of client.py:** `--dry-run`, `--doctor` and `--debug`.
 - **The log file** `logs/client.log` and its options (`CROWDGPT_LOG_FILE`, `CROWDGPT_LOG_LEVEL`, `CROWDGPT_LOG_MAX_BYTES`, `CROWDGPT_LOG_BACKUPS`).
 - **Weight cache housekeeping:**

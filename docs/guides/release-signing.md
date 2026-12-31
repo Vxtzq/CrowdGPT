@@ -102,9 +102,9 @@ signing mistake cannot make a client write outside its folder.
 Clients from before the `file` lines read them as keys they do not know, and ignore them. The same
 goes for the `crowdgpt-rs` lines in clients from before them.
 
-Code: `_signed_path` at [L220](../../client.py#L220) and `_signed_files_on_disk` at
-[L229](../../client.py#L229) in client.py; `_parse_manifest` at
-[L250](../../client.py#L250).
+Code: `_signed_path` at [L116](../../client.py#L116) and `_signed_files_on_disk` at
+[L125](../../client.py#L125) in client.py; `_parse_manifest` at
+[L149](../../client.py#L149).
 
 ## 1. Bump `CLIENT_VERSION`
 
@@ -159,10 +159,10 @@ The script does not import the client. It runs the part of `client.py` that hold
 check, the path rules, the folder scan and the manifest parser (`_client_manifest_code`), so the
 files it lists and the paths it accepts are found exactly as a client finds them.
 
-Code: `cmd_release` in [scripts/sign_release.py](../../scripts/sign_release.py#L156),
-`_release_files` at [L65](../../scripts/sign_release.py#L65),
-`_client_manifest_code` at [L56](../../scripts/sign_release.py#L56), `ROOTS` and `FILES` at
-[L32](../../scripts/sign_release.py#L32).
+Code: `cmd_release` in [scripts/sign_release.py](../../scripts/sign_release.py#L206),
+`_release_files` at [L76](../../scripts/sign_release.py#L76),
+`_client_manifest_code` at [L67](../../scripts/sign_release.py#L67), `ROOTS` and `FILES` at
+[L38](../../scripts/sign_release.py#L38).
 
 ## 3. Verify
 
@@ -195,7 +195,7 @@ a release. It also runs before publishing release images
 (`.github/workflows/xpu-cuda-cpu-images.yml`, `.github/workflows/rocm-images.yml`). It needs git,
 which a checkout in CI has.
 
-Code: `cmd_verify` in [scripts/sign_release.py](../../scripts/sign_release.py#L193).
+Code: `cmd_verify` in [scripts/sign_release.py](../../scripts/sign_release.py#L251).
 
 ## 4. Commit on `main`, push `main` and `release` together
 
@@ -206,7 +206,7 @@ The repository has two long-lived branches:
 | `main` | The development branch. A checkout is normally a development build ([dev-mode.md](dev-mode.md)): the signed files change before the next release is signed. Every pull request targets it. | Pull requests, the maintainer's included, and the release commit. |
 | `release` | Releases only. Every commit on it is a signed release: its `docs/version.txt` and `.sig` match its files, and `scripts/sign_release.py verify` passes on it. Clients, `install.sh`, `install.bat` and the release images use it; a checkout of it is in the state `release`. | Nothing but a release commit of `main`, by fast-forward. |
 
-`release` must exist before installers that clone it are on `main`: it was created at 4.26 and has not moved since (4.27 to 4.36 were signed on `main` only); it fast-forwards to the release that ships this change ([CD-085](../for-agents/decision-records/CD-085-merge-and-release-together.md)). A fresh install from it before the next release is a 4.36 client reading `main`, which migrates at the next release.
+`release` was created at 4.26 and stayed there while 4.27 to 4.36 were signed on `main` only. It fast-forwarded to 4.37, the release that brought this layout ([CD-085](../for-agents/decision-records/CD-085-merge-and-release-together.md)), and every release since has been pushed to both branches.
 
 A release is prepared on `main`, once it holds everything the release should contain:
 
@@ -240,24 +240,15 @@ its package then comes from `release`. So it updates as long as `main`'s manifes
 files (a pull request that touches only other files, the package included, does not close the window).
 There is no need to freeze `main`; hold off changes to `client.py`, `client.html` and `docs/version.txt*`
 for a while after a release, to give old clients time. That window is the accepted migration path, and the
-first release with this layout is made as above for that reason. An old client that updates reads
+first release with this layout, 4.37, was made as above for that reason. An old client that updates reads
 `release` from then on. One that misses the window stays on its version until a later release, or until it
 is reinstalled (the installers clone `release`).
 
-**The first release with this layout is made together with its merge** ([CD-085](../for-agents/decision-records/CD-085-merge-and-release-together.md)).
-Clients up to 4.36 also download `crowd_dash.py` and the four `mx250_*.py` modules from the root of
-`main` the first time they need them, and this layout moves them into the package. Between the merge
-and the release those downloads fail: no overview data, and low-VRAM mode (NVIDIA cards with about 2 GB)
-cannot start, so those cards cannot train. Merge, sign and push the release in one sitting. Two more
-things wait on that push:
-
-- The changelog workflow verifies the last signed commit with `scripts/sign_release.py`. Until the
-  release is pushed, that commit is the old layout's (which has `tools/sign_release.py`), so the
-  workflow fails.
-- Rebuild the standalone installer binaries from the merged `installer.py`
-  (`python3 scripts/build_installer.py`) and replace the assets on the GitHub release. The binaries
-  published before this change download `main.zip`, which becomes a development build that never
-  updates as soon as `main` moves past the release. The new ones download `release.zip`.
+**The first release with this layout, 4.37, was made together with its merge**
+([CD-085](../for-agents/decision-records/CD-085-merge-and-release-together.md)). Clients up to 4.36
+also downloaded `crowd_dash.py` and the four `mx250_*.py` modules from the root of `main`, and this
+layout moved them into the package, so merging, signing and pushing had to happen in one sitting.
+The decision record lists what else waited on that push.
 
 Reinstalling over an install whose `client.py` or `client.html` the client has updated in place stops with "Local changes detected" (those updates count as local changes): if you edited nothing, run `git -C <dir> stash` (or `git -C <dir> checkout -- .`) and rerun the installer, or delete the folder and install again. A checkout the installer is run from that sits on `main` is a development build: the installer warns, stays on `main`, and tells you to `git checkout release` to follow the releases. The exception is an old install: a clean checkout on `main` whose commit `release` contains (`git merge-base --is-ancestor HEAD origin/release`; unreleased commits are not in `release`, so a checkout with work not yet released stays on `main`; a clean checkout at or behind the latest release commit, a developer's included, is switched too, and `git checkout main` takes it back) counts as the installer's own, so rerunning the installer from inside it switches it to `release`.
 
@@ -276,9 +267,9 @@ It then replaces the two files (keeping `.bak` copies) and leaves the manifest i
 next to them as `crowdgpt/release-pending.txt` with its signature: the handoff to the new
 `client.py`. Details: steps 2 to 7 of [autoupdate.md](autoupdate.md).
 
-Code: `_fetch_remote_version` in [client.py](../../client.py#L298),
-`_download_new_client` at [L382](../../client.py#L382),
-`_apply_update` at [L410](../../client.py#L410).
+Code: `_fetch_remote_version` in [client.py](../../client.py#L199),
+`_download_new_client` at [L289](../../client.py#L289),
+`_apply_update` at [L317](../../client.py#L317).
 
 ## 6. Every start: release, update to finish, or development build
 
@@ -293,8 +284,8 @@ Before importing anything of its own, `client.py` decides from the disk alone, w
 A manifest on disk counts only if its signature verifies under the keys in `client.py`.
 
 Code: `_must_fetch` and `_release_matches` near `_ensure_package` in
-[client.py](../../client.py#L814); `_signed_manifest` at [L447](../../client.py#L447) and
-`_local_release` at [L463](../../client.py#L463).
+[client.py](../../client.py#L814); `_signed_manifest` at [L434](../../client.py#L434) and
+`_local_release` at [L450](../../client.py#L450).
 
 ## 7. Finish an update
 
@@ -310,8 +301,8 @@ Code: `_must_fetch` and `_release_matches` near `_ensure_package` in
 6. Keep the manifest as `crowdgpt/release.txt` with its signature, after every file, so an
    interrupted run leaves no record of a finished install. Then remove the handoff.
 
-Code: `_install_package` in [client.py](../../client.py#L865), `_save_release`
-at [L488](../../client.py#L488).
+Code: `_install_package` in [client.py](../../client.py#L869), `_save_release`
+at [L475](../../client.py#L475).
 
 ## 8. Every start: compare the files with the release
 
@@ -338,7 +329,7 @@ writing anything, puts back each file that differs, and keeps what it replaces a
 A file in a root folder that the release does not list is set aside as `<name>.bak` too. It changes
 nothing for a client whose version no release describes. See [repair-mode.md](repair-mode.md).
 
-Code: `_repair` in [client.py](../../client.py#L959).
+Code: `_repair` in [client.py](../../client.py#L1003).
 
 ## What each check refuses
 
@@ -395,4 +386,6 @@ higher version, including a rollback to earlier code.
 - The handoff, the removal of files a release dropped, the path rules and the refusals are
   covered by the tests in `tests/test_client/` (`test_package.py`, `test_package_fetch.py`,
   `test_package_state.py`, `test_repair.py`).
-- Not done: signing with the real key, a CI run of `verify` on this format, Windows and macOS.
+- Since 4.37 every release has been signed with the real key in this format (4.70 at the time of
+  writing), and CI runs `verify` on each push to `release`. No run on Windows or macOS is recorded
+  here.

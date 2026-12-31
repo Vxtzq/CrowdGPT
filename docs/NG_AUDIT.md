@@ -1,5 +1,9 @@
 # Signed records, fingerprints, and audit (P2)
 
+The server side lives in the coordinator's repository (CrowdGPT-Server). The
+`orchestrator/` paths below are relative to its `src/crowdgpt_server/`, the tests
+to its root. Only `crowdgpt.ng.protocol` is in this repository.
+
 ## Node identity and round records
 
 - The server keeps an Ed25519 key at `orchestrator_node_key.pem` (0600).
@@ -12,10 +16,10 @@
   signing. `verify_certificate()` rejects a tampered field or unknown key.
 - Key rotation writes `valid_until = now + overlap_s` on the old key; the
   registry resolves both keys during the overlap and only the new one after.
-- Clients keep an Ed25519 key at `checkpoints/client_key.pem` and send
-  `X-Client-Pubkey`; the server registers it and verifies the signed
-  `StepReceipt` (`ticket_id`, round, base hash, tokens, steps, loss samples,
-  fingerprint root, timestamps, nonce).
+- The server can register a client key sent in `X-Client-Pubkey` and verify a
+  signed `StepReceipt` (`ticket_id`, round, base hash, tokens, steps, loss
+  samples, fingerprint root, timestamps, nonce). The current client keeps no
+  such key and sends neither the header nor a receipt.
 
 ## Activation fingerprints
 
@@ -27,8 +31,8 @@
 - roots are SHA-256 over blocks.
 
 `orchestrator/validation.py` samples steps deterministically and compares
-claimed blocks against a recompute callback. The client computes the same
-fingerprint when `CROWDGPT_FINGERPRINT=1` and puts the root in its receipt.
+claimed blocks against a recompute callback. The current client does not
+compute fingerprints, so nothing sends a root to check against.
 
 ## Audit log
 
@@ -48,6 +52,8 @@ tampered signed record. The HTTP harness additionally rejects a submitted
 loss of `0.001` with `{"reason":"implausible_loss"}`.
 
 ## Evidence
+
+When this was written (2026-11-09):
 
 - `CrowdGPT-Server`: 32 passed.
 - `Crowdgpt-ng` harness: 12 passed.

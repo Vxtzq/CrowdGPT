@@ -13,8 +13,8 @@ file; the symbol name next to each link is what to search for if they have moved
 The model is judged by **next-token cross-entropy**: at each position it gives a probability to
 every possible next token, and its loss is the negative logarithm of the probability it gave to
 the token that actually came next. A confident correct prediction costs almost nothing, a
-confident wrong one costs a lot. A model that guessed uniformly over the 151,669 tokens would
-score about 11.9; lower is better.
+confident wrong one costs a lot. A model that guessed uniformly over Crowd-v1.7's 65,536 tokens
+would score about 11.09 (11.93 over v1.6's 151,669); lower is better.
 
 The same number is used in two ways:
 
@@ -37,7 +37,7 @@ flowchart TD
         S1 --> S4["Loss mean and spread reported with the delta"]
     end
     subgraph JUDGE["Judge: held-out loss, on the evaluator"]
-        J1["Evaluation set pinned by hash<br/>eval/ng-eval-v1"] --> J2["Sample fixed windows of 2048 tokens"]
+        J1["Evaluation set pinned by hash<br/>eval/ng-eval-v1 (v1.6 only)"] --> J2["Sample fixed windows of 2048 tokens"]
         J2 --> J3["Same loss, no gradients"]
         J3 --> J4["Mean and bootstrap interval"]
         J4 --> J5{"Coordinator's gate:<br/>no worse than the accepted model?"}
@@ -50,6 +50,15 @@ flowchart TD
 ```
 
 ## Scoring a prediction: steps and code
+
+Steps 1 to 5 are the v1.6 path. On Crowd-v1.7 the forward pass is `CrowdV17.forward_features` and
+the loss is `CrowdV17.forward_loss`, both in
+[crowdgpt/client/model/crowd_v17.py](../crowdgpt/client/model/crowd_v17.py), which `_fwl` calls.
+It computes the next-token cross-entropy, a z-loss on the scores (weight 1e-4) and the
+two-tokens-ahead MTP loss (weight 0.2), over chunks of positions (1024 by default). The custom CUDA
+and Metal heads (`model/vocab_head_cuda.py`, `model/vocab_head_metal.py`) compute the same sum.
+The objective that is back-propagated is that sum. The loss the client reports is the plain
+next-token cross-entropy, kept apart as `last_next_token_ce`.
 
 | # | Step | What happens | Code |
 |---|---|---|---|
@@ -68,16 +77,20 @@ over the whole batch. On 2 GiB cards the same loss is computed with the head kep
 
 | # | Step | Code |
 |---|---|---|
-| 6 | Optional second term: predicting 2 to k tokens ahead, weight 0.2 (off by default). | `mtp_loss` in [training/mtp.py](../crowdgpt/client/training/mtp.py#L88) |
+| 6 | Second term: predicting tokens further ahead, weight 0.2. Built into v1.7 (one token further, always on in training). On v1.6 it is optional, 2 to k tokens ahead, and off by default. | v1.7: `forward_loss` in `crowd_v17.py`. v1.6: `mtp_loss` in [training/mtp.py](../crowdgpt/client/training/mtp.py#L88) |
 | 7 | The loss is back-propagated. | `_train_step_safe` in [training/trainstep.py](../crowdgpt/client/training/trainstep.py#L11) |
 | 8 | Gradients are accumulated, clipped, checked and applied. | See the [training document](TUNING-MODEL-TRAINING.md), steps 13 to 19. |
-| 9 | The task's loss is summarised: mean and standard deviation of the finite step losses. | `loss_summary` in [training/loss_summary.py](../crowdgpt/client/training/loss_summary.py#L5) |
+| 9 | The task's loss is summarised: mean and standard deviation of the finite step losses. On v1.7 these are the next-token cross-entropies, without the z-loss and MTP terms. | `loss_summary`, `NextTokenCE` in [training/loss_summary.py](../crowdgpt/client/training/loss_summary.py) |
 | 10 | That summary travels in the delta's header (`loss`, `lastLoss`, `lossStd`, `lossSamples`). | `submit_extra` in [training/rounds.py](../crowdgpt/client/training/rounds.py), `encode` in [transfer/delta_encode.py](../crowdgpt/client/transfer/delta_encode.py#L9) |
 
 The loss a client reports is measured on its own training data while it is learning from it, so
 it is optimistic and noisy. It is a health signal, not the measure of the global model.
 
 ## Judging: the held-out loss
+
+This part only works with the v1.6 model. `eval/ng-eval-v1` is Qwen3 tokens (vocabulary 151,643
+in its manifest) in windows of 2048, and the evaluator builds `SotaGPT`. It cannot score
+Crowd-v1.7 until there is a set in the v1.7 tokenizer and the evaluator can build `CrowdV17`.
 
 | # | Step | What happens | Code |
 |---|---|---|---|
@@ -103,9 +116,9 @@ Tools around it:
 
 | What | Where | Notes |
 |---|---|---|
-| What the model is rewarded for | The `F.cross_entropy` call in [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L13) | Hard-coded: no label smoothing, no per-token weights, no auxiliary reward. Every volunteer has to run the same objective, so a change here is a coordinated release. |
-| An additional reward for looking further ahead | `CROWDGPT_MTP_TOKENS`, `CROWDGPT_MTP_WEIGHT` in [training/mtp.py](../crowdgpt/client/training/mtp.py#L125) | The only switch that changes the objective. |
-| Memory used to compute the loss | `LOSS_CHUNK` in [core/config.py](../crowdgpt/client/core/config.py#L56), `pos_step` in `_chunk_ce` | Does not change the value. |
+| What the model is rewarded for | v1.7: `forward_loss` in `crowd_v17.py`, with `zLossWeight` and `mtpWeight` from the task's model config. v1.6: the `F.cross_entropy` call in [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L13) | No label smoothing, no per-token weights. Every volunteer has to run the same objective, so a change here is a coordinated release. |
+| An additional reward for looking further ahead | v1.6 only: `CROWDGPT_MTP_TOKENS`, `CROWDGPT_MTP_WEIGHT` in [training/mtp.py](../crowdgpt/client/training/mtp.py#L125) | The only local switch that changes the objective. v1.7 has MTP built in. |
+| Memory used to compute the loss | v1.7: `chunkedCeTokens` and the placement's loss chunk. v1.6: `LOSS_CHUNK` in [core/config.py](../crowdgpt/client/core/config.py), `pos_step` in `_chunk_ce` | Does not change the value. |
 | What the model is judged on | The manifest: shards, sequence length, stride | A new evaluation set is a new manifest with a new name; numbers from different manifests are not comparable. |
 | How precisely it is judged | `count`, `seed`, `bootstrap_iterations` of `evaluate` | More windows narrow the interval. |
 | Whether a worse round is rejected | `CROWDGPT_LOSS_CHECK_MODE` (`off`, `log`, `enforce`) on the coordinator | Off by default; see the runbook. |
@@ -114,4 +127,4 @@ Tools around it:
 
 - `uv run pytest tests/test_ng` covers the evaluator, the manifest, the gate and the certificates.
 - `uv run pytest tests/test_hivemind tests/test_scripts` covers the loss check and the service.
-- `python scripts/reproduce_eval.py` checks a model against the published number.
+- `python scripts/reproduce_eval.py` checks a v1.6 model against the published number.

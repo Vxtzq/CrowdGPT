@@ -4,15 +4,22 @@
 measured on. It exists so a stranger can take a fresh clone, one manifest and
 one checkpoint, and get the same number the site shows.
 
+It is the yardstick of the v1.6 model only. Its tokens are Qwen3 ids in windows
+of 2048, and Crowd-v1.7 has its own 65,536-token vocabulary and 4096 context, so
+the set cannot score v1.7. Measuring v1.7 needs a new set built with the v1.7
+tokenizer. There is none in this repository yet.
+
 - Manifest: `eval/ng-eval-v1/manifest.json` (schema `ng-eval-1`)
 - Shards: `eval/ng-eval-v1/shard-000.bin` … `shard-002.bin`, raw `uint32`
 - Sources: `eval/ng-eval-v1/sources.json` (dataset revision and every file used)
-- Tokenizer: Qwen3 (`Qwen/Qwen3-0.6B`, vocab 151,669) — the corpus tokenizer
+- Tokenizer: Qwen3 (`Qwen/Qwen3-0.6B`), the v1.6 corpus tokenizer. The manifest records
+  `vocab_size` 151,643, and the v1.6 model's vocabulary is 151,669
 - Windows: `seq_len` 2048, `stride` 1024, 64 scored per report by default
 
 ## Why this data
 
-The training corpus is `Vxtzq/CrowdGPT`, pre-tokenized `chunks/chunk_XXXX.bin`.
+The v1.6 training corpus is `Vxtzq/CrowdGPT`, pre-tokenized `chunks/chunk_XXXX.bin`.
+(Crowd-v1.7 trains on `CrowdGPT/CrowdGPT-v2-600B`.)
 Any slice of it is trainable by construction: the coordinator hands out 10 MB
 ranges from whatever chunk a pool is assigned. A held-out set therefore has to
 come from outside the corpus, so `ng-eval-v1` is built from text that was still
@@ -44,7 +51,7 @@ someone's cache proves nothing.
 ```bash
 # 1. the harness itself must reproduce a number known in advance
 python scripts/reproduce_eval.py --model uniform
-#    → loss 11.929284 = ln(151669)
+#    → loss 11.929284 = ln(151643)
 
 # 2. the real checkpoint (downloads model_bf16 + engram_bf16 from HF)
 python scripts/reproduce_eval.py --model client --count 64
@@ -53,8 +60,9 @@ python scripts/reproduce_eval.py --model client --count 64
 `--model uniform` scores uniform logits, whose loss is exactly
 `ln(vocab_size)`; if that does not match, the reader, the window sampler or the
 bootstrap is wrong and no other number from the tool should be trusted.
-`--model client` runs `client.py`'s own model and weights, so it measures the
-same forward pass the swarm trains. Both verify every shard hash before a
+`--model client` runs `client.py`'s own model and the weights of
+`Vxtzq/Crowd-v1.6`, so it measures the v1.6 forward pass, not the model in
+training now. Both verify every shard hash before a
 single token is scored.
 
 `--count` and `--seed` are recorded in the report (`windows`, `seed`,
