@@ -121,6 +121,9 @@ def plan_update(base, engram, device):
                 elif p.is_cuda:
                     # Conservative upper estimate: two FP32 moments.
                     new_gpu += 8*p.numel()
+                else:
+                    # Non-AdamW CPU optimizer (e.g. NorMuon): one FP32 momentum buffer.
+                    new_cpu += 4*p.numel()
     # Sparse gradient coalescing can allocate a second set of row values.
     # Allow for replacement of the compact Engram moment buffers as they grow.
     eng_cpu = eng_gpu = eng_file_growth = 0

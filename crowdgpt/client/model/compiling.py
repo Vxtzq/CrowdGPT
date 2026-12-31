@@ -220,9 +220,19 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
                 else:
                     warm_ids.append(candidates[0])
             warm_ids = warm_ids or [compile_ids[0]]
+            if getattr(model, "_is_crowd_v18", False) and getattr(model, "loop_anchors", False):
+                core_gqa = next(
+                    (bi for bi in compile_ids
+                     if getattr(model.blocks[bi], "is_core", False)
+                     and not getattr(model.blocks[bi], "use_deltanet", False)),
+                    None,
+                )
+                if core_gqa is not None and core_gqa not in warm_ids:
+                    warm_ids.append(core_gqa)
+            ver_label = getattr(model, "model_version", "v1.7")
             for idx, bi in enumerate(warm_ids, 1):
                 kind = "DeltaNet" if getattr(model.blocks[bi], "use_deltanet", False) else "attention"
-                say(f"Compiling Crowd-v1.7 {kind} kernels ({idx}/{len(warm_ids)}). "
+                say(f"Compiling Crowd-{ver_label} {kind} kernels ({idx}/{len(warm_ids)}). "
                     "The first run can take several minutes.")
                 _warm_compiled_block(model, bi, bs, sl, autocast)
         else:
@@ -274,15 +284,31 @@ def _warm_compiled_block(model, i, bs, sl, autocast):
             hd = int(getattr(block, "head_dim", mcfg.get("headDim", 96)))
             v0_dtype = autocast[1] if use_ac else torch.float32
             v0 = torch.randn(int(bs), n_kv, int(sl), hd, generator=g).to(device=dev, dtype=v0_dtype).requires_grad_(True)
+        v18_core_anchors = bool(
+            getattr(model, "_is_crowd_v18", False)
+            and getattr(block, "is_core", False)
+            and getattr(model, "loop_anchors", False)
+        )
+        h_entry = rl = xl = None
+        if v18_core_anchors:
+            h_entry = torch.randn(int(bs), int(sl), dim, generator=g).to(dev).requires_grad_(True)
+            rl = torch.tensor(1.0, device=dev, dtype=torch.float32, requires_grad=True)
+            xl = torch.tensor(0.0, device=dev, dtype=torch.float32, requires_grad=True)
         if use_ac:
             with torch.autocast(device_type=dev.type, dtype=autocast[1]):
-                out, v_out = block(x, cos, sin, lp, v0, return_v)
+                if v18_core_anchors:
+                    out, v_out = block(x, cos, sin, lp, v0, return_v, h_entry, rl, xl)
+                else:
+                    out, v_out = block(x, cos, sin, lp, v0, return_v)
         else:
-            out, v_out = block(x, cos, sin, lp, v0, return_v)
+            if v18_core_anchors:
+                out, v_out = block(x, cos, sin, lp, v0, return_v, h_entry, rl, xl)
+            else:
+                out, v_out = block(x, cos, sin, lp, v0, return_v)
         loss = out.float().sum()
         if v_out is not None:
             loss = loss + v_out.float().sum()
-        inputs = [x] + ([v0] if v0 is not None else []) + params
+        inputs = [x] + ([v0] if v0 is not None else []) + ([h_entry, rl, xl] if v18_core_anchors else []) + params
         torch.autograd.grad(loss, inputs, allow_unused=True)
         kernel_select._device_sync(dev)
         return

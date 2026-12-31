@@ -72,6 +72,21 @@ def _spk3_capability_provider() -> Iterable[str]:
     return ()
 
 
+def _build_v18_model(*args, **kwargs):
+    from crowdgpt.client.model import crowd_v18
+    return crowd_v18.build_crowd_v18_model(*args, **kwargs)
+
+
+def _build_v18_replica(*args, **kwargs):
+    from crowdgpt.client.model import crowd_v18
+    return crowd_v18.build_crowd_v18_replica(*args, **kwargs)
+
+
+def _build_normuon_optimizers(*args, **kwargs):
+    from crowdgpt.client.training import normuon
+    return normuon.build_normuon_optimizers(*args, **kwargs)
+
+
 def _ensure_defaults() -> None:
     global _DEFAULTS_INITIALIZED
     if _DEFAULTS_INITIALIZED:
@@ -100,11 +115,32 @@ def _ensure_defaults() -> None:
             hf_no_stream_fallback=True,
             is_v17_family=True,
         ))
+        register_model(ModelSpec(
+            version="v1.8",
+            aliases=("1.8",),
+            architectures=("CrowdV18", "crowd_v18"),
+            build_model=_build_v18_model,
+            build_replica=_build_v18_replica,
+            uses_deltanet_kernel=False,
+            preview_tokenizer_version="v1.7",
+            default_token_bytes=2,
+            hf_no_stream_fallback=True,
+            is_v17_family=True,
+            capabilities=("v18_cand1", "relu2", "mudd_boundaries", "engram_2only", "gdn_momentum"),
+        ))
         register_optimizer(OptimizerSpec(
             name="adamw",
             aliases=("adamw_fp32", "adamw32", "adamw8bit", "adamw8", "any"),
             supports_solo_persist=True,
             supports_optim_offload=True,
+        ))
+        register_optimizer(OptimizerSpec(
+            name="normuon",
+            aliases=("normuon_polar_cwd", "normuon_polar", "muon"),
+            build_optimizers=_build_normuon_optimizers,
+            supports_solo_persist=True,
+            supports_optim_offload=False,
+            capabilities=("normuon", "polar_express", "cwd"),
         ))
         register_capability_provider(_spk3_capability_provider)
 
