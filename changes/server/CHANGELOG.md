@@ -4,6 +4,11 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.50 - 2026-12-31
+
+### New
+- Added the admin-only `POST /api/admin/custom_dataset` route to authorize one account to train solo on an arbitrary Hugging Face dataset spec, with `GET /api/admin/custom_datasets` to inspect assignments and `{"clear": true}` to remove one. A matched account is forced into a power-solo pool and its task `datasetConfig.custom` carries the dataset repo, config, split, format and options, while normal pools and the primary dataset pointers are untouched.
+
 ## 3.49 - 2026-12-30
 
 ### Fixed
