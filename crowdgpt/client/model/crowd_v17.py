@@ -115,6 +115,12 @@ def _is_v17_model_cfg(cfg):
     return memory_estimate._is_v17_cfg(cfg)
 
 
+def _v17_attn_shape(cfg):
+    """(query heads, KV heads, head dim) CrowdV17 builds from ``cfg``, with the same defaults."""
+    cfg = cfg if isinstance(cfg, dict) else {}
+    return (int(cfg.get("nHeads", 16)), int(cfg.get("nKvHeads", 4)), int(cfg.get("headDim", 96)))
+
+
 # ===========================================================================
 # Dormant Crowd-v1.7 Model Implementation (6 + 8x2 + 6, d_ff=4352, 65k vocab)
 #
@@ -1291,7 +1297,8 @@ class CrowdV17(nn.Module):
         self.use_ckpt = self.ckpt_blocks > 0
         if not is_cpu:
             bf16_note = ", bf16_acts=True" if self.bf16_saved_acts else ""
-            log.info(f"[CrowdV17] 6+8x2+6 (20 phys -> {self.effective_layers} eff), d_ff={cfg['mlpHidden']}, "
+            log.info(f"[CrowdV17] {self.num_entry_layers}+{self.num_core_layers}x{self.num_loops}+{self.num_exit_layers} "
+                     f"({self.n_layers} phys -> {self.effective_layers} eff), d_ff={cfg['mlpHidden']}, "
                      f"engram_layer={self.engram_layer}, deltanet={self.deltanet_kernel}, "
                      f"resident={self.gpu_layers}/{self.n_layers}, head_gpu={self.head_on_gpu}, "
                      f"ckpt={self.ckpt_blocks}/{self.effective_layers}, loss_ckpt={self.use_loss_ckpt}{bf16_note}")

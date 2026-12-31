@@ -105,7 +105,9 @@ class _MultiGpuMicrobatchRunner:
                 with vram_budget._card_budget(dev):
                     if bn in ("CUDA", "ROCM") and act_bytes_override in (2, 4):
                         autocast = (True, torch.bfloat16) if act_bytes_override == 2 else (False, None)
-                        kernel_select._select_attention(dev, sl, autocast, emit)
+                        shape = (crowd_v17._v17_attn_shape(getattr(primary, "model_cfg", None))
+                                 if getattr(primary, "_is_crowd_v17", False) else None)
+                        kernel_select._select_attention(dev, sl, autocast, emit, shape=shape)
                     if getattr(primary, "_is_crowd_v17", False):
                         rep = crowd_v17.CrowdV17(
                             bn, dev, model_cfg=getattr(primary, "model_cfg", None),
