@@ -367,6 +367,9 @@ def engine_env(device=None, env=None) -> dict[str, str]:
     out = dict(os.environ if env is None else env)
     out.setdefault("CUBECL_WGPU_MAX_TASKS", "32")
     dev = _norm_device(device)
+    if dev == "vulkan":
+        # Vulkan F16 overflows on some chunks and discards paired rounds.
+        out["CROWDGPT_DTYPE"] = "fp32"
     if dev in ("", "cuda"):
         dirs = _venv_cuda_lib_dirs()
         if dirs:

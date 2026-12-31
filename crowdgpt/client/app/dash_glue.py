@@ -87,7 +87,7 @@ def _gpu_live_reading(backend, idx, several=()):
     if backend.startswith("burn-"):
         out["precision"] = "bf16" if backend in ("burn-cuda", "burn-metal") else "fp32"
     elif backend.startswith("v2-"):
-        out["precision"] = "bf16" if backend in ("v2-cuda", "v2-rocm", "v2-metal") else "fp16"
+        out["precision"] = "fp32" if backend == "v2-vulkan" else "bf16"
     if backend in ("cuda", "burn-cuda", "burn-vulkan", "rs-cuda", "v2-cuda", "v2-vulkan") and shutil.which("nvidia-smi"):
         def uuid_of(i):
             if backend != "cuda" or not _torch_context_ready(torch.cuda):

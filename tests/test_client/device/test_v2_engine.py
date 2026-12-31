@@ -137,6 +137,7 @@ class V2OptInEngineTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--vram-gb") + 1], "12")
         self.assertNotIn("secret-tok-123", cmd)
         self.assertEqual(env.get("CROWDGPT_TOKEN"), "secret-tok-123")
+        self.assertNotIn("CROWDGPT_DTYPE", env)
         self.assertEqual(env.get("CROWDGPT_CLIENT_VERSION"), burn_backend.launcher.CLIENT_VERSION)
 
         # Forward CROWDGPT_ASYNC_PEER=1 when training_opts.effective_async_peer() is active
@@ -152,6 +153,7 @@ class V2OptInEngineTests(unittest.TestCase):
                 emit=lambda ev, data: None,
             )
         self.assertEqual(popen_ap.call_args.kwargs["env"].get("CROWDGPT_ASYNC_PEER"), "1")
+        self.assertEqual(popen_ap.call_args.kwargs["env"].get("CROWDGPT_DTYPE"), "fp32")
         self.assertEqual(env.get("CUBECL_WGPU_MAX_TASKS"), "32")
         log_text = (Path(self._tmp.name) / "crowdgpt-v2" / "v2.log").read_text(encoding="utf-8")
         self.assertTrue(log_text.startswith("$ /bin/crowdgpt-v2 run"))
@@ -365,6 +367,12 @@ class V2ReleaseTests(unittest.TestCase):
         self.assertIn(str(cublas_dir), parts)
         self.assertEqual(env["CUBECL_WGPU_MAX_TASKS"], "32")
 
+    def test_engine_env_forces_vulkan_fp32(self):
+        self.assertEqual(v2_release.engine_env("vulkan", env={})["CROWDGPT_DTYPE"], "fp32")
+        self.assertEqual(v2_release.engine_env("v2-vulkan", env={})["CROWDGPT_DTYPE"], "fp32")
+        self.assertNotIn("CROWDGPT_DTYPE", v2_release.engine_env("cuda", env={}))
+        self.assertNotIn("CROWDGPT_DTYPE", v2_release.engine_env("metal", env={}))
+
     def test_disable_v2_engine_switches_away_from_selected_v2_backend(self):
         api = client.jsapi.Api.__new__(client.jsapi.Api)
         api.emit = events = _Events()
@@ -392,14 +400,14 @@ class V2ReleaseTests(unittest.TestCase):
             )
             self.assertEqual(
                 client.dash_glue._gpu_live_reading("v2-vulkan", 0),
-                {"precision": "fp16", "used_gb": 8.0, "total_gb": 16.0, "temp_c": 62},
+                {"precision": "fp32", "used_gb": 8.0, "total_gb": 16.0, "temp_c": 62},
             )
         rocm_out = "GPU[0]          : Management temperature (Sensor edge): 54.0°C\n"
         with mock.patch.object(client.client_headers, "_LAST_AUTOCAST", None), \
              mock.patch.object(client.dash_glue.shutil, "which", side_effect=lambda x: "/usr/bin/rocm-smi" if x == "rocm-smi" else None), \
              mock.patch.object(client.dash_glue.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=rocm_out)):
             reading = client.dash_glue._gpu_live_reading("v2-vulkan", 0)
-            self.assertEqual(reading["precision"], "fp16")
+            self.assertEqual(reading["precision"], "fp32")
             self.assertEqual(reading["temp_c"], 54)
 
     def test_scan_dependencies_detects_missing_cudnn9_and_present_cuda_libs(self):
