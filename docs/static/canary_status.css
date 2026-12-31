@@ -23,7 +23,7 @@
 .can-head h3{margin:0;font:600 clamp(20px,2.1vw,26px)/1.2 var(--text)}
 .can-pill{display:inline-block;padding:3px 9px;font:600 13px/1.2 var(--text);letter-spacing:.01em;background:var(--wash);color:var(--ink);border:1px solid var(--rule)}
 .can-pill.active{background:var(--both);color:var(--on-both);border-color:var(--both)}
-.can-pill.promoting,.can-pill.promoted{background:var(--blue);color:#fff;border-color:var(--blue)}
+.can-pill.promoting,.can-pill.promoted{background:var(--blue);color:var(--dark);border-color:var(--blue)}
 .can-pill.paused,.can-pill.draining,.can-pill.initializing{background:var(--yellow);color:var(--dark);border-color:var(--yellow)}
 .can-pill.retired{color:var(--soft)}
 .can-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:14.5px;color:var(--soft)}
@@ -43,7 +43,6 @@
 .can-chart .last{fill:var(--ink);font-weight:700;font-size:15px}
 .can-chart .ref-canon{fill:none;stroke:var(--both);stroke-width:1.5;stroke-dasharray:5 4}
 .can-chart .ref-eval{fill:none;stroke:var(--ink);stroke-width:1.5;stroke-dasharray:2 4;opacity:.75}
-.can-chart .ref-lbl{font:600 12.5px var(--text);fill:var(--soft)}
 .can-chart-key{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 6px;padding:0;list-style:none;font-size:13.5px;color:var(--soft)}
 .can-chart-key li{display:inline-flex;align-items:center;gap:7px}
 .can-line-swatch{display:inline-block;width:18px;height:0;border-top:2.5px solid var(--blue)}

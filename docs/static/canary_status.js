@@ -288,32 +288,64 @@
     return vars ? raw.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? '')) : raw;
   };
 
-  const SAFE_HF_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+  const SAFE_HF_REPO = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
   const STATUS_ORDER = { active: 0, promoting: 1, draining: 2, paused: 3, initializing: 4, promoted: 5, retired: 6 };
+  const hasOwn = (obj, key) => obj != null && Object.prototype.hasOwnProperty.call(obj, key);
+  const optNum = v => {
+    if (v == null || v === '' || typeof v === 'boolean') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const optPos = v => {
+    const n = optNum(v);
+    return n !== null && n > 0 ? n : null;
+  };
+  const clamp01 = v => {
+    const n = optNum(v);
+    return n === null ? 0 : Math.max(0, Math.min(1, n));
+  };
+  const setAttrs = (node, attrs) => {
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    return node;
+  };
 
   let lastStatus = null;
   let selectedTrackId = null;
   const historyCache = new Map();
   let activeChartCleanup = null;
+  let activeChartHost = null;
+  let historyReqSeq = 0;
+
+  const clearSection = () => {
+    if (activeChartCleanup) {
+      activeChartCleanup();
+      activeChartCleanup = null;
+    }
+    activeChartHost = null;
+    lastStatus = null;
+    host.hidden = true;
+    host.replaceChildren();
+  };
 
   const fmtTokens = n => {
-    const v = Number(n);
-    if (!Number.isFinite(v) || v <= 0) return '0';
+    const v = optPos(n);
+    if (v === null) return '0';
     if (window.CrowdRates && typeof window.CrowdRates.compactTokens === 'function') {
-      return window.CrowdRates.compactTokens(v);
+      return window.CrowdRates.compactTokens(v, num);
     }
     return short(v);
   };
 
   const fmtPct = frac => {
-    const v = Number(frac) * 100;
-    if (!Number.isFinite(v) || v < 0) return '0';
+    const n = optNum(frac);
+    const v = n === null ? 0 : n * 100;
+    if (v < 0) return '0';
     return v >= 10 || Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1);
   };
 
   const fmtWords = loss => {
-    const v = Number(loss);
-    if (!Number.isFinite(v) || v <= 0 || v > 20) return '–';
+    const v = optPos(loss);
+    if (v === null || v > 20) return '–';
     return num(Math.round(Math.exp(v)));
   };
 
@@ -329,16 +361,16 @@
   const fetchJson = async path => {
     try {
       const r = await fetch(API + path, { signal: AbortSignal.timeout(15000) });
-      if (!r.ok) return null;
-      return await r.json();
+      if (!r.ok) return { ok: false, status: r.status, data: null };
+      return { ok: true, status: r.status, data: await r.json() };
     } catch {
-      return null;
+      return { ok: false, status: 0, data: null };
     }
   };
 
   const buildSeries = (track, hist) => {
     const rounds = Array.isArray(hist && hist.rounds)
-      ? hist.rounds.filter(r => r && Number.isFinite(Number(r.loss)) && Number(r.loss) > 0)
+      ? hist.rounds.filter(r => r && optPos(r.loss) !== null)
       : [];
     if (rounds.length >= 2) {
       return {
@@ -346,14 +378,14 @@
         points: rounds.map((r, i) => ({
           i,
           y: Number(r.loss),
-          label: msg('tipRound', { r: r.round != null ? num(r.round) : i + 1 }),
-          step: r.step,
+          label: msg('tipRound', { r: optNum(r.round) !== null ? num(Number(r.round)) : i + 1 }),
+          step: optNum(r.step),
           ts: r.ts,
         })),
       };
     }
     const pools = Array.isArray(hist && hist.pools)
-      ? hist.pools.filter(p => p && Number.isFinite(Number(p.loss)) && Number(p.loss) > 0)
+      ? hist.pools.filter(p => p && optPos(p.loss) !== null)
       : [];
     if (pools.length >= 2) {
       return {
@@ -362,13 +394,13 @@
           i,
           y: Number(p.loss),
           label: msg('tipTask', { i: i + 1 }),
-          step: p.step,
+          step: optNum(p.step),
           ts: p.ts,
         })),
       };
     }
     const recent = Array.isArray(track && track.lossHistory)
-      ? track.lossHistory.map(Number).filter(v => Number.isFinite(v) && v > 0)
+      ? track.lossHistory.map(optPos).filter(v => v !== null)
       : [];
     if (recent.length >= 2) {
       return {
@@ -390,16 +422,17 @@
       activeChartCleanup();
       activeChartCleanup = null;
     }
+    container.replaceChildren();
     const series = buildSeries(track, hist);
     if (series.points.length < 2) {
       container.append(el('p', { className: 'can-empty' }, msg('chartEmpty')));
       return;
     }
 
-    const canonLoss = Number(canonical && canonical.lastLoss);
-    const hasCanonRef = Number.isFinite(canonLoss) && canonLoss > 0;
-    const evalLoss = Number(track && track.heldoutEval && track.heldoutEval.loss);
-    const hasEvalRef = Number.isFinite(evalLoss) && evalLoss > 0;
+    const canonLoss = optPos(canonical && canonical.lastLoss);
+    const hasCanonRef = canonLoss !== null;
+    const evalLoss = optPos(track && track.heldoutEval && track.heldoutEval.loss);
+    const hasEvalRef = evalLoss !== null;
 
     const keyList = el('ul', { className: 'can-chart-key' });
     keyList.append(el('li', {}, el('span', { className: 'can-line-swatch' }), msg('chartCandidate')));
@@ -413,7 +446,10 @@
     }
     container.append(keyList);
 
-    const wrap = el('div', { className: 'can-chart', tabIndex: 0 });
+    const wrap = setAttrs(el('div', { className: 'can-chart', tabIndex: 0 }), {
+      role: 'region',
+      'aria-label': msg('chartCandidate'),
+    });
     container.append(wrap);
 
     const capKey = series.kind === 'rounds' ? 'chartCaptionRounds'
@@ -453,15 +489,14 @@
       cross.style.display = '';
       here.setAttribute('cx', cx); here.setAttribute('cy', cy);
       here.style.display = '';
-      const lines = [
-        el('b', {}, p.label),
-        el('div', {}, msg('tipLoss', { v: p.y.toFixed(3), w: fmtWords(p.y) })),
-      ];
-      if (p.step != null) lines.push(el('div', {}, msg('tipStep', { s: num(p.step) })));
+      const rows = [msg('tipLoss', { v: p.y.toFixed(3), w: fmtWords(p.y) })];
+      if (p.step !== null) rows.push(msg('tipStep', { s: num(p.step) }));
       const box = wrap.getBoundingClientRect();
-      const tx = clientX != null ? clientX : (box.left + cx);
-      const ty = clientY != null ? clientY : (box.top + cy);
-      showTip(tx, ty, lines);
+      const scaleX = box.width ? (box.width / Math.max(1, W)) : 1;
+      const scaleY = box.height ? (box.height / H) : 1;
+      const tx = clientX != null ? clientX : (box.left + cx * scaleX);
+      const ty = clientY != null ? clientY : (box.top + cy * scaleY);
+      showTip(tx, ty, p.label, ...rows);
     };
 
     const clearPoint = () => {
@@ -504,7 +539,8 @@
     const onMove = ev => {
       const box = wrap.getBoundingClientRect();
       if (!box.width) return;
-      const rel = (ev.clientX - box.left - L) / Math.max(1, W - L - R);
+      const svgX = (ev.clientX - box.left) * (W / box.width);
+      const rel = (svgX - L) / Math.max(1, W - L - R);
       const idx = Math.max(0, Math.min(pts.length - 1, Math.round(rel * (pts.length - 1))));
       showPoint(idx, ev.clientX, ev.clientY);
     };
@@ -517,6 +553,7 @@
       showPoint(next);
     };
 
+    wrap.addEventListener('pointerdown', onMove);
     wrap.addEventListener('pointermove', onMove);
     wrap.addEventListener('pointerleave', clearPoint);
     wrap.addEventListener('blur', clearPoint);
@@ -530,6 +567,7 @@
     activeChartCleanup = () => {
       clearPoint();
       if (ro) ro.disconnect();
+      wrap.removeEventListener('pointerdown', onMove);
       wrap.removeEventListener('pointermove', onMove);
       wrap.removeEventListener('pointerleave', clearPoint);
       wrap.removeEventListener('blur', clearPoint);
@@ -537,19 +575,18 @@
     };
   };
 
-  const renderSection = data => {
+  const renderSection = (data, { focusTab = false } = {}) => {
     const tracks = visibleTracksOf(data);
-    if (!data || (!data.enabled && tracks.length === 0) || tracks.length === 0) {
-      if (activeChartCleanup) { activeChartCleanup(); activeChartCleanup = null; }
-      host.hidden = true;
-      host.replaceChildren();
+    if (!data || tracks.length === 0) {
+      clearSection();
       return;
     }
 
     if (!selectedTrackId || !tracks.some(t => t.trackId === selectedTrackId)) {
       selectedTrackId = tracks[0].trackId;
     }
-    const track = tracks.find(t => t.trackId === selectedTrackId) || tracks[0];
+    const activeIdx = Math.max(0, tracks.findIndex(t => t.trackId === selectedTrackId));
+    const track = tracks[activeIdx];
     const canonical = data.canonical || {};
     const canonVer = canonical.modelVersion ? `Crowd-${canonical.modelVersion}` : 'CrowdGPT';
 
@@ -558,26 +595,32 @@
     frag.append(el('p', { className: 'can-lead' },
       data.enabled ? msg('lead', { canonical: canonVer }) : msg('pausedLead')));
 
-    // Traffic split bar (canonical vs active candidates).
+    // Traffic split bar (canonical vs candidate tracks).
     const traffic = data.traffic || {};
     const shares = (traffic && typeof traffic.shares === 'object' && traffic.shares) || {};
     const activeTracks = tracks.filter(t => t.status === 'active');
-    const useObserved = Number(traffic.windowSize || 0) > 0 && Object.keys(shares).length > 0;
-    if (activeTracks.length > 0 || useObserved) {
+    const winSize = optPos(traffic.windowSize);
+    const useObserved = winSize !== null && Object.keys(shares).length > 0;
+    const showTargetSplit = !useObserved && !!data.enabled && activeTracks.length > 0;
+    if (useObserved || showTargetSplit) {
       const splitWrap = el('div', { className: 'can-split' });
       const bar = el('div', { className: 'can-split-bar' });
       const key = el('ul', { className: 'can-split-key' });
 
+      const splitTracks = useObserved
+        ? tracks.filter(t => t.status === 'active' || (hasOwn(shares, t.trackId) && clamp01(shares[t.trackId]) > 0))
+        : activeTracks;
+
       let candTotal = 0;
-      const candRows = activeTracks.map((t, idx) => {
-        const obs = useObserved ? Number(shares[t.trackId] || 0) : null;
-        const target = Math.max(0, Math.min(1, Number(t.trafficShare || 0)));
-        const widthFrac = obs !== null ? Math.max(0, Math.min(1, obs)) : target;
+      const candRows = splitTracks.map((t, idx) => {
+        const obs = useObserved ? (hasOwn(shares, t.trackId) ? clamp01(shares[t.trackId]) : 0) : null;
+        const target = clamp01(t.trafficShare);
+        const widthFrac = obs !== null ? obs : target;
         candTotal += widthFrac;
         return { track: t, widthFrac, obs, target, cls: idx % 2 === 0 ? 'cand' : 'cand-alt' };
       });
-      const canonFrac = useObserved && shares.canonical != null
-        ? Math.max(0, Math.min(1, Number(shares.canonical)))
+      const canonFrac = useObserved
+        ? (hasOwn(shares, 'canonical') ? clamp01(shares.canonical) : 0)
         : Math.max(0, 1 - candTotal);
 
       const canonSeg = el('span', { className: 'can-split-seg canon' });
@@ -599,39 +642,61 @@
 
       splitWrap.append(bar, key);
       if (useObserved) {
-        splitWrap.append(el('p', { className: 'live' }, msg('trafficWindow', { n: num(traffic.windowSize) })));
+        splitWrap.append(el('p', { className: 'live' }, msg('trafficWindow', { n: num(winSize) })));
       }
       frag.append(splitWrap);
     }
 
     // Tabs when multiple candidate tracks are visible.
+    let activeTabBtn = null;
     if (tracks.length > 1) {
-      const tablist = el('div', { className: 'can-tabs', role: 'tablist', 'aria-label': msg('heading') });
-      tracks.forEach(t => {
-        const active = t.trackId === track.trackId;
-        const btn = el('button', {
+      const tablist = setAttrs(el('div', { className: 'can-tabs' }), {
+        role: 'tablist',
+        'aria-label': msg('heading'),
+      });
+      const selectByIndex = (idx, moveFocus) => {
+        const next = tracks[(idx + tracks.length) % tracks.length];
+        if (!next || selectedTrackId === next.trackId) return;
+        selectedTrackId = next.trackId;
+        renderSection(lastStatus, { focusTab: moveFocus });
+        ensureHistory(next.trackId);
+      };
+      tracks.forEach((t, idx) => {
+        const active = idx === activeIdx;
+        const btn = setAttrs(el('button', {
           type: 'button',
+          id: `can-tab-${idx}`,
+          tabIndex: active ? 0 : -1,
+          onclick: () => selectByIndex(idx, true),
+        }, t.label || t.trackId), {
           role: 'tab',
           'aria-selected': active ? 'true' : 'false',
-          onclick: () => {
-            if (selectedTrackId === t.trackId) return;
-            selectedTrackId = t.trackId;
-            renderSection(lastStatus);
-            ensureHistory(t.trackId);
-          },
-        }, t.label || t.trackId);
+          'aria-controls': 'can-panel',
+        });
+        btn.addEventListener('keydown', ev => {
+          if (ev.key === 'ArrowRight') { ev.preventDefault(); selectByIndex(idx + 1, true); }
+          else if (ev.key === 'ArrowLeft') { ev.preventDefault(); selectByIndex(idx - 1, true); }
+          else if (ev.key === 'Home') { ev.preventDefault(); selectByIndex(0, true); }
+          else if (ev.key === 'End') { ev.preventDefault(); selectByIndex(tracks.length - 1, true); }
+        });
+        if (active) activeTabBtn = btn;
         tablist.append(btn);
       });
       frag.append(tablist);
     }
 
     // Active candidate card.
-    const card = el('div', { className: 'can-card' });
+    const card = el('div', { className: 'can-card', id: 'can-panel' });
+    if (tracks.length > 1) {
+      setAttrs(card, { role: 'tabpanel', 'aria-labelledby': `can-tab-${activeIdx}` });
+    }
     const head = el('div', { className: 'can-head' });
     const titleRow = el('div', { className: 'can-title-row' });
     titleRow.append(el('h3', {}, track.label || track.trackId));
-    const stKey = `st_${track.status || 'active'}`;
-    titleRow.append(el('span', { className: `can-pill ${String(track.status || '').replace(/[^a-z]/g, '')}` }, msg(stKey)));
+    const stRaw = String(track.status || 'active');
+    const stKey = `st_${stRaw}`;
+    const stLabel = hasOwn(dict, stKey) || hasOwn(COPY.en, stKey) ? msg(stKey) : stRaw;
+    titleRow.append(el('span', { className: `can-pill ${stRaw.replace(/[^a-z]/g, '')}` }, stLabel));
     if (track.modelVersion) {
       titleRow.append(el('span', { className: 'can-pill' }, String(track.modelVersion)));
     }
@@ -651,18 +716,20 @@
     card.append(head);
 
     // Metrics grid.
-    const curLoss = Number(track.avgLoss || track.lastLoss || 0);
-    const hasLoss = Number.isFinite(curLoss) && curLoss > 0;
+    const curLoss = optPos(track.avgLoss) ?? optPos(track.lastLoss);
+    const hasLoss = curLoss !== null;
     const he = track.heldoutEval && typeof track.heldoutEval === 'object' ? track.heldoutEval : null;
-    const heLoss = he && Number.isFinite(Number(he.loss)) && Number(he.loss) > 0 ? Number(he.loss) : null;
+    const heLoss = he ? optPos(he.loss) : null;
     let heSub = msg('heldoutPending');
     if (heLoss !== null) {
-      const loCi = Number(he.ciLow), hiCi = Number(he.ciHigh);
-      heSub = (Number.isFinite(loCi) && Number.isFinite(hiCi))
+      const loCi = optNum(he.ciLow), hiCi = optNum(he.ciHigh);
+      heSub = (loCi !== null && hiCi !== null)
         ? `CI ${loCi.toFixed(3)}–${hiCi.toFixed(3)}`
         : msg('avgLossSub', { n: fmtWords(heLoss) });
     }
-    const obsShare = useObserved && shares[track.trackId] != null ? Number(shares[track.trackId]) : null;
+    const obsShare = useObserved
+      ? (hasOwn(shares, track.trackId) ? clamp01(shares[track.trackId]) : 0)
+      : null;
 
     const dl = el('dl', { className: 'can-nums' });
     const addMetric = (label, value, sub) => {
@@ -673,13 +740,13 @@
     addMetric(msg('avgLoss'), hasLoss ? curLoss.toFixed(3) : '–',
       hasLoss ? msg('avgLossSub', { n: fmtWords(curLoss) }) : '');
     addMetric(msg('heldout'), heLoss !== null ? heLoss.toFixed(3) : '–', heSub);
-    addMetric(msg('changes'), num(track.globalStep || 0),
-      msg('submissionsSub', { ok: num(track.acceptedSubmissions || 0) }));
-    addMetric(msg('tokens'), fmtTokens(track.totalTokens || 0), '');
-    addMetric(msg('share'), `${fmtPct(track.trafficShare || 0)}%`,
+    addMetric(msg('changes'), num(optNum(track.globalStep) ?? 0),
+      msg('submissionsSub', { ok: num(optNum(track.acceptedSubmissions) ?? 0) }));
+    addMetric(msg('tokens'), fmtTokens(track.totalTokens), '');
+    addMetric(msg('share'), `${fmtPct(track.trafficShare)}%`,
       obsShare !== null ? msg('observedShare', { pct: fmtPct(obsShare) }) : '');
-    addMetric(msg('clients'), num(track.activeLeases || 0),
-      msg('clientsSub', { leases: num(track.activeLeases || 0), tasks: num(track.activeTasks || 0) }));
+    addMetric(msg('clients'), num(optNum(track.activeLeases) ?? 0),
+      msg('clientsSub', { leases: num(optNum(track.activeLeases) ?? 0), tasks: num(optNum(track.activeTasks) ?? 0) }));
     card.append(dl);
 
     const chartHost = el('div', { className: 'can-chart-host' });
@@ -693,33 +760,48 @@
         frag.append(el('p', { className: 'can-promo' }, msg('promotedNote', {
           track: String(latest.trackId),
           ver: String(latest.modelVersion || ''),
-          tokens: fmtTokens(latest.totalTokens || 0),
+          tokens: fmtTokens(latest.totalTokens),
         })));
       }
     }
 
     host.hidden = false;
     host.replaceChildren(frag);
+    activeChartHost = chartHost;
     mountChart(chartHost, track, canonical, historyCache.get(track.trackId) || null);
+    if (focusTab && activeTabBtn && typeof activeTabBtn.focus === 'function') {
+      activeTabBtn.focus();
+    }
   };
 
   const ensureHistory = async trackId => {
     if (!trackId) return;
-    const hist = await fetchJson(`/api/canary/tracks/${encodeURIComponent(trackId)}/loss_history?rounds=2000&pools=2000`);
-    if (hist && typeof hist === 'object') {
-      historyCache.set(trackId, hist);
-      if (lastStatus && selectedTrackId === trackId) {
-        renderSection(lastStatus);
+    const reqId = ++historyReqSeq;
+    const res = await fetchJson(`/api/canary/tracks/${encodeURIComponent(trackId)}/loss_history?rounds=2000&pools=2000`);
+    if (reqId !== historyReqSeq) return;
+    if (res.ok && res.data && typeof res.data === 'object') {
+      historyCache.set(trackId, res.data);
+      if (lastStatus && selectedTrackId === trackId && activeChartHost) {
+        const tracks = visibleTracksOf(lastStatus);
+        const track = tracks.find(t => t.trackId === trackId);
+        if (track) mountChart(activeChartHost, track, lastStatus.canonical || {}, res.data);
       }
     }
   };
 
   const refreshCanary = async () => {
-    const data = await fetchJson('/api/canary/status');
+    const res = await fetchJson('/api/canary/status');
+    if (!res.ok) {
+      // Older server (404/405/501) or initial failure -> stay cleanly hidden.
+      // Transient 5xx/network hiccup after already rendering -> preserve snapshot.
+      if (!lastStatus || res.status === 404 || res.status === 405 || res.status === 501) {
+        clearSection();
+      }
+      return;
+    }
+    const data = res.data;
     if (!data || typeof data !== 'object' || !Array.isArray(data.tracks)) {
-      lastStatus = null;
-      host.hidden = true;
-      host.replaceChildren();
+      clearSection();
       return;
     }
     lastStatus = data;
