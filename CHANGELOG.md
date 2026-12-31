@@ -4,6 +4,33 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.69 - 2026-12-31
+
+### New
+- Compare micro-batch sizes locally with `--batches`. On compatible coordinators, choose a local micro-batch size while keeping the same samples per optimiser update, and start a paired task before the second client joins (#566).
+- Added client support for experimental canary tracks, including capability headers, dual-revision weight caching, and per-track isolation for carried solo optimiser state and sparse error feedback (#577).
+
+### Changed
+- When experimental custom CUDA kernels are opted in on Ampere and newer NVIDIA GPUs, Crowd-v1.7 now prefers the zero-dependency deltanet_cuda v3 BF16 kernel over fla-core inside FLA cohorts as well, improving speed and reducing VRAM use (#546).
+- Apple Metal shader sources are now loaded lazily only when an MPS shader compiles, avoiding parsing them at startup on Windows and Linux, while consolidating low-VRAM device state and MLX Steel GEMM kernels (#550).
+- Unified the GUI and headless training round loops so retryable cohort memory and kernel aborts, exponential retry backoff, and between-round update checks behave consistently in both modes (#551).
+- Unified v1.6 and Crowd-v1.7 VRAM, placement, and batch-size planning onto a single model specification, and ensured optimiser offload and v1.7 model settings are respected when deciding GPU placement for Engram and checkpointing (#552).
+- Internal cleanup removing unused helper functions, unreachable icon fallback code, and outdated version notes from the client source (#582).
+- Consolidated duplicated CUDA and ROCm device helpers, cross-process file locking, and UI watchdog JavaScript evaluation into shared client helpers (#583).
+- Client delta encoders now share a single server-parameter delta iterator and gzip container writer across dense, NGD1, and sparse uploads. This also removes extra float32 scratch copies during SK1 error feedback and handles empty q4 engram tails cleanly (#585).
+
+### Fixed
+- A finished task is no longer shown as lost when the connection to the server has a short hiccup while the server is still processing the upload. The client keeps asking for the result (#568).
+- Flash mode no longer stops following its training engine on Windows set to Chinese, Korean or Japanese: the engine's output is now always read as UTF-8. On other Windows languages, dashes and dots in the log are no longer garbled (#570).
+- Updated the opt-in CrowdGPT v2 Rust engine to `v0.1.8-v17-optin` across all six platforms, fixing 16 GB Windows VRAM spilling and the INT8 activation-compression slowdown by making `act_compress` opt-in, calibrating DeltaNet VRAM budgets and Windows WDDM reserves, adding `B=1` micro-batch splitting on 10–16 GB GPUs, and adding an atomic CUDA PTX disk cache (#575).
+- When you stop training with "Stop after current task" and then use the GPU for another program, CrowdGPT no longer logs "Paused: VRAM taken by another app" after the training has already ended, and the Start button always works again. Previously the idle client could keep ignoring every Start click until the app was restarted (#579).
+- Downloaded weights are now checked against their SHA-256 before they are cached, so a broken file is not trained on. A rate-limited upload now gives up after the usual 15 minutes instead of blocking later rounds, a lasting refusal no longer makes the task fetch retry forever, and a recent partial download is kept so it can resume (#586).
+- On/off settings such as `CROWDGPT_ENGRAM`, `CROWDGPT_NO_UPDATE`, `CROWDGPT_R9700_FLA` and the custom kernel switches now take 1, true, yes or on and 0, false, no or off, so `CROWDGPT_ENGRAM=true` no longer turns engram off. A misspelled `CROWDGPT_LOG_LEVEL` now falls back to INFO instead of stopping the log file (#587).
+- With the update policy on "ask", pressing "Update now" during a round now installs only the version the notice showed, and a failed install asks again instead of installing later releases unasked. CROWDGPT_ROCM_AUTOUPDATE=0 on ROCm now also keeps client.py from replacing itself when the package fails to load (#588).
+- A task dropped because the trained weights went NaN/Inf, or because the GPU has no matching kernels, is now handed back to the server at once so the pool does not wait for it. Resuming a unit checkpoint no longer rewrites it right away, and a `--gpu` worker now refuses the rs-* and Burn engines with a clear message instead of training on the first GPU (#589).
+- On a machine with ROCm cards of different kinds, each card now gets its own attention order and chunk size instead of the first card's. A saved attention pick is checked again when the sequence length or precision changes (#590).
+- On a machine with several GPUs, a Blackwell card with an older Triton no longer turns FLA off for the other cards. The Crowd-v1.7 memory plan on CUDA now matches the DeltaNet kernel that really runs (#591).
+
 ## 4.68 - 2026-12-29
 
 ### Changed
