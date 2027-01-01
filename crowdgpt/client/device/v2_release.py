@@ -34,20 +34,20 @@ from crowdgpt.client.core import launcher, storage
 log = logging.getLogger("client")
 
 RELEASE_REPO = "seneca-lm/crowdgpt-v2"
-RELEASE_TAG = "v0.1.8-v17-optin"
+RELEASE_TAG = "v0.1.9-v17-optin"
 DEFAULT_RELEASE_URL = f"https://github.com/{RELEASE_REPO}/releases/download/{RELEASE_TAG}/"
 MAX_BYTES = 384 * 1024 * 1024
 CHECK_TIMEOUT_S = 300
 
-# Built-in SHA-256 pins for RELEASE_TAG assets (from CI SHA256SUMS.txt of v0.1.8-v17-optin).
+# Built-in SHA-256 pins for RELEASE_TAG assets (from CI SHA256SUMS.txt of v0.1.9-v17-optin).
 # A signed client manifest (`crowdgpt-v2 <target>: <sha256>`) overrides these pins.
 PINNED_SHA256: dict[str, str] = {
-    "linux-x86_64": "592dccd7aab755947946769da1d175745742f26d8d06e204eeb6a33a0691f063",
-    "linux-x86_64-cuda": "b767c41a225786e134b804ba4b5d0fdbec10f973b5d9974e4a9bced9777f6853",
-    "linux-x86_64-rocm": "c2611e1bb258c555fab5d9ab87072de73da967e1e11b38556200a721f1f6453a",
-    "windows-x86_64": "ce992f4e826c1fb0b4a81e687a71cfa85938b237f98c0e06625b5c94a863a608",
-    "windows-x86_64-cuda": "c633e14cfb49515011eae107cd1186c5ea672b1e8956480978c1178abb518bfc",
-    "macos-aarch64": "f631c7c2e87a0378314b244c9c89d4f46a05d448d6517591f148edb796c3cdaf",
+    "linux-x86_64": "0f93db4c89e293c89628ff51d24d16945507637c544fc9241611a84bc233b332",
+    "linux-x86_64-cuda": "9f22a35d515698d986e112605621561cbaa20422d634bd676802c81e51875d87",
+    "linux-x86_64-rocm": "9b922b72fc4be20c6bccb6e1c615a8d89013f5bbefccf1cda089e1ed8adbfb96",
+    "windows-x86_64": "6ee354b7abd1eee89b0892b67c186a1817d0793a3d711ade26001124744a6638",
+    "windows-x86_64-cuda": "8aeea07311c9cd1faddd2faa960293797db4987ab8190cbadee96ddbf01b808c",
+    "macos-aarch64": "781788682eee530a52139ee33bafbb29da8860d033adff4e1aaa405f6a3c0e1e",
 }
 
 _BACKEND_TO_DEVICE = {
