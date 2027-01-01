@@ -282,11 +282,18 @@ class CudaContextBudgetTests(unittest.TestCase):
     def test_rocm_fdinfo_own_vram_normalizes_8digit_pci_domain(self):
         # _nvml_pci_bus_id_from_props emits 16-char "00000000:03:00.0"; Linux DRM uses "0000:03:00.0".
         fake_cuda = _fake_cuda(RTX_FREE_INITIAL - CONTEXT_BYTES, RTX_TOTAL, pci_domain_id=0, pci_bus_id=3, pci_device_id=0)
-        with mock.patch.object(client.vram_budget, "torch", types.SimpleNamespace(cuda=fake_cuda, version=types.SimpleNamespace(hip="7.2.0"))), \
+        with mock.patch.object(client.vram_budget.sys, "platform", "linux"), \
+             mock.patch.object(client.vram_budget, "torch", types.SimpleNamespace(cuda=fake_cuda, version=types.SimpleNamespace(hip="7.2.0"))), \
              mock.patch.object(client.vram_budget, "_parse_rocm_fdinfo_dir", return_value=CONTEXT_BYTES) as parser:
             got = client.vram_budget._rocm_fdinfo_own_vram_bytes(0, total_bytes=RTX_TOTAL)
         self.assertEqual(got, CONTEXT_BYTES)
         parser.assert_called_once_with("/proc/self/fdinfo", target_pdev="0000:03:00.0")
+
+        with mock.patch.object(client.vram_budget.sys, "platform", "win32"), \
+             mock.patch.object(client.vram_budget, "torch", types.SimpleNamespace(cuda=fake_cuda, version=types.SimpleNamespace(hip="7.2.0"))), \
+             mock.patch.object(client.vram_budget, "_parse_rocm_fdinfo_dir", return_value=CONTEXT_BYTES) as win_parser:
+            self.assertEqual(client.vram_budget._rocm_fdinfo_own_vram_bytes(0, total_bytes=RTX_TOTAL), 0)
+        win_parser.assert_not_called()
 
 
 if __name__ == "__main__":

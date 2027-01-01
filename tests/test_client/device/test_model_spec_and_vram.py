@@ -160,7 +160,7 @@ class ModelSpecTests(unittest.TestCase):
                     opt_b = 0 if offload else (2 if u8 else 8)
                     expected_v17 = int(
                         spec17.dense_params * (4 + 4 + opt_b)
-                        + 28 * 2 * 4096 * 1536 * act_bytes
+                        + 28 * 2 * 4096 * 1536 * 4
                         + 2 * 4096 * (1536 * 14 + 4352 * 3) * act_bytes
                         + min(2 * 4096, 1024) * 65536 * 4 * 2
                         + int(cfg.ALLOCATOR_RESERVE_GB * GiB)
@@ -472,23 +472,30 @@ class DeduplicatedBatchSizingTests(unittest.TestCase):
         cfg = {"architecture": "CrowdV17"}
         with mock.patch.object(client.device_state, "train_backend", "CUDA"), \
              mock.patch.dict(client.device_state.memory_config, {"ram_gb": 13.58, "unified": False}):
-            # Removing the 34.94M overcount (533 MiB) and halving activations for BF16 makes
-            # bs=4 (13.2176 GiB) fit inside 13.58 GiB; FP32 still fits bs=2 (13.2176 GiB).
+            # Keeping the 28-layer residual stream in FP32 and scaling block working-set
+            # activations with act_bytes gives bs=2 (12.69 GiB BF16, 13.22 GiB FP32) at
+            # 13.58 GiB without over-declaring bs=4 (14.53 GiB BF16).
             self.assertEqual(
                 client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, act_bytes=2),
-                4,
+                2,
             )
             self.assertEqual(
                 client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, act_bytes=4),
                 2,
             )
-            # At 12.0 GiB, bs=2 with adamw32 + BF16 (12.0340 GiB) does not fit.
-            with mock.patch.dict(client.device_state.memory_config, {"ram_gb": 12.0, "unified": False}):
+            # A realistic 12 GB card (~10.5 GiB usable) stays at bs=2 in adamw8bit BF16 (9.00 GiB; bs=4 is 10.84 GiB).
+            with mock.patch.dict(client.device_state.memory_config, {"ram_gb": 10.5, "unified": False}):
+                self.assertEqual(
+                    client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw8bit", model_cfg=cfg, act_bytes=2),
+                    2,
+                )
+            # At 12.6 GiB, bs=2 with adamw32 + BF16 (12.69 GiB) does not fit.
+            with mock.patch.dict(client.device_state.memory_config, {"ram_gb": 12.6, "unified": False}):
                 self.assertEqual(
                     client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, act_bytes=2),
                     1,
                 )
-            # At 13.0 GiB, BF16 fits bs=2 while FP32 drops to bs=1.
+            # At 13.0 GiB, BF16 fits bs=2 (12.69 GiB) while FP32 drops to bs=1 (13.22 GiB).
             with mock.patch.dict(client.device_state.memory_config, {"ram_gb": 13.0, "unified": False}):
                 with mock.patch.object(client.accel, "_pick_autocast", return_value=(True, "bf16")):
                     self.assertEqual(
