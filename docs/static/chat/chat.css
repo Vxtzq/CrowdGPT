@@ -107,7 +107,11 @@
 .chat-dock button{position:relative;width:100%;height:100%;padding:0;border:0;border-radius:var(--r);background:none;display:grid;place-items:center;cursor:pointer}
 .chat-dock button svg{width:22px;height:22px;fill:none;stroke:var(--on-both);stroke-width:2.500;stroke-linecap:round;stroke-linejoin:round}
 .chat-dock button:disabled{cursor:default}.chat-dock button:disabled svg{opacity:.45}
-.chat-dock #chat-stop svg{fill:var(--on-both);stroke:none}
+/* stopping gets a button of its own, so it can't be taken for the symbol */
+.chat-dock:has(#chat-stop:not([hidden])) .chat-mark{visibility:hidden}
+.chat-dock #chat-stop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;height:58px;border-radius:14px;background:var(--ink);color:var(--paper);font:600 14px/1 var(--text)}
+.chat-dock #chat-stop:hover{background:color-mix(in srgb,var(--ink) 85%,var(--paper))}
+.chat-dock #chat-stop svg{width:20px;height:20px;fill:currentColor;stroke:none}
 .chat-fine{width:fit-content;max-width:620px;margin:8px auto 10px;padding:2px 10px;border-radius:var(--r);background:var(--paper);color:var(--soft);font-size:13.500px;line-height:1.45;text-align:center;text-wrap:balance}
 .chat-fine strong{font-weight:600}
 .chat-note{margin:14px var(--side);color:var(--soft);font-size:14px;text-align:center}
@@ -118,7 +122,7 @@
   .chat-log{padding-bottom:14px}.chat-seat{width:min(128px,15vh)}.chat-seat,.chat-suggest{margin-block:0 12px}.chat-empty{padding:0}.chat-empty h2{font-size:26px}.chat-empty p{font-size:15px;line-height:1.45;margin:8px 0 12px}.chat-suggest{margin-bottom:0}
   .chat-suggest button{width:100%}
   .chat-form{padding:0 12px}.chat-row{grid-template-columns:minmax(0,1fr) 62px;gap:4px}
-  .chat-dock{width:62px;height:46px}.chat-dock .chat-mark{width:57px;height:42px}
+  .chat-dock{width:62px;height:46px}.chat-dock #chat-stop{height:46px;gap:4px;border-radius:11px;font-size:13px}.chat-dock #chat-stop svg{width:16px;height:16px}.chat-dock .chat-mark{width:57px;height:42px}
   .chat-settings{gap:0 14px;padding-inline:14px}.chat-settings input[type=range]{width:74px}
   .chat-fine{font-size:12.500px}.chat-msg.assistant .chat-text{font-size:17.500px}
 }
