@@ -58,7 +58,7 @@ RUN P=$(python -c "import sysconfig; print(sysconfig.get_paths()['platlib'])") \
       && ln -sfn "$P/nvidia/cu13/include" /usr/local/cuda/include; \
     fi
 ENV CUDA_PATH=/usr/local/cuda \
-    LD_LIBRARY_PATH=/usr/local/cuda/lib64:/usr/local/nvidia/lib:/usr/local/nvidia/lib64
+    LD_LIBRARY_PATH=/usr/local/cuda/lib64:/usr/local/nvidia/lib:/usr/local/nvidia/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
 # Copy application code into /app (read-only at runtime; persistent state lives in /data).
 COPY . /app
