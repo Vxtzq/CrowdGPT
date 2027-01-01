@@ -81,7 +81,8 @@ class WindowsAmdDetectionTest(unittest.TestCase):
                     "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
                     "-Command", f"& '{ps1_quoted}' -TestNames @({quoted})",
                 ]
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                # PowerShell has taken over 30 s on a CI runner.
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
                 if expected is None:
                     self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 else:

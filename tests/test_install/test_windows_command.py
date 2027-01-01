@@ -258,10 +258,11 @@ class WindowsInstallIntegrationTests(unittest.TestCase):
                     "$env:CROWDGPT_TEST_PS_SCRIPT, [ref]$tokens, [ref]$errs); "
                     "if ($errs.Count -gt 0) { $errs | ForEach-Object { $_.Message }; exit 1 }"
                 )
+                # PowerShell has taken over 30 s on a CI runner.
                 proc = subprocess.run(
                     ["powershell", "-NoProfile", "-NonInteractive", "-Command", parse_cmd],
                     env={**os.environ, "CROWDGPT_TEST_PS_SCRIPT": str(script_path)},
-                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90,
                 )
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
