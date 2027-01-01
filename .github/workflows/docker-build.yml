@@ -1,0 +1,60 @@
+name: docker-build
+
+# Builds the CPU and CUDA images when something they are made from changes, and starts the client
+# in them like the publishing workflow does. Nothing is pushed or signed here, see
+# xpu-cuda-cpu-images.yml for that. The ROCm images are too big for a check on every pull request.
+on:
+  pull_request:
+    paths: &paths
+      - docker/**
+      - .dockerignore
+      - requirements.txt
+      - .github/workflows/docker-build.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [cpu, cuda]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build ${{ matrix.backend }}
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          docker compose -f docker/docker-compose.yml -f "docker/docker-compose.$BACKEND.yml" -f - \
+            build --print crowdgpt <<EOF \
+            | docker buildx bake -f - --load crowdgpt
+          services:
+            crowdgpt:
+              image: "crowdgpt-check:$BACKEND"
+              build:
+                network: default
+          EOF
+
+      - name: Start the client in it
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          docker run --rm --network none "crowdgpt-check:$BACKEND" sh -ec '
+            python -c "import torch"
+            python client.py --help
+          '

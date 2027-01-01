@@ -1,0 +1,49 @@
+name: alerts
+
+# Opens an issue when one of these workflows fails on main or release, and closes it once the
+# jobs that failed pass again. See .github/scripts/alert_failures.py.
+on:
+  workflow_run:
+    workflows:
+      - changelog
+      - checks
+      - codeql
+      - conflicts
+      - crowdgpt-rs
+      - docker-build
+      - installer-bootstrap
+      - labels
+      - rocm-images
+      - xpu-cuda-cpu-images
+    types: [completed]
+    branches: [main, release]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alerts-${{ github.event.workflow_run.name }}-${{ github.event.workflow_run.head_branch }}
+  queue: max
+
+jobs:
+  alert:
+    # A fork can have a branch called main too, so its pull requests are left out here.
+    if: >-
+      github.repository == 'Vxtzq/CrowdGPT' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event != 'pull_request' &&
+      contains(fromJSON('["success", "failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/alert_failures.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
