@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stable CrowdGPT installer bootstrapper for PyInstaller.
 
-At runtime it downloads the latest installer.py from the CrowdGPT main branch,
+At runtime it downloads the latest released installer.py (the release branch),
 checks that it is a plausible Python installer, caches it, and runs it in-process.
 pywebview and the OS GUI backend are bundled into the executable so the downloaded
 installer can open its window without a separate installer venv.
@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-INSTALLER_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/installer.py"
+INSTALLER_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/installer.py"
 MAX_INSTALLER_BYTES = 2 * 1024 * 1024
 MIN_INSTALLER_BYTES = 10_000
 REQUIRED_MARKERS = (

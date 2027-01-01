@@ -96,11 +96,11 @@ class InstallerTest(unittest.TestCase):
             self.assertTrue(found, name)
             self.assertEqual(set(found), {"main"}, name)
 
-    def test_both_bootstraps_fetch_the_latest_installer_from_main(self):
+    def test_every_bootstrap_fetches_the_installer_from_release(self):
         sh, bat = (REPO / "install.sh").read_text(), (REPO / "install.bat").read_text()
-        url = RAW + "main/installer.py"
-        self.assertIn(url, sh)
-        self.assertIn(url, bat)
+        frozen = (REPO / "installer_bootstrap.py").read_text(encoding="utf-8")
+        for text in (sh, bat, frozen):
+            self.assertEqual(re.findall(re.escape(RAW) + r"([^/]+)/installer\.py", text), ["release"])
         self.assertIn('if [[ "$BRANCH" == "release" ]]', sh)
         self.assertIn('if "!BRANCH!"=="release"', bat)
 

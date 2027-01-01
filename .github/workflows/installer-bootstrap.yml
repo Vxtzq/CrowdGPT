@@ -10,7 +10,7 @@ concurrency:
 
 # Every change to the bootstrap on main rebuilds it and replaces the Windows and Linux
 # files on the CrowdGPT-app release, which the Install page links to. The bootstrap
-# downloads installer.py from main each time it runs, so other installer changes need
+# downloads installer.py from release each time it runs, so other installer changes need
 # no rebuild. The macOS disk images are still made by hand.
 # A change to this file alone, such as a newer action, doesn't sign and replace them either.
 # Start it by hand to test one.
