@@ -42,3 +42,12 @@ def test_labels_for():
     areas = {"ci": [".github/**", "scripts/**"], "docker": ["docker/**"], "installer": ["install.sh"]}
     assert label_areas.labels_for(["docker/Dockerfile", "scripts/x.py"], areas) == ["ci", "docker"]
     assert label_areas.labels_for([], areas) == []
+
+
+def test_it_starts_with_a_workflow_that_exists():
+    yaml = pytest.importorskip("yaml")
+    folder = SCRIPT.parents[1] / "workflows"
+    names = {yaml.safe_load(f.read_text(encoding="utf-8"))["name"] for f in folder.glob("*.yml")}
+    config = yaml.safe_load((folder / "labels.yml").read_text(encoding="utf-8"))
+    on = config.get("on", config.get(True))   # YAML 1.1 reads "on" as true
+    assert set(on["workflow_run"]["workflows"]) <= names

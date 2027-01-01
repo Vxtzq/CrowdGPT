@@ -1,9 +1,13 @@
 name: labels
 
 # Puts area labels on open pull requests from the files they change, see .github/labeler.yml.
-# GitHub blocks pull_request_target in public repositories, so this runs every hour instead
-# and reads the pull requests through the API. It never checks out their code.
+# GitHub blocks pull_request_target in public repositories, so this runs when a pull request's
+# checks start and reads the pull requests through the API. It never checks out their code.
+# The schedule is a fallback, GitHub often runs it hours late.
 on:
+  workflow_run:
+    workflows: [checks]
+    types: [requested]
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
@@ -11,12 +15,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: labels
-
 jobs:
   area:
-    if: github.repository_owner == 'Vxtzq'
+    if: >-
+      github.repository_owner == 'Vxtzq' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request')
+    # On the job, so a skipped run for a push can't replace one that is waiting.
+    concurrency:
+      group: labels
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

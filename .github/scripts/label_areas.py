@@ -1,8 +1,8 @@
 """Puts area labels on open pull requests from the files they change, see labels.yml.
 
 The areas are in .github/labeler.yml. GitHub blocks pull_request_target in public repositories,
-so this runs on a schedule and reads each pull request through the API. It never checks out
-their code. A label only goes on; one added by hand stays even if its files are gone.
+so this runs when their checks start and reads each pull request through the API. It never checks
+out their code. A label only goes on; one added by hand stays even if its files are gone.
 DRY_RUN=1 prints what would happen and changes nothing.
 """
 import json
