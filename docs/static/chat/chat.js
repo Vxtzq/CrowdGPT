@@ -305,7 +305,7 @@ const waves = window.CrowdGPTWaves?.create({
     return { left: box.left + side, right: box.right - side, top: box.top, bottom: Math.min(box.bottom, end.bottom) }
   },
   temperature: () => chosenTemperature(),
-}) || { set() {}, rest() {}, pulse() {}, word() {}, burst() {}, tick() {}, kick() {} }
+}) || { set() {}, rest() {}, calm() {}, off() {}, pulse() {}, burst() {}, tick() {}, kick() {} }
 function dock(on) { cardEl.classList.toggle('docked', on); waves.set({ docked: on }) }
 
 function setChip(kind) {
@@ -600,6 +600,7 @@ async function createWasmModel(signal, onProgress) {
   const { instance } = await WebAssembly.instantiate(bytes, {})
   const wasm = instance
   const w = wasm.exports
+  waves.calm(true)
   setStatus(tr('wasm_memory'), 0)
   const modelPtr = w.alloc_buffer(MODEL_BYTES) >>> 0
   if (!modelPtr) throw new Error(tr('wasm_alloc'))
@@ -725,6 +726,7 @@ async function ensureModel() {
         const fileBytes = isEngram ? ENGRAM_BYTES : MODEL_BYTES
         const o = overallProgress(p.loaded || 0, p.total || 0, fileBytes, base, totalAll)
         const niceLabel = isEngram ? tr('engram_label') : tr('model_label')
+        waves.calm(useCachedWeights || !!p.cached || o.overall >= 99)   // from the cache into memory is work for the device, a download isn't
         if (p.cached) setStatus(tr('cached'), o.overall)
         else setStatus(tr('downloading', { label: niceLabel, pct: o.pct.toFixed(0) }), o.overall)
       }
@@ -732,6 +734,7 @@ async function ensureModel() {
       try {
         if (backend === 'webgpu') {
           if (!window.CrowdGPTWebGPU || !window.CrowdGPTWebGPUKernels || !window.CrowdGPTWebGPUModel || !window.CrowdGPTWebGPUForward) throw new Error('WebGPU module missing.')
+          waves.calm(true)
           setStatus(tr('webgpu_load'), 0)
           model = await createWebGpuModel(signal, onProgress)
         } else {
@@ -1131,12 +1134,11 @@ async function generateReply(turn) {
   const guard = Math.min(16, Math.max(0, maxNew - 4))
   let inThink = thinking && !raw, started = false
   for (const t of gen) { if (t.id === THINK_START) inThink = true; else if (t.id === THINK_END) inThink = false }
-  const mood = () => waves.set(inThink ? { melt: .7, spin: 1.1, wob: .3, sep: .35, working: true } : { melt: 0, spin: 0, wob: .1, working: true })
+  waves.off()
   view.working()
   if (gen.length) assistant.content = view.render(gen, inThink)
   while (gen.length < end) {
     if (state.stopRequested) break
-    mood()
     setStatus(tr('generating', { n: gen.length }), null)
     const logits = await model.nextLogits(ids)
     if (thinking && !raw && gen.length < guard) logits[THINK_END] = -Infinity
@@ -1145,14 +1147,10 @@ async function generateReply(turn) {
     if (STOP_IDS.has(next)) break
     const t = describeChoice(logits, next, tok)
     if (next === THINK_START) inThink = true
-    else if (next === THINK_END) {
-      inThink = false
-      waves.set({ sep: 0 })
-    }
+    else if (next === THINK_END) inThink = false
     else if (!tok.added?.has(next)) t.part = inThink ? 'think' : 'answer'
     t.born = performance.now()
     ids.push(next); gen.push(t)
-    if (t.part === 'answer') waves.word(1 - t.p)
     assistant.content = view.render(gen, inThink)
     await new Promise(r => setTimeout(r, 0))
   }
@@ -1221,7 +1219,7 @@ async function submitPrompt(text) {
       dock(false); showEmpty(); cardEl.classList.add('is-loading'); waves.set({ fill: 0, wob: .3 })
       setStatus(tr('first_load'), null)
       await ensureModel()
-      waves.set({ fill: 1 }); waves.pulse(1, 0, 520)
+      waves.calm(false); waves.set({ fill: 1 }); waves.pulse(1, 0, 520)
       await new Promise(r => setTimeout(r, 500))
       cardEl.classList.remove('is-loading')
     }
@@ -1247,7 +1245,6 @@ async function forkTurn(turn, index, other) {
   closePop()
   state.busy = true
   updateComposer()
-  waves.set({ sep: .7, melt: .4 }); waves.burst(.5, 420)
   await turn.view.drop(index)
   state.busy = false
   return newPath(turn, start)

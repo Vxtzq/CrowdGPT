@@ -79,7 +79,7 @@ function program(gl) {
 function create({ stage, canvas, hero, dock, quiet, temperature }) {
   const still = matchMedia('(prefers-reduced-motion:reduce)'), dark = matchMedia('(prefers-color-scheme:dark)')
   const S = { x: 0, y: 0, z: 1, vx: 0, vy: 0, vz: 0, sep: 0, melt: 0, wob: 0, ang: 0, fill: 1, calm: 0 }
-  const want = { sep: 0, melt: 0, wob: 0, spin: 0, fill: 1, docked: false, working: false }
+  const want = { sep: 0, melt: 0, wob: 0, spin: 0, fill: 1, docked: false, calm: false, off: false }
   const zone = [0, 0, 0, 0]
   let gl = null, U = null, pulses = [], running = false, visible = true, last = 0, drawn = 0, clock = 0, nextIdle = 1.2, side = 1, zoned = false
   let mouse = null
@@ -93,36 +93,33 @@ function create({ stage, canvas, hero, dock, quiet, temperature }) {
   canvas.addEventListener('webglcontextlost', () => fail('context lost'))
 
   const isDark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : dark.matches
+  const held = () => still.matches || want.calm
   function target(box) {
     const r = (want.docked ? dock : hero).getBoundingClientRect()
     const z = want.docked ? Math.min(r.width / 88, r.height / 65) : r.width / 76
     return { x: r.left - box.left + r.width / 2, y: r.top - box.top + r.height / 2, z }
   }
   function spring(k, to, dt, stiff, damp) { const v = 'v' + k; S[v] += ((to - S[k]) * stiff - S[v] * damp) * dt; S[k] += S[v] * dt }
-  function kick() { if (gl && visible && !running && !document.hidden) { running = true; last = 0; requestAnimationFrame(frame) } }
+  function kick() { if (gl && visible && !want.off && !running && !document.hidden) { running = true; last = 0; requestAnimationFrame(frame) } }
 
   /* where -1 sends the blue wave, 1 the yellow one, 0 both at once */
   function pulse(strength, where = 0, speed = 330) {
-    if (!gl || still.matches) return
+    if (!gl || held()) return
     pulses.push({ t: clock, k: strength, s: where, v: speed })
     if (pulses.length > N) pulses.shift()
     kick()
   }
-  /* While the model writes, only the symbol moves: it opens a little with doubt, averaged over the last words.
-     Waves here would compete with the text being read. */
-  function word(doubt) { set({ sep: want.sep * .7 + Math.min(1, doubt) * .5 * .3 }) }
   function burst(k = 1, speed = 420) { pulse(k, -1, speed); setTimeout(() => pulse(k, 1, speed), 140) }
   function tick(k = .3, speed = 300) { side = -side; pulse(k, side, speed) }
 
   function frame(now) {
-    if (!gl || !visible || document.hidden) { running = false; return }
+    if (!gl || !visible || want.off || document.hidden) { running = false; return }
     const active = want.melt || want.sep || want.spin || want.fill < 1 || pulses.length || mouse || S.melt > .01 || Math.abs(S.vx) + Math.abs(S.vy) > 1
-    /* the model needs the GPU more than this does, so draw less often while it works or nothing happens */
-    if (!still.matches && now - drawn < (want.working ? 30 : active ? 0 : 48)) { requestAnimationFrame(frame); return }
+    if (!held() && now - drawn < (active ? 0 : 48)) { requestAnimationFrame(frame); return }
     const dt = last ? Math.min(.05, (now - last) / 1000) : .016
     last = now; drawn = now; clock += dt
     const box = stage.getBoundingClientRect(), t = target(box)
-    if (still.matches) Object.assign(S, t, { sep: 0, melt: 0, wob: 0, ang: 0, fill: want.fill, calm: want.docked ? 1 : 0 })
+    if (held()) Object.assign(S, t, { sep: 0, melt: 0, wob: 0, ang: 0, fill: want.fill, calm: want.docked ? 1 : 0 })
     else {
       for (let i = 0; i < 4; i++) { spring('x', t.x, dt / 4, 84, 15.5); spring('y', t.y, dt / 4, 30, 10.5); spring('z', t.z, dt / 4, 58, 14) }
       const e = 1 - Math.exp(-dt * 6)
@@ -138,10 +135,9 @@ function create({ stage, canvas, hero, dock, quiet, temperature }) {
       else S.ang += (Math.round(S.ang / TURN) * TURN - S.ang) * (1 - Math.exp(-dt * 5))
       if (!want.docked && want.fill === 1 && clock > nextIdle) { burst(.42, 230); nextIdle = clock + 3.6 }
     }
-    if (want.working && !want.melt) for (const p of pulses) p.k *= Math.exp(-dt * 4)   // leftovers fade once the answer starts
-    pulses = pulses.filter(p => p.k > .01 && (clock - p.t) * p.v < 2300)
+    pulses = pulses.filter(p => (clock - p.t) * p.v < 2300)
     draw(box)
-    if (still.matches) { running = false; return }
+    if (held()) { running = false; return }
     requestAnimationFrame(frame)
   }
   function draw(box) {
@@ -163,8 +159,19 @@ function create({ stage, canvas, hero, dock, quiet, temperature }) {
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
-  function set(values) { Object.assign(want, values); kick() }
-  const rest = () => set({ sep: 0, melt: 0, wob: 0, spin: 0, fill: 1, working: false })
+  function set(values) {
+    Object.assign(want, values)
+    if (held()) {
+      pulses = []
+      if (!('calm' in values) && !('docked' in values) && want.fill > S.fill && want.fill - S.fill < .02) return
+    }
+    kick()
+  }
+  const rest = () => { stage.classList.remove('is-working'); set({ sep: 0, melt: 0, wob: 0, spin: 0, fill: 1, calm: false, off: false }) }
+  /* The model needs the device to itself. calm draws single frames, only when the symbol has filled a bit more.
+     off draws nothing at all, and the page shows the plain symbol in its place. */
+  const calm = (on) => { if (want.calm !== on) set({ calm: on }) }
+  const off = () => { stage.classList.add('is-working'); set({ calm: true, off: true, sep: 0, melt: 0, wob: 0, spin: 0 }) }
   addEventListener('pointermove', e => {
     const r = hero.getBoundingClientRect()
     const near = e.pointerType === 'mouse' && !want.docked && Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) < 420
@@ -180,7 +187,7 @@ function create({ stage, canvas, hero, dock, quiet, temperature }) {
     Object.assign(S, target(stage.getBoundingClientRect())); S.z *= .6
     kick(); setTimeout(() => burst(.9), 350)
   }
-  return { set, rest, pulse, word, burst, tick, kick }
+  return { set, rest, calm, off, pulse, burst, tick, kick }
 }
 window.CrowdGPTWaves = { create }
 }
