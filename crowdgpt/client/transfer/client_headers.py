@@ -24,6 +24,8 @@ def _protocol_headers():
 def _hardware_headers(force_mode=None):
     try: bs = batch_sizing.recommend_batch_size(config.MAX_SEQ_LEN, force_mode=force_mode)
     except Exception: bs = 1
+    try: bs_v17 = batch_sizing.recommend_batch_size_v17(4096, force_mode=force_mode)
+    except Exception: bs_v17 = 1
     gpu = hardware._accel_name()
     try:
         _ua, _ad = accel._pick_autocast(device_state.train_backend); autocast_str = "bf16" if _ua else "fp32"
@@ -31,11 +33,6 @@ def _hardware_headers(force_mode=None):
     native, can_fp32, can_8bit = optim_capability._detect_optim_capability()
     if gpu_pin._multi_gpu_heterogeneous():
         autocast_str = "fp32"
-    try:
-        bs_v17 = batch_sizing.recommend_batch_size_v17(
-            4096, force_mode=force_mode, act_bytes=(2 if autocast_str == "bf16" else 4)
-        )
-    except Exception: bs_v17 = 1
     global _LAST_AUTOCAST
     if device_state.train_backend: _LAST_AUTOCAST = autocast_str   # shown in the overview's GPU box
 

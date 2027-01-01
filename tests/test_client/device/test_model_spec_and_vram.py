@@ -156,33 +156,24 @@ class ModelSpecTests(unittest.TestCase):
         spec17 = me.ModelSpec.from_config(DEFAULT_V17_CFG)
         for u8 in (True, False):
             for offload in (False, True):
-                for act_bytes in (4, 2):
-                    opt_b = 0 if offload else (2 if u8 else 8)
-                    expected_v17 = int(
-                        spec17.dense_params * (4 + 4 + opt_b)
-                        + 28 * 2 * 4096 * 1536 * 4
-                        + 2 * 4096 * (1536 * 14 + 4352 * 3) * act_bytes
-                        + min(2 * 4096, 1024) * 65536 * 4 * 2
-                        + int(cfg.ALLOCATOR_RESERVE_GB * GiB)
-                    )
-                    self.assertEqual(
-                        client.batch_sizing.estimate_vram_bytes_v17(
-                            2, 4096, u8=u8, model_cfg=DEFAULT_V17_CFG, offload=offload, act_bytes=act_bytes
-                        ),
-                        expected_v17,
-                    )
-                    self.assertEqual(
-                        me.estimate_vram_bytes_for_spec(spec17, 2, 4096, u8, offload=offload, act_bytes=act_bytes),
-                        expected_v17,
-                    )
-        self.assertLess(
-            me.estimate_vram_bytes_v17(2, 4096, u8=False, model_cfg=DEFAULT_V17_CFG, act_bytes=2),
-            me.estimate_vram_bytes_v17(2, 4096, u8=False, model_cfg=DEFAULT_V17_CFG, act_bytes=4),
-        )
-        self.assertLess(
-            me.estimate_vram_bytes(2, 2048, u8=False, act_bytes=2),
-            me.estimate_vram_bytes(2, 2048, u8=False, act_bytes=4),
-        )
+                opt_b = 0 if offload else (2 if u8 else 8)
+                expected_v17 = int(
+                    spec17.dense_params * (4 + 4 + opt_b)
+                    + 28 * 2 * 4096 * 1536 * 4
+                    + 2 * 4096 * (1536 * 14 + 4352 * 3) * 4
+                    + min(2 * 4096, 1024) * 65536 * 4 * 2
+                    + int(cfg.ALLOCATOR_RESERVE_GB * GiB)
+                )
+                self.assertEqual(
+                    client.batch_sizing.estimate_vram_bytes_v17(
+                        2, 4096, u8=u8, model_cfg=DEFAULT_V17_CFG, offload=offload
+                    ),
+                    expected_v17,
+                )
+                self.assertEqual(
+                    me.estimate_vram_bytes_for_spec(spec17, 2, 4096, u8, offload=offload),
+                    expected_v17,
+                )
 
     def test_v17_spec_exact_variants_and_invariant(self):
         me = client.memory_estimate
@@ -468,156 +459,29 @@ class DeduplicatedBatchSizingTests(unittest.TestCase):
                  mock.patch.dict(os.environ, {"CROWDGPT_ROCM_BATCH": "4", "CROWDGPT_ROCM_VRAM_FRACTION": "0.85"}):
                 self.assertEqual(fn(force_mode="adamw8bit"), 4)
 
-    def test_v17_bf16_act_bytes_and_autodetect(self):
+    def test_v17_batch_sizing_thresholds_with_exact_param_count(self):
         cfg = {"architecture": "CrowdV17"}
-        with mock.patch.object(client.device_state, "train_backend", "CUDA"), \
-             mock.patch.dict(client.device_state.memory_config, {"ram_gb": 13.58, "unified": False}):
-            # Keeping the 28-layer residual stream in FP32 and scaling block working-set
-            # activations with act_bytes gives bs=2 (12.69 GiB BF16, 13.22 GiB FP32) at
-            # 13.58 GiB without over-declaring bs=4 (14.53 GiB BF16).
-            self.assertEqual(
-                client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, act_bytes=2),
-                2,
-            )
-            self.assertEqual(
-                client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, act_bytes=4),
-                2,
-            )
-            # A realistic 12 GB card (~10.5 GiB usable) stays at bs=2 in adamw8bit BF16 (9.00 GiB; bs=4 is 10.84 GiB).
-            with mock.patch.dict(client.device_state.memory_config, {"ram_gb": 10.5, "unified": False}):
-                self.assertEqual(
-                    client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw8bit", model_cfg=cfg, act_bytes=2),
-                    2,
-                )
-            # At 12.6 GiB, bs=2 with adamw32 + BF16 (12.69 GiB) does not fit.
-            with mock.patch.dict(client.device_state.memory_config, {"ram_gb": 12.6, "unified": False}):
-                self.assertEqual(
-                    client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, act_bytes=2),
-                    1,
-                )
-            # At 13.0 GiB, BF16 fits bs=2 (12.69 GiB) while FP32 drops to bs=1 (13.22 GiB).
-            with mock.patch.dict(client.device_state.memory_config, {"ram_gb": 13.0, "unified": False}):
-                with mock.patch.object(client.accel, "_pick_autocast", return_value=(True, "bf16")):
-                    self.assertEqual(
-                        client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg),
-                        2,
-                    )
-                with mock.patch.object(client.accel, "_pick_autocast", return_value=(False, None)):
-                    self.assertEqual(
-                        client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg),
-                        1,
-                    )
-                with mock.patch.object(client.accel, "_pick_autocast", side_effect=RuntimeError("no torch")):
-                    self.assertEqual(
-                        client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg),
-                        1,
-                    )
-
-    def test_client_headers_passes_act_bytes_to_v17_batch_sizing(self):
-        cases = (
-            ((True, "bf16"), False, 2),
-            ((False, None), False, 4),
-            ((True, "bf16"), True, 4),  # heterogeneous multi-GPU forces fp32
+        # Exact 661,049,233 param count removes 533 MiB of phantom VRAM under adamw32 so
+        # 16 GB cards keep bs=2 at 13.58 GB and 13.74 GB, while standard 12/16/24 GB cards
+        # preserve their existing adamw8bit buckets (2 / 4 / 8).
+        expected = (
+            (10.50, "adamw8bit", 2),
+            (10.50, "adamw32", 1),
+            (13.58, "adamw8bit", 4),
+            (13.58, "adamw32", 2),
+            (13.74, "adamw8bit", 4),
+            (13.74, "adamw32", 2),
+            (22.00, "adamw8bit", 8),
+            (22.00, "adamw32", 8),
         )
-        for pick_res, hetero, expected_act_bytes in cases:
-            with self.subTest(pick_res=pick_res, hetero=hetero), \
+        for ram_gb, mode, want_bs in expected:
+            with self.subTest(ram_gb=ram_gb, mode=mode), \
                  mock.patch.object(client.device_state, "train_backend", "CUDA"), \
-                 mock.patch.dict(client.device_state.memory_config, {"ram_gb": 16.0, "unified": False}), \
-                 mock.patch.object(client.accel, "_pick_autocast", return_value=pick_res), \
-                 mock.patch.object(client.gpu_pin, "_multi_gpu_heterogeneous", return_value=hetero), \
-                 mock.patch.object(client.batch_sizing, "recommend_batch_size", return_value=2), \
-                 mock.patch.object(client.batch_sizing, "recommend_batch_size_v17", return_value=2) as rec17:
-                hdrs = client.client_headers._hardware_headers(force_mode="adamw32")
-            rec17.assert_called_once_with(4096, force_mode="adamw32", act_bytes=expected_act_bytes)
-            self.assertEqual(hdrs["X-Client-Autocast"], "bf16" if expected_act_bytes == 2 else "fp32")
-
-    def test_rounds_call_spec_recommend_bs_handles_act_bytes_signature(self):
-        fn_with = mock.Mock(return_value=2)
-        self.assertEqual(
-            client.rounds._call_spec_recommend_bs(
-                fn_with, 4096, force_mode="adamw32", model_cfg=DEFAULT_V17_CFG, offload=True, act_bytes=2
-            ),
-            2,
-        )
-        fn_with.assert_called_once_with(4096, force_mode="adamw32", model_cfg=DEFAULT_V17_CFG, offload=True, act_bytes=2)
-
-        seen = {}
-        def fn_without(sl, force_mode=None, model_cfg=None, offload=False):
-            seen.update({"sl": sl, "force_mode": force_mode, "offload": offload})
-            return 1
-
-        self.assertEqual(
-            client.rounds._call_spec_recommend_bs(
-                fn_without, 4096, force_mode="adamw32", model_cfg=DEFAULT_V17_CFG, offload=False, act_bytes=2
-            ),
-            1,
-        )
-        self.assertEqual(seen, {"sl": 4096, "force_mode": "adamw32", "offload": False})
-
-    def test_rounds_threads_act_bytes_into_recommend_batch_size_v17(self):
-        import contextlib
-        import threading
-
-        class _FakeHB:
-            def __init__(self, *a, **kw): self.tid = None
-            def start(self): pass
-            def should_stop(self): return False
-            def close(self): return None
-
-        class _FakeDS:
-            def __init__(self, *a, **kw):
-                self.ci = self.off = 0
-                self.sub_size = self.chunk_size = 100
-                self.n = 10
-
-        for ua, expected_act_bytes in ((True, 2), (False, 4)):
-            with self.subTest(ua=ua):
-                md = {
-                    "taskId": "task-act",
-                    "globalStep": 1,
-                    "currentRound": 1,
-                    "modelSize": 16,
-                    "engramParams": 0,
-                    "weights": {"source": "huggingface"},
-                    "modelConfig": dict(DEFAULT_V17_CFG),
-                    "datasetConfig": {"tokensPerSample": 4097},
-                    "crossCheck": {
-                        "enabled": True, "targetSeed": 1, "targetLocalSteps": 2,
-                        "targetBatchSize": 2, "targetAccumSteps": 1,
-                        "targetAutocast": "bf16" if ua else "fp32",
-                        "targetOptimizer": "adamw_fp32",
-                        "targetDeltaNetKernel": "torch",
-                    },
-                }
-                rs = {"current_round": 1, "max_round_hours": 2.0, "round_elapsed_hours": 0.0}
-                rec_spy = mock.Mock(return_value=1)
-                with contextlib.ExitStack() as stack:
-                    stack.enter_context(mock.patch.object(client.device_state, "train_backend", "CUDA"))
-                    stack.enter_context(mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(type="cuda", index=0)))
-                    stack.enter_context(mock.patch.dict(client.device_state.memory_config, {"ram_gb": 13.58, "unified": False}))
-                    stack.enter_context(mock.patch.object(client.config, "USE_HF_WEIGHTS", True))
-                    stack.enter_context(mock.patch.object(client.config, "ENGRAM_ACTIVE", False))
-                    stack.enter_context(mock.patch.object(client.round_wait, "wait_for_round", return_value=rs))
-                    stack.enter_context(mock.patch.object(client.heartbeat, "HeartbeatManager", _FakeHB))
-                    stack.enter_context(mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md))
-                    stack.enter_context(mock.patch.object(client.weights, "fetch_weights_from_hf", return_value=(types.SimpleNamespace(numel=lambda: 16), None)))
-                    stack.enter_context(mock.patch.object(client.hf_cache, "prune_hf_cache"))
-                    stack.enter_context(mock.patch.object(client.hardware, "_check_arch_and_warn", return_value=True))
-                    stack.enter_context(mock.patch.object(client.round_autocast, "resolve", return_value=(ua, None, True)))
-                    stack.enter_context(mock.patch.object(client.crowd_v17, "_v17_fla_compatible_for_device", return_value=False))
-                    stack.enter_context(mock.patch.object(client.tokenizer, "start_v17_tokenizer_loader"))
-                    stack.enter_context(mock.patch.object(client.dataset, "StreamingShardDataset", _FakeDS))
-                    stack.enter_context(mock.patch.object(client.batch_sizing, "recommend_batch_size_v17", rec_spy))
-                    stack.enter_context(mock.patch.object(client.offload_plan, "decide", return_value=True))
-                    stack.enter_context(mock.patch.object(client.model_build, "build_with_oom_retry", return_value=(None, 2)))
-                    stack.enter_context(mock.patch.object(client.heap, "_trim_heap"))
-                    stack.enter_context(mock.patch.object(client.heap, "_rss_gb", return_value=0.0))
-                    stack.enter_context(mock.patch.object(client.accel, "_clear_accel_cache"))
-                    client.rounds.run_single_round_wrapper("https://coord.invalid", None, threading.Event(), lambda *a: None)
-                self.assertEqual(rec_spy.call_count, 2)
-                self.assertEqual(rec_spy.call_args_list[0].kwargs["act_bytes"], expected_act_bytes)
-                self.assertEqual(rec_spy.call_args_list[1].kwargs["act_bytes"], expected_act_bytes)
-                self.assertTrue(rec_spy.call_args_list[1].kwargs["offload"])
+                 mock.patch.dict(client.device_state.memory_config, {"ram_gb": ram_gb, "unified": False}):
+                self.assertEqual(
+                    client.batch_sizing.recommend_batch_size_v17(4096, force_mode=mode, model_cfg=cfg),
+                    want_bs,
+                )
 
 
 if __name__ == "__main__":

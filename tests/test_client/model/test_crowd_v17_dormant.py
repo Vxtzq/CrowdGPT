@@ -768,8 +768,7 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             bs16 = C.batch_sizing.recommend_batch_size(2048, force_mode="adamw8bit")
             bs17 = C.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw8bit")
             hdrs = C.client_headers._hardware_headers(force_mode="adamw8bit")
-            # At 12 GB budget, 4096-ctx v1.7 fits bs=4 in both FP32 (11.89 GiB) and BF16 (10.84 GiB)
-            # after removing the 34.94M param overcount while keeping the FP32 residual stream.
+            # At 12 GB budget, 4096-ctx v1.7 fits bs=4 (11.89 GiB) after removing the 34.94M param overcount.
             self.assertLessEqual(bs17, bs16)
             self.assertGreaterEqual(bs17, 1)
             self.assertEqual(bs17, 4)

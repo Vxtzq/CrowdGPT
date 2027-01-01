@@ -2,7 +2,7 @@
 import os
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import accel, device_state, optim_capability, memory_estimate
+from crowdgpt.client.device import device_state, optim_capability, memory_estimate
 
 
 def _recommend_batch_size(estimator, force_mode=None, offload=False):
@@ -39,36 +39,27 @@ def _recommend_batch_size(estimator, force_mode=None, offload=False):
     return best
 
 
-def recommend_batch_size(sl=config.MAX_SEQ_LEN, force_mode=None, offload=False, act_bytes=None):
+def recommend_batch_size(sl=config.MAX_SEQ_LEN, force_mode=None, offload=False):
     """force_mode: None = native (8bit if available, else 32); "adamw8bit" = force 8bit (2 bytes/param);
     "adamw32" = force fp32 (8 bytes/param). Forcing matters because 8bit<->fp32 changes the VRAM
     estimate by ~6 bytes per param on the optimizer state, which can be the difference between
     fitting and OOMing at model build. offload=True drops the fp32 optimizer state from the GPU
     estimate (matching _plan_placement when optimizer offload keeps Adam state in host RAM)."""
-    cd = 4 if act_bytes is None else int(act_bytes)
     return _recommend_batch_size(
-        lambda bs, u8, opt_offload: memory_estimate.estimate_vram_bytes(bs, sl, u8, offload=opt_offload, act_bytes=cd),
+        lambda bs, u8, opt_offload: memory_estimate.estimate_vram_bytes(bs, sl, u8, offload=opt_offload),
         force_mode=force_mode, offload=offload,
     )
 
 
-def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None, offload=False, act_bytes=4):
+def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None, offload=False):
     """Conservative VRAM estimate for Crowd-v1.7 (6+8x2+6, 661M core, 65k vocab, 4096 ctx)."""
-    return memory_estimate.estimate_vram_bytes_v17(bs, sl=sl, u8=u8, model_cfg=model_cfg, offload=offload, act_bytes=act_bytes)
+    return memory_estimate.estimate_vram_bytes_v17(bs, sl=sl, u8=u8, model_cfg=model_cfg, offload=offload)
 
 
-def recommend_batch_size_v17(sl=4096, force_mode=None, model_cfg=None, offload=False, act_bytes=None):
+def recommend_batch_size_v17(sl=4096, force_mode=None, model_cfg=None, offload=False):
     """Batch size recommendation sized for Crowd-v1.7 (default 4096 context)."""
-    if act_bytes is None:
-        try:
-            _ua, _ = accel._pick_autocast(device_state.train_backend)
-            cd = 2 if _ua else 4
-        except Exception:
-            cd = 4
-    else:
-        cd = int(act_bytes)
     return _recommend_batch_size(
-        lambda bs, u8, opt_offload: estimate_vram_bytes_v17(bs, sl, u8, model_cfg=model_cfg, offload=opt_offload, act_bytes=cd),
+        lambda bs, u8, opt_offload: estimate_vram_bytes_v17(bs, sl, u8, model_cfg=model_cfg, offload=opt_offload),
         force_mode=force_mode, offload=offload,
     )
 

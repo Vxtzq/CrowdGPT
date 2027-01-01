@@ -100,33 +100,23 @@ class EstimateAndBatchSizingOffloadTests(unittest.TestCase):
                  mock.patch.object(C.device_state, "train_backend", "CUDA"), \
                  mock.patch.dict(C.device_state.memory_config, {"ram_gb": ram_gb, "unified": False}):
                 self.assertEqual(
-                    C.batch_sizing.recommend_batch_size_v17(
-                        4096, force_mode="adamw32", model_cfg=V17_CFG, offload=False, act_bytes=4
-                    ),
+                    C.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=V17_CFG, offload=False),
                     1,
                 )
                 self.assertGreaterEqual(
-                    C.batch_sizing.recommend_batch_size_v17(
-                        4096, force_mode="adamw32", model_cfg=V17_CFG, offload=True, act_bytes=4
-                    ),
+                    C.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=V17_CFG, offload=True),
                     2,
                 )
                 self.assertEqual(
-                    C.batch_sizing.recommend_batch_size_v17(
-                        4096, force_mode="adamw8bit", model_cfg=V17_CFG, offload=True, act_bytes=4
-                    ),
-                    C.batch_sizing.recommend_batch_size_v17(
-                        4096, force_mode="adamw8bit", model_cfg=V17_CFG, offload=False, act_bytes=4
-                    ),
+                    C.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw8bit", model_cfg=V17_CFG, offload=True),
+                    C.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw8bit", model_cfg=V17_CFG, offload=False),
                 )
 
-        # 8 GB cards still cannot fit bs=2 in FP32 even with optimizer offload, so pre-degrade stays active.
+        # 8 GB cards still cannot fit bs=2 even with optimizer offload, so pre-degrade stays active.
         with mock.patch.object(C.device_state, "train_backend", "CUDA"), \
              mock.patch.dict(C.device_state.memory_config, {"ram_gb": 8.0, "unified": False}):
             self.assertEqual(
-                C.batch_sizing.recommend_batch_size_v17(
-                    4096, force_mode="adamw32", model_cfg=V17_CFG, offload=True, act_bytes=4
-                ),
+                C.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=V17_CFG, offload=True),
                 1,
             )
 

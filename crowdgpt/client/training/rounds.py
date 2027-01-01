@@ -1,5 +1,5 @@
 """Runs one training round: sequences the steps of a task, with the calibration and accumulation loops."""
-import gc, inspect, logging, math, os, threading, time
+import gc, logging, math, os, threading, time
 import torch
 
 from crowdgpt.client.core import launcher, phase_timing, profiler, errors, storage, device_id, config, jsonsafe, throughput, envvars
@@ -14,20 +14,6 @@ from crowdgpt.client.training import (
 )
 
 log = logging.getLogger("client")
-
-
-def _call_spec_recommend_bs(fn, sl, *, force_mode, model_cfg, offload=False, act_bytes=None):
-    kw = {"force_mode": force_mode, "model_cfg": model_cfg}
-    if offload:
-        kw["offload"] = True
-    if act_bytes is not None:
-        try:
-            params = inspect.signature(fn).parameters
-            if "act_bytes" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
-                kw["act_bytes"] = act_bytes
-        except (TypeError, ValueError):
-            pass
-    return fn(sl, **kw)
 
 
 def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
@@ -199,9 +185,9 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             raise errors.CohortKernelAbort("server assigned 'fla' DeltaNet kernel, but fla is unavailable on this device/dtype; rejoining next round as 'torch'.")
         _beta_step = projection._emb_shared_beta(md.get("createdAt"), override=(model_cfg or {}).get("embShared"))
         _bs_est = (
-            _call_spec_recommend_bs(model_spec.recommend_batch_size, sl, force_mode=optim_mode, model_cfg=model_cfg, act_bytes=_act_bytes_override)
+            model_spec.recommend_batch_size(sl, force_mode=optim_mode, model_cfg=model_cfg)
             if model_spec.recommend_batch_size is not None
-            else (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg, act_bytes=_act_bytes_override)
+            else (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg)
                   if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode))
         )
         batch_sizing._BS_STATE["declared"] = int(_bs_est)
@@ -239,9 +225,9 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             predegrade = std_predegrade
             if predegrade and offload:
                 _bs_est_offload = (
-                    _call_spec_recommend_bs(model_spec.recommend_batch_size, sl, force_mode=optim_mode, model_cfg=model_cfg, offload=True, act_bytes=_act_bytes_override)
+                    model_spec.recommend_batch_size(sl, force_mode=optim_mode, model_cfg=model_cfg, offload=True)
                     if model_spec.recommend_batch_size is not None
-                    else (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg, offload=True, act_bytes=_act_bytes_override)
+                    else (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg, offload=True)
                           if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode, offload=True))
                 )
                 predegrade = placement._cohort_predegrade(cc_bs, _bs_est_offload)

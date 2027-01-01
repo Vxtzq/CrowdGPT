@@ -183,30 +183,27 @@ class ModelSpec:
         )
 
 
-def estimate_vram_bytes_for_spec(spec, bs, sl, u8, offload=False, act_bytes=4):
-    cd = int(act_bytes or 4)
+def estimate_vram_bytes_for_spec(spec, bs, sl, u8, offload=False):
     opt_b = 0 if offload else (2 if u8 else 8)
     param_bytes = spec.dense_params * (4 + 4 + opt_b)
     if spec.is_v17:
-        # The residual stream saved across checkpoint boundaries stays fp32 in CrowdV17
-        # (matching _v17_initial_ckpt_plan); only the per-block working set scales with act_bytes.
-        act = spec.n_eff_layers * bs * sl * spec.dim * 4 + bs * sl * (spec.dim * 14 + spec.mlp_hidden * 3) * cd
+        act = spec.n_eff_layers * bs * sl * spec.dim * 4 + bs * sl * (spec.dim * 14 + spec.mlp_hidden * 3) * 4
         loss = min(bs * sl, spec.default_ce_chunk) * spec.vocab_size * 4 * 2
     else:
-        act = spec.n_eff_layers * bs * sl * spec.dim * 4 + bs * sl * (spec.dim * 12 + spec.mlp_hidden * 3) * cd
+        act = spec.n_eff_layers * bs * sl * spec.dim * 4 + bs * sl * (spec.dim * 12 + spec.mlp_hidden * 3) * 4
         loss = bs * spec.default_ce_chunk * spec.vocab_size * 4
     workspace = int(config.ALLOCATOR_RESERVE_GB * 1024 ** 3)
     return int(param_bytes + act + loss + workspace)
 
 
-def estimate_vram_bytes(bs, sl, u8, offload=False, act_bytes=4):
-    return estimate_vram_bytes_for_spec(ModelSpec.from_config(None), bs, sl, u8, offload=offload, act_bytes=act_bytes)
+def estimate_vram_bytes(bs, sl, u8, offload=False):
+    return estimate_vram_bytes_for_spec(ModelSpec.from_config(None), bs, sl, u8, offload=offload)
 
 
-def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None, offload=False, act_bytes=4):
+def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None, offload=False):
     """Conservative VRAM estimate for Crowd-v1.7 (6+8x2+6, 661M core, 65k vocab, 4096 ctx)."""
     cfg = {**(model_cfg if isinstance(model_cfg, dict) else {}), "architecture": "CrowdV17"}
-    return estimate_vram_bytes_for_spec(ModelSpec.from_config(cfg), bs, sl, u8, offload=offload, act_bytes=act_bytes)
+    return estimate_vram_bytes_for_spec(ModelSpec.from_config(cfg), bs, sl, u8, offload=offload)
 
 def _checkpoint_extra_bytes(bs, sl):
     """Extra activation memory if checkpointing is disabled.
