@@ -82,7 +82,7 @@ function create({ stage, canvas, hero, dock, quiet, temperature }) {
   const want = { sep: 0, melt: 0, wob: 0, spin: 0, fill: 1, docked: false, calm: false, off: false }
   const zone = [0, 0, 0, 0]
   let gl = null, U = null, pulses = [], running = false, visible = true, last = 0, drawn = 0, clock = 0, nextIdle = 1.2, side = 1, zoned = false
-  let mouse = null
+  let mouse = null, settle = false
 
   const fail = (why) => { console.warn('Chat waves are off:', why); gl = null; canvas.hidden = true; stage.classList.add('no-waves') }
   try {
@@ -119,6 +119,7 @@ function create({ stage, canvas, hero, dock, quiet, temperature }) {
     const dt = last ? Math.min(.05, (now - last) / 1000) : .016
     last = now; drawn = now; clock += dt
     const box = stage.getBoundingClientRect(), t = target(box)
+    if (settle) { Object.assign(S, t, { vx: 0, vy: 0, vz: 0, sep: 0, melt: 0, wob: 0, ang: 0, fill: 1, calm: want.docked ? 1 : 0 }); settle = false }   // nothing was drawn for a while, so start from where the symbol belongs
     if (held()) Object.assign(S, t, { sep: 0, melt: 0, wob: 0, ang: 0, fill: want.fill, calm: want.docked ? 1 : 0 })
     else {
       for (let i = 0; i < 4; i++) { spring('x', t.x, dt / 4, 84, 15.5); spring('y', t.y, dt / 4, 30, 10.5); spring('z', t.z, dt / 4, 58, 14) }
@@ -167,7 +168,7 @@ function create({ stage, canvas, hero, dock, quiet, temperature }) {
     }
     kick()
   }
-  const rest = () => { stage.classList.remove('is-working'); set({ sep: 0, melt: 0, wob: 0, spin: 0, fill: 1, calm: false, off: false }) }
+  const rest = () => { settle = want.off || settle; stage.classList.remove('is-working'); set({ sep: 0, melt: 0, wob: 0, spin: 0, fill: 1, calm: false, off: false }) }
   /* The model needs the device to itself. calm draws single frames, only when the symbol has filled a bit more.
      off draws nothing at all, and the page shows the plain symbol in its place. */
   const calm = (on) => { if (want.calm !== on) set({ calm: on }) }
