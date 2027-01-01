@@ -4,6 +4,7 @@ const root = document.documentElement, UP = root.dataset.root || './', NS = 'htt
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e }
 const svg = (tag, attrs = {}, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e }
 const LANG = root.lang || 'en', EN = LANG === 'en', tr = (s, v = {}) => (window.L10N?.[s] ?? s).replace(/\{(\w+)\}/g, (_, k) => v[k])   // tr: the words in the language of the page
+const offlineWhen = () => { const s = tr('The server can’t be reached right now. Try again in a moment.'); return $('.tiles-when') && /[.!?。！？…]$/.test(s) ? s.slice(0, -1) : s }
 const num = (n, d = 0, least = 0) => Number(n).toLocaleString(LANG, { maximumFractionDigits: d, minimumFractionDigits: least }), short = (n, digits = 1, fixed = false) => !EN ? Number(n).toLocaleString(LANG, { notation: 'compact', compactDisplay: 'long', maximumFractionDigits: digits, minimumFractionDigits: fixed ? digits : 0 }) : n >= 1e9 ? num(n / 1e9, digits, fixed ? digits : 0) + ' billion' : n >= 1e6 ? num(n / 1e6, digits, fixed ? digits : 0) + ' million' : num(n)
 const clock = ts => new Date(ts * 1000).toLocaleString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const store = { get: k => { try { return localStorage.getItem(k) } catch { return null } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k) } catch {} } }
@@ -148,7 +149,7 @@ const refresh = async () => {
     D = { at: Date.now() / 1000, stats, pools, rounds, geo, ever: Object.keys(ever?.by_alpha2 || {}), log: Array.isArray(log?.events) ? log.events : [], live: true }; draw()
   } catch (e) {
     console.info('Live numbers unavailable:', e.message); if (D) return
-    for (const when of $$('[data-n="when"]')) when.textContent = tr('The server can’t be reached right now. Try again in a moment.')
+    for (const when of $$('[data-n="when"]')) when.textContent = offlineWhen()
   }
 }
 
@@ -248,7 +249,7 @@ views.push(d => {
   const lastVal = done ? Number(done.loss) : (Number.isFinite(statLast) && statLast !== 0 ? statLast : hist.length ? hist.at(-1) : (Number.isFinite(statLast) ? statLast : null))
   const firstVal = r.length ? startOf(r) : hist.length ? hist[0] : null
   put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens, 2, true)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', lastVal != null ? num(lastVal, 2, 2) : '–'); put('loss-first', firstVal != null ? num(firstVal, 2, 2) : '–'); put('choices', lastVal != null ? num(perplexity(lastVal)) : '–'); put('choices-first', firstVal != null ? num(perplexity(firstVal)) : '–')
-  put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('The server can’t be reached right now. Try again in a moment.'))
+  put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : offlineWhen())
   const sig3 = n => { const p = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2); return Math.round(n / p) * p }
   const rate = n => { const s = sig3(n); return s >= 1e6 ? num(s / 1e6, s >= 1e8 ? 0 : s >= 1e7 ? 1 : 2) + 'M' : s >= 1e3 ? num(s / 1e3, s >= 1e5 ? 0 : s >= 1e4 ? 1 : 2) + 'K' : num(s) }
   if ($('[data-n="tps"]') && window.CrowdRates) {
