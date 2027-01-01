@@ -1,0 +1,15 @@
+# Keeps the pinned GitHub Actions current, in one pull request a week.
+# New releases wait 7 days first, so a compromised one has time to be pulled.
+# Security updates don't wait.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
