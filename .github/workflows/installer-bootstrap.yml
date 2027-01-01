@@ -167,7 +167,7 @@ jobs:
       - name: Upload unsigned Windows bootstrap for SignPath
         id: upload-unsigned-windows
         if: steps.signpath-config.outputs.enabled == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signpath-unsigned-windows-x86_64
           path: dist/installer-bootstrap/CrowdGPT-Installer-windows-x86_64.exe
@@ -238,14 +238,14 @@ jobs:
 
       - name: Upload test-signed Windows bootstrap for inspection
         if: steps.signpath-config.outputs.enabled == 'true' && steps.verify-signature.outputs.trusted == 'false'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signpath-test-signed-windows-x86_64
           path: dist/installer-bootstrap-signed/CrowdGPT-Installer-windows-x86_64.exe
           if-no-files-found: error
           retention-days: 14
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-bootstrap-${{ matrix.name }}
           path: dist/installer-bootstrap/
@@ -266,7 +266,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: installer-bootstrap-*
           path: artifacts
