@@ -1,21 +1,32 @@
 name: labels
 
-# Puts area labels on pull requests from the files they change, see .github/labeler.yml.
-# pull_request_target can label pull requests from forks. It never checks out their code.
+# Puts area labels on open pull requests from the files they change, see .github/labeler.yml.
+# GitHub blocks pull_request_target in public repositories, so this runs every hour instead
+# and reads the pull requests through the API. It never checks out their code.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: labels
+
 jobs:
   area:
+    if: github.repository_owner == 'Vxtzq'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write   # creates a label the first time it is used
       pull-requests: write
     steps:
-      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/label_areas.py
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,4 +1,4 @@
-# Labels for pull requests by the files they change, used by .github/workflows/labels.yml.
+# Labels for pull requests by the files they change, used by .github/scripts/label_areas.py.
 app:
   - changed-files:
       - any-glob-to-any-file:

@@ -1,0 +1,44 @@
+"""How .github/scripts/label_areas.py reads labeler.yml and matches files."""
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[2] / ".github" / "scripts" / "label_areas.py"
+spec = importlib.util.spec_from_file_location("label_areas", SCRIPT)
+label_areas = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(label_areas)
+
+
+def test_the_real_config_reads():
+    areas = label_areas.read_areas(label_areas.CONFIG.read_text(encoding="utf-8"))
+    assert areas and all(areas.values())
+
+
+def test_a_line_it_does_not_know_is_an_error():
+    with pytest.raises(ValueError):
+        label_areas.read_areas("ci:\n  - changed-files:\n      - all-globs-to-all-files:\n          - '.github/**'\n")
+
+
+@pytest.mark.parametrize("glob, path, hit", [
+    ("client.py", "client.py", True),
+    ("client.py", "tests/client.py", False),
+    ("docs/**", "docs/a/b.md", True),
+    ("docs/**/*.html", "docs/index.html", True),
+    ("docs/**/*.html", "docs/pt/install/index.html", True),
+    ("docs/**/*.html", "docs/pt/install/index.md", False),
+    ("requirements*.txt", "requirements_cuda.txt", True),
+    ("requirements*.txt", "sub/requirements.txt", False),
+    ("src/crowdgpt_server/anchor_*.py", "src/crowdgpt_server/anchor_state.py", True),
+    ("src/crowdgpt_server/anchor_*.py", "src/crowdgpt_server/x/anchor_state.py", False),
+    (".github/**", ".github/workflows/labels.yml", True),
+    ("docs/CNAME", "docs/CNAMEx", False),
+])
+def test_globs_match_like_actions_labeler(glob, path, hit):
+    assert bool(label_areas.glob_regex(glob).match(path)) is hit
+
+
+def test_labels_for():
+    areas = {"ci": [".github/**", "scripts/**"], "docker": ["docker/**"], "installer": ["install.sh"]}
+    assert label_areas.labels_for(["docker/Dockerfile", "scripts/x.py"], areas) == ["ci", "docker"]
+    assert label_areas.labels_for([], areas) == []
