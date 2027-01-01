@@ -43,7 +43,7 @@ Code is placed as `crowdgpt/<domain>/<area>/<module>.py`: the domain is who it i
 | `installer.py`, `uninstall.py`, `install.sh`, `install.bat`, `detect_amd_gpu.ps1` | The documented install commands and the launchers of existing installs point at them. |
 | `requirements*.txt` | Read by the installer and the Docker image, one file per PyTorch build. |
 | `pyproject.toml`, `uv.lock` | Project metadata for working from a checkout with uv. |
-| `installer_bootstrap.py` | Built into the standalone installer binaries, which download `installer.py` from `main` and run it. |
+| `installer_bootstrap.py` | Built into the standalone installer binaries, which download `installer.py` from `release` and run it. |
 | `sign.py` | `python3 sign.py` signs a release. It runs `scripts/sign_release.py release`. |
 | `CHANGELOG.md` | Written by the changelog workflow from the notes in `changes/next/` when a release is signed. |
 | `burn_gui.py` | The desktop window for the Burn trainer, reusing `client.html`. A Flash install without the torch stub falls back to it by this path. |

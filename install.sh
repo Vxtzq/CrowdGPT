@@ -27,7 +27,7 @@ fi
 set -Eeuo pipefail
 
 REPO_URL="https://github.com/Vxtzq/CrowdGPT.git"
-INSTALLER_URL="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/installer.py"
+INSTALLER_URL="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/installer.py"
 REPO_DIR="CrowdGPT"
 BACKEND_OVERRIDE=""
 LAUNCH=1
@@ -195,7 +195,7 @@ if [[ -n "${CROWDGPT_INSTALL_SYNC_ONLY:-}" ]]; then exit 0; fi
 # ── 3. installer.py + logo discovery ──
 INSTALLER_PY="$PWD/installer.py"
 if [[ "$BRANCH" == "release" ]]; then
-    log "Fetching the latest installer script from main ..."
+    log "Fetching the latest released installer script ..."
     INSTALLER_TMP="$(mktemp "${TMPDIR:-/tmp}/crowdgpt-installer.XXXXXX.py")"
     if command -v curl >/dev/null 2>&1; then
         curl -fsSL "$INSTALLER_URL" -o "$INSTALLER_TMP" || true
@@ -204,9 +204,9 @@ if [[ "$BRANCH" == "release" ]]; then
     fi
     if [[ -s "$INSTALLER_TMP" ]] && grep -q -- '--logo-dark' "$INSTALLER_TMP"; then
         INSTALLER_PY="$INSTALLER_TMP"
-        ok "Using the latest installer.py from main"
+        ok "Using the latest released installer.py"
     else
-        warn "Could not fetch the latest installer.py from main; using the repository copy."
+        warn "Could not fetch the latest released installer.py; using the repository copy."
         rm -f "$INSTALLER_TMP" || true
         INSTALLER_TMP=""
     fi

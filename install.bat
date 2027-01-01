@@ -12,7 +12,7 @@ REM ASCII-only. CRLF line endings. Do not add emoji/em-dash.
 REM ============================================================
 
 set "REPO_URL=https://github.com/Vxtzq/CrowdGPT.git"
-set "INSTALLER_URL=https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/installer.py"
+set "INSTALLER_URL=https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/installer.py"
 if not defined REPO_DIR set "REPO_DIR=%USERPROFILE%\CrowdGPT"
 set "PASS_ARGS="
 set "OWNED="
@@ -144,27 +144,27 @@ if defined INSTALLER_BACKUP if exist "!INSTALLER_BACKUP!" (
     set "INSTALLER_PY=!INSTALLER_BACKUP!"
 )
 if "!BRANCH!"=="release" (
-    set "MAIN_INSTALLER=!TEMP!\CrowdGPT-installer-!RANDOM!-!RANDOM!.py"
-    echo Fetching the latest installer script from main ...
+    set "NEW_INSTALLER=!TEMP!\CrowdGPT-installer-!RANDOM!-!RANDOM!.py"
+    echo Fetching the latest released installer script ...
     where curl.exe >nul 2>&1
     if not errorlevel 1 (
-        curl.exe -fsSL -o "!MAIN_INSTALLER!" "!INSTALLER_URL!" >nul 2>&1
+        curl.exe -fsSL -o "!NEW_INSTALLER!" "!INSTALLER_URL!" >nul 2>&1
     )
-    if not exist "!MAIN_INSTALLER!" (
-        powershell -NoProfile -ExecutionPolicy ByPass -Command "Invoke-WebRequest -UseBasicParsing -Uri '!INSTALLER_URL!' -OutFile '!MAIN_INSTALLER!'" >nul 2>&1
+    if not exist "!NEW_INSTALLER!" (
+        powershell -NoProfile -ExecutionPolicy ByPass -Command "Invoke-WebRequest -UseBasicParsing -Uri '!INSTALLER_URL!' -OutFile '!NEW_INSTALLER!'" >nul 2>&1
     )
-    set "USE_MAIN="
-    if exist "!MAIN_INSTALLER!" (
-        findstr /C:"--logo-dark" "!MAIN_INSTALLER!" >nul
+    set "USE_NEW="
+    if exist "!NEW_INSTALLER!" (
+        findstr /C:"--logo-dark" "!NEW_INSTALLER!" >nul
         if not errorlevel 1 (
-            set "INSTALLER_PY=!MAIN_INSTALLER!"
-            set "USE_MAIN=1"
+            set "INSTALLER_PY=!NEW_INSTALLER!"
+            set "USE_NEW=1"
         )
     )
-    if defined USE_MAIN (
-        echo Using the latest installer.py from main
+    if defined USE_NEW (
+        echo Using the latest released installer.py
     ) else (
-        echo WARNING: could not fetch the latest installer.py from main, using the local copy
+        echo WARNING: could not fetch the latest released installer.py, using the local copy
     )
 )
 if not exist "!INSTALLER_PY!" (
@@ -268,7 +268,7 @@ if defined LOGO_DARK  set LAUNCH_ARGS=!LAUNCH_ARGS! --logo-dark "!LOGO_DARK!"
 
 "%INSTALLER_VENV%\Scripts\python.exe" "!INSTALLER_PY!" !LAUNCH_ARGS! !PASS_ARGS!
 set "RC=%ERRORLEVEL%"
-if defined MAIN_INSTALLER del /q "!MAIN_INSTALLER!" >nul 2>&1
+if defined NEW_INSTALLER del /q "!NEW_INSTALLER!" >nul 2>&1
 if defined INSTALLER_BACKUP del /q "!INSTALLER_BACKUP!" >nul 2>&1
 
 if not "%RC%"=="0" (
