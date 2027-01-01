@@ -39,7 +39,7 @@ crowdgpt --headless --backend rs-metal   # Mac avec Apple silicon</code></pre></
 crowdgpt --headless --backend v2-rocm     # AMD
 crowdgpt --headless --backend v2-vulkan   # autres cartes
 crowdgpt --headless --backend v2-metal    # Mac avec Apple silicon</code></pre></div>
-<p>Il ne s’entraîne qu’avec d’autres clients CrowdGPT v2, donc tant qu’ils sont peu nombreux en ligne une tâche peut mettre plus de temps à démarrer. <code>CROWDGPT_V2_BIN</code> lance votre propre build au lieu du téléchargement.</p>
+<p><code>CROWDGPT_V2_BIN</code> lance votre propre build au lieu du téléchargement.</p>
 <p>Depuis la version 4.70, <code>v2-vulkan</code> s’entraîne en fp32, car le fp16 débordait et faisait perdre des tours en paire. C’est plus lent et demande plus de mémoire sur la carte que <code>v2-cuda</code> ou <code>v2-rocm</code>, qui s’entraînent en bf16.</p>
 <h2 id="kernels">Kernels<a class="anchor" href="#kernels" aria-label="Lien vers cette section">#</a></h2>
 <p>Un kernel est le morceau de code qui fait un calcul lourd sur la carte. Le client PyTorch choisit ses kernels tout seul au début d'une tâche et note son choix dans le journal. Vous n'avez rien à changer. Les variables ci-dessous servent aux tests et à ceux qui mesurent, et se définissent avant de lancer le client.</p>
