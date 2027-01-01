@@ -13,7 +13,7 @@
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../static/site.css?v=9fb6b7d6de12">
-<link rel="stylesheet" href="../static/chat/chat.css?v=be1389b276cf">
+<link rel="stylesheet" href="../static/chat/chat.css?v=d4b461144613">
 </head>
 <body class="chat">
 <a class="skip" href="#main">Skip to the text</a>
@@ -44,7 +44,7 @@
 <label for="chat-thinking"><input id="chat-thinking" type="checkbox" checked><span>Enable thinking</span></label>
 <label for="chat-template"><input id="chat-template" type="checkbox"><span>Disable chat template</span></label>
 </div></div>
-<div class="chat-dock" id="chat-dock"><svg class="chat-mark" viewBox="0 0 76 56" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><button id="chat-send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button><button id="chat-stop" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="3"/></svg><span>Stop</span></button></div></div>
+<div class="chat-dock" id="chat-dock"><svg class="chat-mark" viewBox="0 0 76 56" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><button id="chat-send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button><button id="chat-stop" type="button" aria-label="Stop" title="Stop" hidden><svg viewBox="0 0 76 56" aria-hidden="true"><path d="M22 0h32l16 28-16 28H22L6 28z"/><rect x="26" y="16" width="24" height="24" rx="2"/></svg></button></div></div>
 <p class="chat-fine"><strong>Not preference-aligned.</strong> Crowd-v1.7 can say harmful or inaccurate things, and you are responsible for the output.</p>
 </form>
 </div>
