@@ -680,8 +680,8 @@ function formatChat(messages, thinking = true) {
     }
     out += `<|im_start|>${role}\n${content}<|im_end|>\n`
   }
-  out += '<|im_start|>assistant\n'
-  if (!thinking) out += '<|think|>\n<|/think|>\n'
+  out += '<|im_start|>assistant\n<|think|>\n'
+  if (!thinking) out += '<|/think|>\n'
   return out
 }
 
@@ -783,15 +783,15 @@ async function generateReply(assistant, body, history) {
       turn.history.every((m, i) => history[i] === m)) {
     const user = history[history.length - 1]
     const content = String(user.content || '').trim().replace(/<\|/g, '< |')
-    const suffix = `<|im_end|>\n<|im_start|>user\n${content}<|im_end|>\n<|im_start|>assistant\n` +
-      (thinking ? '' : '<|think|>\n<|/think|>\n')
+    const suffix = `<|im_end|>\n<|im_start|>user\n${content}<|im_end|>\n<|im_start|>assistant\n<|think|>\n` +
+      (thinking ? '' : '<|/think|>\n')
     const candidate = turn.processed.concat(turn.pending, tok.encodeIds(suffix))
     if (candidate.length <= Math.max(64, MAX_CONTEXT - maxNew)) ids = candidate
   }
   if (!ids) ids = promptIds(history, maxNew, thinking, disableTemplate)
   let started = false
   const THINK_START = 65480, THINK_END = 65481
-  let inThink = false
+  let inThink = thinking && !disableTemplate
   const thinkIds = [], answerIds = []
   let thinkBox = null, thinkSummary = null, thinkTextEl = null, answerEl = null
   const render = () => {
@@ -829,7 +829,8 @@ async function generateReply(assistant, body, history) {
     if (state.stopRequested) break
     setStatus(tr('generating', { n: step }), null)
     const logits = await model.nextLogits(ids)
-    if (thinking && !disableTemplate && step < 16) logits[THINK_END] = -Infinity
+    const thinkGuard = Math.min(16, Math.max(0, maxNew - 4))
+    if (thinking && !disableTemplate && step < thinkGuard) logits[THINK_END] = -Infinity
     started = true
     const next = sampleToken(logits, temperature)
     if (STOP_IDS.has(next)) break
