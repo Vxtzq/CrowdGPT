@@ -51,6 +51,32 @@ class ChatWebGPUShadersTest(unittest.TestCase):
                 f"stale cache-buster in {page.relative_to(DOCS)}: got {m.group(1)}, expected {want_hash}",
             )
 
+    def test_chat_pages_cache_bust_their_own_files(self):
+        for name in ("chat.css", "waves.js", "chat.js"):
+            want = hashlib.sha256((CHAT_STATIC / name).read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:12]
+            for page in CHAT_PAGES:
+                with self.subTest(file=name, page=str(page.relative_to(DOCS))):
+                    self.assertIn(f'static/chat/{name}?v={want}"', page.read_text(encoding="utf-8"))
+
+    def test_chat_pages_have_every_element_the_script_uses(self):
+        script = (CHAT_STATIC / "chat.js").read_text(encoding="utf-8")
+        ids = set(re.findall(r"\$\('#(chat-[a-z-]+)'\)", script))
+        self.assertIn("chat-waves", ids)
+        for page in CHAT_PAGES:
+            html = page.read_text(encoding="utf-8")
+            with self.subTest(page=str(page.relative_to(DOCS))):
+                self.assertEqual([i for i in sorted(ids) if f'id="{i}"' not in html], [])
+                self.assertLess(html.index("static/chat/waves.js"), html.index("static/chat/chat.js"))
+
+    def test_chat_strings_exist_in_every_language(self):
+        script = (CHAT_STATIC / "chat.js").read_text(encoding="utf-8")
+        table = script[script.index("const STRINGS = {"):script.index("const tr = ")]
+        langs = re.split(r"\n  ([a-z]{2}): \{", table)[1:]
+        keys = {lang: set(re.findall(r"(?:^|, |\n)\s*([a-z_]+): '", body)) for lang, body in zip(langs[::2], langs[1::2])}
+        self.assertEqual(set(keys), {"en", "fr", "es", "de", "pt", "zh", "ja"})
+        for lang, have in keys.items():
+            self.assertEqual(have, keys["en"], lang)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,17 @@ const STRINGS = {
     note_webgpu: 'WebGPU is available. The model runs locally on your GPU.',
     note_wasm: 'WebGPU is not available here, so the model runs in the WebAssembly fallback on your CPU. It is slower, but still local.',
     first_load: 'The first message downloads about 2 GB of weights. Your browser keeps them cached for next time.',
+    bars: 'Each bar is a piece of the answer. Tall ones are where the model hesitated.',
+    pick_other: 'Pick another one and the answer continues from there.',
+    no_other: 'Nothing else came close.',
+    copy: 'Copy',
+    copied: 'Copied',
+    again: 'Try again',
+    path: 'Path {n} of {total}',
+    path_prev: 'Previous path',
+    path_next: 'Next path',
+    considered: 'What else the model considered',
+    wave: 'Send a wave',
   },
   fr: {
     you: 'Vous', checking: 'Vérification de l’appareil…', webgpu: 'WebGPU', wasm: 'WebAssembly (secours)',
@@ -63,6 +74,17 @@ const STRINGS = {
     note_webgpu: 'WebGPU est disponible. Le modèle tourne localement sur votre GPU.',
     note_wasm: 'WebGPU n’est pas disponible ici, le modèle tourne donc dans le secours WebAssembly sur votre processeur. C’est plus lent, mais toujours local.',
     first_load: 'Le premier message télécharge environ 2 Go de poids. Votre navigateur les garde en cache pour la prochaine fois.',
+    bars: 'Chaque barre est un morceau de la réponse. Les plus hautes montrent où le modèle a hésité.',
+    pick_other: 'Choisissez-en un autre et la réponse reprend à partir de là.',
+    no_other: 'Rien d’autre ne s’en approchait.',
+    copy: 'Copier',
+    copied: 'Copié',
+    again: 'Réessayer',
+    path: 'Version {n} sur {total}',
+    path_prev: 'Version précédente',
+    path_next: 'Version suivante',
+    considered: 'Ce que le modèle a aussi envisagé',
+    wave: 'Envoyer une onde',
   },
   es: {
     you: 'Tú', checking: 'Comprobando el dispositivo…', webgpu: 'WebGPU', wasm: 'WebAssembly (respaldo)',
@@ -85,6 +107,17 @@ const STRINGS = {
     note_webgpu: 'WebGPU está disponible. El modelo se ejecuta localmente en tu GPU.',
     note_wasm: 'WebGPU no está disponible aquí, así que el modelo se ejecuta en el respaldo WebAssembly sobre tu CPU. Es más lento, pero sigue siendo local.',
     first_load: 'El primer mensaje descarga unos 2 GB de pesos. El navegador los guarda en caché para la próxima vez.',
+    bars: 'Cada barra es un trozo de la respuesta. Las altas son donde el modelo dudó.',
+    pick_other: 'Elige otro y la respuesta sigue desde ahí.',
+    no_other: 'Nada más se acercaba.',
+    copy: 'Copiar',
+    copied: 'Copiado',
+    again: 'Probar otra vez',
+    path: 'Camino {n} de {total}',
+    path_prev: 'Camino anterior',
+    path_next: 'Camino siguiente',
+    considered: 'Qué más consideró el modelo',
+    wave: 'Enviar una onda',
   },
   de: {
     you: 'Du', checking: 'Gerät wird geprüft…', webgpu: 'WebGPU', wasm: 'WebAssembly-Ersatz',
@@ -107,6 +140,17 @@ const STRINGS = {
     note_webgpu: 'WebGPU ist verfügbar. Das Modell läuft lokal auf deiner GPU.',
     note_wasm: 'WebGPU ist hier nicht verfügbar, daher läuft das Modell im WebAssembly-Ersatz auf deiner CPU. Es ist langsamer, aber weiterhin lokal.',
     first_load: 'Die erste Nachricht lädt etwa 2 GB Gewichte herunter. Der Browser hält sie für das nächste Mal im Cache.',
+    bars: 'Jeder Balken ist ein Stück der Antwort. Bei den hohen hat das Modell gezögert.',
+    pick_other: 'Wähle ein anderes, und die Antwort geht von dort aus weiter.',
+    no_other: 'Nichts anderes kam infrage.',
+    copy: 'Kopieren',
+    copied: 'Kopiert',
+    again: 'Noch einmal',
+    path: 'Variante {n} von {total}',
+    path_prev: 'Vorherige Variante',
+    path_next: 'Nächste Variante',
+    considered: 'Was das Modell noch erwogen hat',
+    wave: 'Eine Welle senden',
   },
   pt: {
     you: 'Tu', checking: 'A verificar o dispositivo…', webgpu: 'WebGPU', wasm: 'WebAssembly (alternativa)',
@@ -129,6 +173,17 @@ const STRINGS = {
     note_webgpu: 'O WebGPU está disponível. O modelo corre localmente na tua GPU.',
     note_wasm: 'O WebGPU não está disponível aqui, por isso o modelo corre na alternativa WebAssembly no teu processador. É mais lento, mas continua a ser local.',
     first_load: 'A primeira mensagem transfere cerca de 2 GB de pesos. O navegador guarda-os em cache para a próxima vez.',
+    bars: 'Cada barra é um pedaço da resposta. As altas são onde o modelo hesitou.',
+    pick_other: 'Escolhe outro e a resposta continua a partir daí.',
+    no_other: 'Mais nada andou perto.',
+    copy: 'Copiar',
+    copied: 'Copiado',
+    again: 'Tentar outra vez',
+    path: 'Caminho {n} de {total}',
+    path_prev: 'Caminho anterior',
+    path_next: 'Caminho seguinte',
+    considered: 'O que mais o modelo considerou',
+    wave: 'Enviar uma onda',
   },
   zh: {
     you: '你', checking: '正在检查设备…', webgpu: 'WebGPU', wasm: 'WebAssembly 后备',
@@ -151,6 +206,17 @@ const STRINGS = {
     note_webgpu: 'WebGPU 可用。模型在你的 GPU 上本地运行。',
     note_wasm: '这里没有 WebGPU，因此模型在 CPU 上通过 WebAssembly 后备运行。速度较慢，但仍完全在本地。',
     first_load: '第一条消息会下载约 2 GB 的权重。浏览器会缓存它们，下次无需重新下载。',
+    bars: '每一条代表回答中的一小段。越高，说明模型在那里越犹豫。',
+    pick_other: '选择另一个，回答就会从那里继续。',
+    no_other: '没有其他接近的选项。',
+    copy: '复制',
+    copied: '已复制',
+    again: '再试一次',
+    path: '第 {n} 条，共 {total} 条',
+    path_prev: '上一条',
+    path_next: '下一条',
+    considered: '模型还考虑过的选项',
+    wave: '发出一道波',
   },
   ja: {
     you: 'あなた', checking: 'デバイスを確認中…', webgpu: 'WebGPU', wasm: 'WebAssembly フォールバック',
@@ -173,6 +239,17 @@ const STRINGS = {
     note_webgpu: 'WebGPU が利用できます。モデルはあなたの GPU 上でローカルに動きます。',
     note_wasm: 'ここでは WebGPU が使えないため、CPU 上の WebAssembly フォールバックでモデルを動かします。遅くなりますが、ローカルで実行されます。',
     first_load: '最初のメッセージで約 2 GB の重みをダウンロードします。ブラウザがキャッシュするので次回は不要です。',
+    bars: '1 本の棒が回答のひとかけらです。高いところはモデルが迷った部分です。',
+    pick_other: '別の候補を選ぶと、そこから回答が続きます。',
+    no_other: 'ほかに近い候補はありませんでした。',
+    copy: 'コピー',
+    copied: 'コピーしました',
+    again: 'もう一度',
+    path: '{total} 通り中 {n} 番目',
+    path_prev: '前の回答',
+    path_next: '次の回答',
+    considered: 'モデルが考えたほかの候補',
+    wave: '波を送る',
   },
 }
 const tr = (key, vars = {}) => {
@@ -199,6 +276,9 @@ const chipEl = $('#chat-chip')
 const chipTextEl = $('#chat-chip-text')
 const noteEl = $('#chat-note')
 const emptyEl = $('#chat-empty')
+const seatEl = $('#chat-seat')
+const temperatureOutEl = $('#chat-temperature-value')
+const popEl = $('#chat-pop')
 const cardEl = $('.chat-card')
 
 const state = {
@@ -213,7 +293,20 @@ const state = {
   abort: null,
   loadingAbort: null,
   progressStage: 'idle',
+  turn: null,
 }
+
+const waves = window.CrowdGPTWaves?.create({
+  stage: cardEl, canvas: $('#chat-waves'), hero: seatEl, dock: $('#chat-dock'),
+  quiet: () => {
+    if (!cardEl.classList.contains('docked')) return (cardEl.classList.contains('is-loading') ? statusEl : $('#chat-words')).getBoundingClientRect()
+    const box = logEl.getBoundingClientRect(), end = logEl.lastElementChild.getBoundingClientRect()
+    const side = Math.max(0, (box.width - 760) / 2)
+    return { left: box.left + side, right: box.right - side, top: box.top, bottom: Math.min(box.bottom, end.bottom) }
+  },
+  temperature: () => chosenTemperature(),
+}) || { set() {}, rest() {}, pulse() {}, word() {}, burst() {}, tick() {}, kick() {} }
+function dock(on) { cardEl.classList.toggle('docked', on); waves.set({ docked: on }) }
 
 function setChip(kind) {
   if (!chipEl) return
@@ -231,27 +324,27 @@ function setStatus(text, pct) {
     progressEl.hidden = true
   } else {
     progressEl.hidden = false
-    fillEl.style.width = Math.max(0, Math.min(100, Number(pct) || 0)) + '%'
+    const part = Math.max(0, Math.min(100, Number(pct) || 0))
+    fillEl.style.width = part + '%'
+    if (state.loading) waves.set({ fill: Math.min(.985, part / 100) })
   }
 }
 function setNote(text) { if (noteEl) noteEl.textContent = text }
 
+/* The chat fills what is left of the window under the site's header. */
 function fitChatCard() {
   if (!cardEl) return
   const top = cardEl.getBoundingClientRect().top + window.scrollY
-  const headerH = cardEl.querySelector('.chat-top')?.offsetHeight || 0
-  const formH = cardEl.querySelector('.chat-form')?.offsetHeight || 0
-  const usableMin = headerH + formH + 140
-  const available = window.innerHeight - top - 16
-  const h = Math.max(usableMin, Math.min(820, Math.floor(available)))
-  cardEl.style.height = h + 'px'
-  cardEl.style.minHeight = '0'
+  cardEl.style.height = Math.max(460, window.innerHeight - top) + 'px'
+  waves.kick()
 }
 
 function updateComposer() {
   const hasText = inputEl.value.trim().length > 0
   sendEl.disabled = state.busy || !hasText
+  sendEl.hidden = state.busy
   stopEl.hidden = !state.busy
+  logEl.setAttribute('aria-busy', state.busy)
   inputEl.disabled = state.busy
   clearEl.disabled = state.busy || !state.messages.length
 }
@@ -282,11 +375,14 @@ function scrollLog(force = false) {
 
 function clearChat() {
   if (state.busy) return
+  closePop()
   state.wasmTurn = null
+  state.turn = null
   if (state.model?.reset) state.model.reset()
   state.messages = []
   for (const el of logEl.querySelectorAll('.chat-msg')) el.remove()
   showEmpty()
+  dock(false)
   setStatus('', null)
   updateComposer()
 }
@@ -767,110 +863,348 @@ function sampleToken(logits, temperature = 0.8, topP = 0.9) {
   return cand[keep - 1][0]
 }
 
-async function generateReply(assistant, body, history) {
+/* What the model itself thought of a token, before temperature: its probability and the runners-up. */
+function describeChoice(logits, chosen, tok) {
+  let max = -Infinity
+  for (let i = 0; i < logits.length; i++) if (logits[i] > max) max = logits[i]
+  let sum = 0
+  const top = []
+  for (let i = 0; i < logits.length; i++) {
+    const p = Math.exp(logits[i] - max)
+    sum += p
+    if (top.length < 8 || p > top[top.length - 1].p) {
+      let at = top.length
+      while (at > 0 && top[at - 1].p < p) at--
+      top.splice(at, 0, { id: i, p })
+      if (top.length > 8) top.pop()
+    }
+  }
+  const usable = (o) => o.id !== chosen && o.p / sum >= .02 && !STOP_IDS.has(o.id) && !tok.added?.has(o.id) && !tok.decodeIds([o.id]).includes('\uFFFD')
+  return {
+    id: chosen,
+    p: Math.exp(logits[chosen] - max) / sum,
+    others: top.filter(usable).slice(0, 4).map(o => ({ id: o.id, p: o.p / sum })),
+  }
+}
+
+const percent = (p) => p >= .995 ? '>99%' : p < .01 ? '<1%' : Math.round(p * 100) + '%'
+const label = (id) => {
+  const text = state.tokenizer.decodeIds([id])
+  return text.trim() || (text.includes('\n') ? '↵' : '␣')
+}
+let pinned = null, pinnedAt = 0
+function closePop() {
+  if (!pinned) return
+  const view = pinned
+  pinned = null
+  popEl.hidden = true
+  view.mark(-1)
+}
+
+/* One reply on the page: reasoning, answer, a bar per token, and the buttons under it. */
+function createReplyView(body, actions) {
   const tok = state.tokenizer
-  const model = state.model
-  const maxNew = chosenMaxTokens()
-  const temperature = chosenTemperature()
+  const make = (tag, cls) => { const el = document.createElement(tag); el.className = cls; return el }
+  const button = (key, run) => {
+    const b = make('button', 'chat-quiet')
+    b.type = 'button'; b.textContent = tr(key); b.addEventListener('click', run)
+    return b
+  }
+  const think = make('details', 'chat-think'), thinkSummary = document.createElement('summary'), thinkText = make('div', 'chat-think-text')
+  think.append(thinkSummary, thinkText); think.hidden = true
+  const answer = make('div', 'chat-answer')
+  const bars = make('div', 'chat-bars')
+  bars.hidden = true; bars.tabIndex = 0
+  bars.setAttribute('role', 'slider'); bars.setAttribute('aria-label', tr('bars')); bars.setAttribute('aria-valuemin', '1')
+  const under = make('div', 'chat-under'), key = make('span', 'chat-key'), paths = make('span', 'chat-paths'), pathText = make('span', '')
+  key.textContent = tr('bars')
+  const prev = button('path_prev', () => actions.show(-1)), next = button('path_next', () => actions.show(1))
+  for (const [b, sign] of [[prev, '‹'], [next, '›']]) { b.setAttribute('aria-label', b.textContent); b.textContent = sign }
+  paths.append(prev, pathText, next)
+  const copy = button('copy', async () => {
+    try { await navigator.clipboard.writeText(text().trim()); copy.textContent = tr('copied') } catch {}
+    setTimeout(() => { copy.textContent = tr('copy') }, 1400)
+  })
+  const again = button('again', () => actions.again())
+  under.append(key, paths, copy, again); under.hidden = true
+  body.textContent = ''
+  body.append(think, answer, bars, under)
+
+  let gen = [], tokens = [], pieces = [], decoded = '', at = -1, locked = false
+  const text = () => pieces.join('').replace(/^\s+/, '')
+  const nodes = (i) => answer.querySelectorAll(`[data-t="${i}"]`)
+
+  /* A token can end in the middle of a character, so each piece is what the text grew by. */
+  function grow() {
+    tokens = gen.filter(t => t.part === 'answer')
+    for (let i = pieces.length; i < tokens.length; i++) {
+      const now = tok.decodeIds(tokens.slice(0, i + 1).map(t => t.id)).replace(/\uFFFD+$/, '')
+      pieces.push(now.startsWith(decoded) ? now.slice(decoded.length) : '')
+      decoded = now
+      const bar = make('div', 'chat-bar'), doubt = 1 - tokens[i].p
+      bar.style.setProperty('--u', doubt < .06 ? 0 : doubt.toFixed(3))
+      bar.append(document.createElement('i'), document.createElement('b'), document.createElement('i'))
+      bars.append(bar)
+    }
+    bars.dataset.dense = tokens.length > 190 ? 2 : tokens.length > 56 ? 1 : 0
+  }
+  /* Markdown only removes characters, so walking both texts together finds the token behind each letter. */
+  function tagTokens() {
+    const src = pieces.join(''), ends = []
+    let n = 0, pos = 0, token = 0
+    for (const piece of pieces) ends.push(n += piece.length)
+    const walk = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT), texts = []
+    while (walk.nextNode()) texts.push(walk.currentNode)
+    const now = performance.now()
+    for (const node of texts) {
+      const parts = []
+      for (const ch of node.data) {
+        const hit = src.indexOf(ch, pos)
+        if (hit >= 0) { pos = hit + ch.length; while (ends[token] <= hit) token++ }
+        const lastPart = parts[parts.length - 1]
+        if (lastPart && lastPart.t === token) lastPart.s += ch
+        else parts.push({ t: token, s: ch })
+      }
+      const out = document.createDocumentFragment()
+      for (const { t, s } of parts) {
+        const space = s.match(/^\s*/)[0]
+        if (space) out.append(space)
+        if (space.length === s.length || !tokens[t]) { if (space.length < s.length) out.append(s.slice(space.length)); continue }
+        const el = make('span', 'chat-t'), age = now - (tokens[t].born || 0)
+        el.dataset.t = t; el.textContent = s.slice(space.length)
+        if (tokens[t].p < .5 && tokens[t].others.length) el.classList.add('open')
+        if (age < 420) { el.classList.add('new'); el.style.animationDelay = -age + 'ms' }
+        out.append(el)
+      }
+      node.replaceWith(out)
+    }
+  }
+
+  function render(list, inThink) {
+    gen = list
+    const stick = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 60
+    grow()
+    const thought = tok.decodeIds(gen.filter(t => t.part === 'think').map(t => t.id)).trim(), said = text()
+    think.hidden = !thought
+    if (thought) {
+      thinkSummary.textContent = inThink ? tr('thinking') : tr('reasoning')
+      thinkText.innerHTML = renderRich(thought)
+      if (inThink || !said) think.open = true
+      else if (!think.dataset.done) { think.open = false; think.dataset.done = '1' }
+    }
+    answer.innerHTML = renderRich(said)
+    answer.hidden = !said
+    if (said) tagTokens()
+    bars.hidden = !said
+    bars.setAttribute('aria-valuemax', tokens.length || 1)
+    if (stick) logEl.scrollTop = logEl.scrollHeight
+    return said.trim() || thought
+  }
+  function clear() {
+    at = -1; pieces = []; decoded = ''; bars.textContent = ''; answer.textContent = ''; delete think.dataset.done
+  }
+  function mark(i) {
+    for (const el of body.querySelectorAll('.on')) el.classList.remove('on')
+    at = i
+    if (i < 0 || !tokens[i]) { if (!state.busy) waves.set({ sep: 0 }); return }
+    for (const el of nodes(i)) el.classList.add('on')
+    bars.children[i].classList.add('on')
+    bars.setAttribute('aria-valuenow', i + 1)
+    bars.setAttribute('aria-valuetext', label(tokens[i].id) + ', ' + percent(tokens[i].p))
+    if (!state.busy) waves.set({ sep: Math.min(1, (1 - tokens[i].p) * 1.35) })
+  }
+  function open(i, byKey) {
+    closePop()
+    const t = tokens[i]
+    if (!t || state.busy) return
+    mark(i); pinned = view; pinnedAt = logEl.scrollTop; popEl.textContent = ''
+    const row = (tag, o) => {
+      const el = document.createElement(tag), name = document.createElement('span'), chance = document.createElement('em')
+      el.style.setProperty('--p', o.p)
+      name.textContent = label(o.id); chance.textContent = percent(o.p)
+      el.append(name, chance); popEl.append(el)
+      return el
+    }
+    row('div', t)
+    for (const o of t.others) {
+      if (locked) { row('div', o).className = 'other'; continue }
+      const b = row('button', o)
+      b.type = 'button'
+      b.addEventListener('click', () => actions.fork(gen.indexOf(t), o))
+    }
+    const hint = document.createElement('p')
+    hint.textContent = !t.others.length ? tr('no_other') : locked ? '' : tr('pick_other')
+    if (hint.textContent) popEl.append(hint)
+    popEl.hidden = false
+    const near = (nodes(i)[0] || bars.children[i]).getBoundingClientRect(), h = popEl.offsetHeight, w = popEl.offsetWidth
+    const above = near.top - h - 8
+    popEl.style.left = Math.max(10, Math.min(innerWidth - w - 10, near.left)) + 'px'
+    popEl.style.top = (above > cardEl.getBoundingClientRect().top ? above : Math.max(10, Math.min(near.bottom + 8, innerHeight - h - 10))) + 'px'
+    if (byKey) popEl.querySelector('button')?.focus()
+  }
+  const barAt = (e) => {
+    const box = bars.getBoundingClientRect()
+    return Math.max(0, Math.min(tokens.length - 1, Math.floor((e.clientX - box.left) / box.width * tokens.length)))
+  }
+  const from = (e) => { const el = e.target.closest?.('[data-t]'); return el ? Number(el.dataset.t) : -1 }
+  const free = () => !pinned && !state.busy
+  bars.addEventListener('pointermove', (e) => { if (free()) mark(barAt(e)) })
+  bars.addEventListener('pointerleave', () => { if (free() && document.activeElement !== bars) mark(-1) })
+  bars.addEventListener('click', (e) => open(barAt(e)))
+  bars.addEventListener('focus', () => { if (free() && at < 0 && bars.matches(':focus-visible')) mark(0) })
+  bars.addEventListener('blur', () => { if (free()) mark(-1) })
+  bars.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key]
+    if (step || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault(); closePop()
+      mark(e.key === 'Home' ? 0 : e.key === 'End' ? tokens.length - 1 : Math.max(0, Math.min(tokens.length - 1, at + step)))
+    } else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) { e.preventDefault(); open(at, true) }
+  })
+  answer.addEventListener('pointerover', (e) => { if (free()) mark(from(e)) })
+  answer.addEventListener('pointerleave', () => { if (free()) mark(-1) })
+  answer.addEventListener('click', (e) => { const i = from(e); if (i >= 0 && !String(getSelection())) open(i) })
+
+  const view = {
+    el: body, render, clear, mark, text,
+    focus: () => bars.focus(),
+    say(message) { answer.textContent = message; answer.hidden = false; bars.hidden = true },
+    working() { under.hidden = true },
+    done(n, total) {
+      under.hidden = locked && !tokens.length
+      key.hidden = copy.hidden = !tokens.length
+      paths.hidden = total < 2 || locked
+      pathText.textContent = tr('path', { n, total })
+      prev.disabled = n <= 1; next.disabled = n >= total
+      again.hidden = locked
+    },
+    lock() { locked = true; paths.hidden = again.hidden = true; if (!tokens.length) under.hidden = true },
+    /* the words after a fork leave one by one, last first */
+    async drop(genIndex) {
+      const first = gen.slice(0, genIndex).filter(t => t.part === 'answer').length
+      if (matchMedia('(prefers-reduced-motion:reduce)').matches) return
+      for (let i = tokens.length - 1; i >= first; i--) {
+        for (const el of nodes(i)) el.classList.add('gone')
+        bars.children[i].style.setProperty('--u', 0)
+        if (i % Math.ceil((tokens.length - first) / 24) === 0) await new Promise(r => setTimeout(r, 9))
+      }
+      await new Promise(r => setTimeout(r, 180))
+    },
+  }
+  return view
+}
+
+/* A turn keeps every path the reply has taken. Only the last turn can still branch, because later ones build on it. */
+function createTurn(assistant, body, history) {
+  const model = state.model, tok = state.tokenizer
   const thinking = thinkingEl ? thinkingEl.checked : true
-  const disableTemplate = templateEl ? templateEl.checked : false
+  const raw = templateEl ? templateEl.checked : false
+  const maxNew = chosenMaxTokens()
   state.prefillKind = history.length > 1 ? 'conversation' : 'prompt'
-  let ids = null
-  const turn = state.wasmTurn
-  if (!disableTemplate && model.kind === 'wasm' && turn && history.length === turn.history.length + 2 &&
-      history[turn.history.length] === turn.assistant &&
-      history[turn.history.length + 1].role === 'user' &&
-      turn.history.every((m, i) => history[i] === m)) {
-    const user = history[history.length - 1]
-    const content = String(user.content || '').trim().replace(/<\|/g, '< |')
+  let prompt = null
+  const before = state.wasmTurn
+  if (!raw && model.kind === 'wasm' && before && history.length === before.history.length + 2 &&
+      history[before.history.length] === before.assistant &&
+      history[before.history.length + 1].role === 'user' &&
+      before.history.every((m, i) => history[i] === m)) {
+    const content = String(history[history.length - 1].content || '').trim().replace(/<\|/g, '< |')
     const suffix = `<|im_end|>\n<|im_start|>user\n${content}<|im_end|>\n<|im_start|>assistant\n<|think|>\n` +
       (thinking ? '' : '<|/think|>\n')
-    const candidate = turn.processed.concat(turn.pending, tok.encodeIds(suffix))
-    if (candidate.length <= Math.max(64, MAX_CONTEXT - maxNew)) ids = candidate
+    const candidate = before.processed.concat(before.pending, tok.encodeIds(suffix))
+    if (candidate.length <= Math.max(64, MAX_CONTEXT - maxNew)) prompt = candidate
   }
-  if (!ids) ids = promptIds(history, maxNew, thinking, disableTemplate)
-  let started = false
-  const THINK_START = 65480, THINK_END = 65481
-  let inThink = thinking && !disableTemplate
-  const thinkIds = [], answerIds = []
-  let thinkBox = null, thinkSummary = null, thinkTextEl = null, answerEl = null
-  const render = () => {
-    const stick = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 32
-    const thinkText = tok.decodeIds(thinkIds).trim()
-    const answerText = tok.decodeIds(answerIds).replace(/^\s+/, '')
-    if (thinkText) {
-      if (!thinkBox) {
-        thinkBox = document.createElement('details')
-        thinkBox.className = 'chat-think'
-        thinkSummary = document.createElement('summary')
-        thinkTextEl = document.createElement('div')
-        thinkTextEl.className = 'chat-think-text'
-        thinkBox.append(thinkSummary, thinkTextEl)
-        body.insertBefore(thinkBox, answerEl)
-      }
-      thinkSummary.textContent = inThink ? tr('thinking') : tr('reasoning')
-      thinkTextEl.innerHTML = renderRich(thinkText)
-      thinkBox.hidden = false
-      thinkBox.open = inThink || !answerText
-    } else if (thinkBox) {
-      thinkBox.hidden = true
-    }
-    if (!answerEl) {
-      answerEl = document.createElement('div')
-      answerEl.className = 'chat-answer'
-      body.append(answerEl)
-    }
-    answerEl.innerHTML = renderRich(answerText)
-    answerEl.hidden = !answerText
-    assistant.content = answerText.trim() || thinkText || ''
-    if (stick) logEl.scrollTop = logEl.scrollHeight
-  }
-  for (let step = 0; step < maxNew; step++) {
+  if (!prompt) prompt = promptIds(history, maxNew, thinking, raw)
+  const turn = { assistant, history, prompt, thinking, raw, paths: [[]], current: 0, view: null }
+  turn.view = createReplyView(body, {
+    fork: (index, other) => forkTurn(turn, index, other),
+    again: () => newPath(turn, []),
+    show: (step) => showPath(turn, turn.current + step),
+  })
+  return turn
+}
+
+const THINK_START = 65480, THINK_END = 65481
+async function generateReply(turn) {
+  const tok = state.tokenizer, model = state.model, { view, assistant, thinking, raw } = turn
+  const gen = turn.paths[turn.current], ids = turn.prompt.concat(gen.map(t => t.id))
+  const maxNew = chosenMaxTokens(), temperature = chosenTemperature()
+  const end = Math.min(Math.max(gen.length, MAX_CONTEXT - turn.prompt.length), gen.length + maxNew)
+  const guard = Math.min(16, Math.max(0, maxNew - 4))
+  let inThink = thinking && !raw, started = false
+  for (const t of gen) { if (t.id === THINK_START) inThink = true; else if (t.id === THINK_END) inThink = false }
+  const mood = () => waves.set(inThink ? { melt: .7, spin: 1.1, wob: .3, sep: .35, working: true } : { melt: 0, spin: 0, wob: .1, working: true })
+  view.working()
+  if (gen.length) assistant.content = view.render(gen, inThink)
+  while (gen.length < end) {
     if (state.stopRequested) break
-    setStatus(tr('generating', { n: step }), null)
+    mood()
+    setStatus(tr('generating', { n: gen.length }), null)
     const logits = await model.nextLogits(ids)
-    const thinkGuard = Math.min(16, Math.max(0, maxNew - 4))
-    if (thinking && !disableTemplate && step < thinkGuard) logits[THINK_END] = -Infinity
+    if (thinking && !raw && gen.length < guard) logits[THINK_END] = -Infinity
     started = true
     const next = sampleToken(logits, temperature)
     if (STOP_IDS.has(next)) break
-    ids.push(next)
+    const t = describeChoice(logits, next, tok)
     if (next === THINK_START) inThink = true
     else if (next === THINK_END) inThink = false
-    else if (!(tok.added && tok.added.has(next))) (inThink ? thinkIds : answerIds).push(next)
-    render()
+    else if (!tok.added?.has(next)) t.part = inThink ? 'think' : 'answer'
+    t.born = performance.now()
+    ids.push(next); gen.push(t)
+    if (t.part === 'answer') waves.word(1 - t.p)
+    assistant.content = view.render(gen, inThink)
     await new Promise(r => setTimeout(r, 0))
   }
   if (!assistant.content) {
     assistant.content = state.stopRequested ? tr('stopped_reply') : tr('empty_reply')
-    if (answerEl) { answerEl.textContent = assistant.content; answerEl.hidden = false }
-    else body.textContent = assistant.content
-  } else if (answerIds.length || thinkIds.length) {
-    render()
-  }
-  if (!disableTemplate && model.kind === 'wasm' && started) {
+    view.say(assistant.content)
+  } else view.render(gen, false)
+  state.wasmTurn = null
+  if (!raw && model.kind === 'wasm' && started) {
     const processed = model.processedIds ? model.processedIds() : ids
-    state.wasmTurn = {
-      history: history.slice(),
-      assistant,
-      processed: processed.slice(),
-      pending: ids.slice(processed.length),
-    }
-  } else {
-    state.wasmTurn = null
+    state.wasmTurn = { history: turn.history, assistant, processed: processed.slice(), pending: ids.slice(processed.length) }
   }
-  body.classList.remove('pending')
-  scrollLog()
+}
+
+/* Everything that makes the model work goes through here, so stopping and errors behave the same. */
+async function work(assistant, body, run) {
+  state.busy = true
+  state.stopRequested = false
+  closePop()
+  updateComposer()
+  try {
+    await run()
+    setStatus('', null)
+  } catch (e) {
+    state.wasmTurn = null
+    const say = (message) => { if (state.turn?.assistant === assistant) state.turn.view.say(message); else body.textContent = message }
+    if (e?.name === 'AbortError') {
+      if (!assistant.content) { assistant.content = tr('stopped_reply'); say(assistant.content) }
+    } else {
+      console.error(e)
+      assistant.content = tr('load_error', { message: e?.message || String(e) })
+      say(assistant.content)
+    }
+    setStatus('', null)
+  } finally {
+    body.classList.remove('pending')
+    cardEl.classList.remove('is-loading')
+    state.busy = false
+    state.stopRequested = false
+    state.abort = null
+    waves.rest()
+    hideEmpty()
+    dock(true)
+    if (state.turn?.assistant === assistant) state.turn.view.done(state.turn.current + 1, state.turn.paths.length)
+    updateComposer()
+    scrollLog()
+  }
 }
 
 async function submitPrompt(text) {
   text = String(text || '').trim()
   if (!text || state.busy) return
-  state.busy = true
-  state.stopRequested = false
-  updateComposer()
-  const user = { role: 'user', content: text }
-  state.messages.push(user)
+  state.turn?.view.lock()
+  state.turn = null
+  state.messages.push({ role: 'user', content: text })
   appendMessage('user', text)
   inputEl.value = ''
   inputEl.style.height = 'auto'
@@ -878,37 +1212,59 @@ async function submitPrompt(text) {
   const body = appendMessage('assistant', '', true)
   state.messages.push(assistant)
   const history = state.messages.slice(0, -1)
-  try {
-    setStatus(tr('first_load'), null)
-    await ensureModel()
-    await generateReply(assistant, body, history)
-    setStatus('', null)
-  } catch (e) {
-    state.wasmTurn = null
-    body.classList.remove('pending')
-    if (e?.name === 'AbortError') {
-      if (!assistant.content) { assistant.content = tr('stopped_reply'); body.textContent = assistant.content }
-      setStatus('', null)
-    } else {
-      console.error(e)
-      const message = e?.message || String(e)
-      assistant.content = tr('load_error', { message })
-      body.textContent = assistant.content
-      setStatus('', null)
+  await work(assistant, body, async () => {
+    if (!state.model) {
+      /* the symbol fills with cells while the weights arrive */
+      dock(false); showEmpty(); cardEl.classList.add('is-loading'); waves.set({ fill: 0, wob: .3 })
+      setStatus(tr('first_load'), null)
+      await ensureModel()
+      waves.set({ fill: 1 }); waves.pulse(1, 0, 520)
+      await new Promise(r => setTimeout(r, 500))
+      cardEl.classList.remove('is-loading')
     }
-  } finally {
-    state.busy = false
-    state.stopRequested = false
-    state.abort = null
-    updateComposer()
-    scrollLog()
-  }
+    hideEmpty(); dock(true); scrollLog(true)
+    state.turn = createTurn(assistant, body, history)
+    body.classList.remove('pending')
+    await generateReply(state.turn)
+  })
+}
+
+function newPath(turn, start) {
+  if (state.busy || state.turn !== turn) return
+  turn.paths.push(start)
+  turn.current = turn.paths.length - 1
+  turn.assistant.content = ''
+  return work(turn.assistant, turn.view.el, async () => { turn.view.clear(); await generateReply(turn) })
+}
+async function forkTurn(turn, index, other) {
+  if (state.busy || state.turn !== turn || index < 0) return
+  const old = turn.paths[turn.current], was = old[index]
+  const others = [{ id: was.id, p: was.p }, ...was.others.filter(o => o.id !== other.id)].sort((a, b) => b.p - a.p)
+  const start = old.slice(0, index).concat({ id: other.id, p: other.p, part: was.part, others, born: performance.now() + 250 })
+  closePop()
+  state.busy = true
+  updateComposer()
+  waves.set({ sep: .7, melt: .4 }); waves.burst(.5, 420)
+  await turn.view.drop(index)
+  state.busy = false
+  return newPath(turn, start)
+}
+function showPath(turn, n) {
+  if (state.busy || state.turn !== turn || !turn.paths[n]) return
+  closePop()
+  turn.current = n
+  state.wasmTurn = null
+  turn.view.clear()
+  turn.assistant.content = turn.view.render(turn.paths[n], false)
+  if (!turn.assistant.content) { turn.assistant.content = tr('empty_reply'); turn.view.say(turn.assistant.content) }
+  turn.view.done(n + 1, turn.paths.length)
 }
 
 inputEl.addEventListener('input', () => {
   inputEl.style.height = 'auto'
   inputEl.style.height = Math.min(160, inputEl.scrollHeight) + 'px'
   updateComposer()
+  waves.tick()
 })
 inputEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
@@ -949,6 +1305,8 @@ maxTokensEl?.addEventListener('change', () => {
   maxTokensEl.value = String(chosenMaxTokens())
   try { localStorage.setItem('crowd_chat_max_tokens', maxTokensEl.value) } catch {}
 })
+const showTemperature = () => { if (temperatureOutEl) temperatureOutEl.textContent = chosenTemperature().toFixed(1) }
+temperatureEl?.addEventListener('input', () => { showTemperature(); waves.tick(.15 + chosenTemperature() * .35, 340) })
 temperatureEl?.addEventListener('change', () => {
   temperatureEl.value = String(chosenTemperature())
   try { localStorage.setItem('crowd_chat_temperature', temperatureEl.value) } catch {}
@@ -967,13 +1325,27 @@ for (const btn of document.querySelectorAll('[data-prompt]')) {
   })
 }
 
+seatEl.setAttribute('aria-label', tr('wave'))
+seatEl.addEventListener('click', () => waves.burst())
+popEl.setAttribute('aria-label', tr('considered'))
+document.addEventListener('pointerdown', (e) => {
+  if (pinned && !popEl.contains(e.target) && !pinned.el.contains(e.target)) closePop()
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return
+  if (pinned) { const back = pinned; closePop(); back.focus() }
+  else if (state.busy) stopEl.click()
+})
+logEl.addEventListener('scroll', () => { if (Math.abs(logEl.scrollTop - pinnedAt) > 24) closePop() }, { passive: true })
 window.CrowdGPTWebChat = { state, submitPrompt, clearChat }
 
 setChip('checking')
+showTemperature()
 updateComposer()
 fitChatCard()
 requestAnimationFrame(fitChatCard)
 window.addEventListener('resize', fitChatCard)
+new ResizeObserver(() => requestAnimationFrame(fitChatCard)).observe(document.body)   // the notice at the top can be hidden
 if (document.fonts?.ready) document.fonts.ready.then(fitChatCard).catch(() => {})
 detectBackend().then((b) => {
   state.detected = b
