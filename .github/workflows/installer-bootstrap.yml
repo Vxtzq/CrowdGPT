@@ -12,13 +12,14 @@ concurrency:
 # files on the CrowdGPT-app release, which the Install page links to. The bootstrap
 # downloads installer.py from main each time it runs, so other installer changes need
 # no rebuild. The macOS disk images are still made by hand.
+# A change to this file alone, such as a newer action, doesn't sign and replace them either.
+# Start it by hand to test one.
 on:
   push:
     branches: [main]
     paths:
       - installer_bootstrap.py
       - scripts/build_installer_bootstrap.py
-      - .github/workflows/installer-bootstrap.yml
   workflow_dispatch:
     inputs:
       onefile:
