@@ -189,6 +189,29 @@ def _model_host_ram_bytes(model, head_on_gpu=None, gpu_layers=None, engram_on_gp
         unified=_model_on_unified_memory(model),
         model_cfg=_model_cfg_for(model))
 
+def _replica_host_ram_bytes(primary, built_replicas=0):
+    """Host RAM still to be allocated when one more local GPU replica joins `primary`.
+
+    Call it once the primary's optimizer exists: the weights, the flats and the offload
+    optimizer's host copies are then already out of the available RAM, so only the grads and
+    moments the first step creates count. A replica has no optimizer, so it adds fp32 weights
+    and grads of its CPU-resident blocks and, off the GPU, its own engram table.
+    `built_replicas` counts the ones already built, whose CPU grads are still to come.
+    """
+    spec = _host_ram_spec(_model_cfg_for(primary))
+    gpu_layers = max(0, min(spec["n_layers"], int(primary.gpu_layers)))
+    resident = (gpu_layers * spec["per_block"]
+                + (spec["head_params"] if primary.head_on_gpu else 0)
+                + (spec["extra_params"] if (gpu_layers > 0 or primary.head_on_gpu) else 0))
+    cpu_params = spec["dense_params"] - resident
+    total = cpu_params * 12                    # primary: grads + two moments
+    if getattr(primary, "optim_offload", False):
+        total += resident * 8                  # primary: two moments of the offloaded parameters
+    total += cpu_params * (8 + 4 * int(built_replicas))
+    if config.ENGRAM_ACTIVE and not getattr(primary, "engram_on_gpu", False):
+        total += spec["engram_size"] * (8 + 4)  # primary's moments (worst case) + the replica's table
+    return total
+
 def _ladder_host_ram_ok(model, head_on_gpu, gpu_layers, emit, engram_on_gpu=None):
     """False when moving to this placement would need more host RAM than is available
     beyond the reserve. Fail-open on any measurement/shape error (legacy behavior)."""

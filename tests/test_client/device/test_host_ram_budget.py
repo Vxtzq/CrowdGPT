@@ -3,6 +3,7 @@
 Run:  python3 -m unittest tests.test_host_ram_budget -v
 """
 import sys
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -315,3 +316,44 @@ class AllocatorConfTest(unittest.TestCase):
         self.assertEqual(alloc_conf, want)
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplicaHostRamTests(unittest.TestCase):
+    """Host RAM a second local GPU needs, checked after the primary's optimizer is built."""
+    CFG = {"architecture": "CrowdV17", "modelVersion": "v1.7"}
+
+    def _primary(self, *, gpu_layers=20, head_on_gpu=True, engram_on_gpu=False, optim_offload=True):
+        return types.SimpleNamespace(
+            head_on_gpu=head_on_gpu, gpu_layers=gpu_layers, engram_on_gpu=engram_on_gpu,
+            optim_offload=optim_offload, backend_name="CUDA", model_cfg=self.CFG, _is_crowd_v17=True,
+            main_device=types.SimpleNamespace(type="cuda", index=0))
+
+    def _need(self, primary, **kw):
+        with mock.patch.object(client.config, "ENGRAM_ACTIVE", True):
+            return client.offload_plan._replica_host_ram_bytes(primary, **kw)
+
+    def test_offload_counts_only_the_moments_still_to_come(self):
+        spec = client.offload_plan._host_ram_spec(self.CFG)
+        # Primary: 8 B/param of Adam moments + 8 B/entry of engram moments. Replica: its engram table.
+        self.assertEqual(self._need(self._primary()), spec["dense_params"] * 8 + spec["engram_size"] * (8 + 4))
+
+    def test_v17_offload_needs_about_11_gib_with_the_reserve(self):
+        # Counting the primary's optimizer again for the replica used to ask for ~16 GiB here.
+        need = self._need(self._primary()) + 2 * GIB
+        self.assertLess(need, 12 * GIB)
+        self.assertGreater(need, 10 * GIB)
+
+    def test_without_offload_a_resident_replica_needs_only_the_engram(self):
+        spec = client.offload_plan._host_ram_spec(self.CFG)
+        self.assertEqual(self._need(self._primary(optim_offload=False)), spec["engram_size"] * (8 + 4))
+        self.assertEqual(self._need(self._primary(optim_offload=False, engram_on_gpu=True)), 0)
+
+    def test_cpu_blocks_count_for_primary_and_replica(self):
+        spec = client.offload_plan._host_ram_spec(self.CFG)
+        kw = dict(optim_offload=False, engram_on_gpu=True)
+        need = self._need(self._primary(gpu_layers=10, **kw))
+        # Primary: grads + moments (12 B/param). Replica: weights + grads (8 B/param), no optimizer.
+        self.assertEqual(need, 10 * spec["per_block"] * (12 + 8))
+        # A replica built earlier still has its grads to allocate.
+        more = self._need(self._primary(gpu_layers=10, **kw), built_replicas=1)
+        self.assertEqual(more - need, 10 * spec["per_block"] * 4)
