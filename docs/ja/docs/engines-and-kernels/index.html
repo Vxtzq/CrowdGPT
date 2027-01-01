@@ -39,7 +39,7 @@ crowdgpt --headless --backend rs-metal   # Apple シリコンの Mac</code></pre
 crowdgpt --headless --backend v2-rocm     # AMD
 crowdgpt --headless --backend v2-vulkan   # その他のカード
 crowdgpt --headless --backend v2-metal    # Apple シリコンの Mac</code></pre></div>
-<p>ほかの CrowdGPT v2 クライアントとだけ学習するため、オンラインの数が少ないうちはタスクの開始に時間がかかることがあります。<code>CROWDGPT_V2_BIN</code> を使うと、ダウンロードの代わりに自分でビルドしたものを実行します。</p>
+<p><code>CROWDGPT_V2_BIN</code> を使うと、ダウンロードの代わりに自分でビルドしたものを実行します。</p>
 <p>バージョン 4.70 から、<code>v2-vulkan</code> は fp32 で学習します。fp16 では値があふれて、ペアのラウンドが失われていたためです。bf16 で学習する <code>v2-cuda</code> や <code>v2-rocm</code> より遅く、カードのメモリーも多く使います。</p>
 <h2 id="kernels">カーネル<a class="anchor" href="#kernels" aria-label="この節へのリンク">#</a></h2>
 <p>カーネルとは、カード上で重い計算をひとつ行うコードのことです。PyTorch クライアントはタスクの開始時に自分でカーネルを選び、その結果をログに書きます。何も変える必要はありません。下の変数はテストや計測をする人向けで、クライアントを起動する前に設定します。</p>

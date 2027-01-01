@@ -39,7 +39,7 @@ crowdgpt --headless --backend rs-metal   # Apple 芯片的 Mac</code></pre></div
 crowdgpt --headless --backend v2-rocm     # AMD
 crowdgpt --headless --backend v2-vulkan   # 其他显卡
 crowdgpt --headless --backend v2-metal    # Apple 芯片的 Mac</code></pre></div>
-<p>它只和其他 CrowdGPT v2 客户端一起训练，所以在线的人少时，任务可能要等更久才开始。<code>CROWDGPT_V2_BIN</code> 让它运行你自己编译的版本，而不是下载的版本。</p>
+<p><code>CROWDGPT_V2_BIN</code> 让它运行你自己编译的版本，而不是下载的版本。</p>
 <p>从 4.70 版开始，<code>v2-vulkan</code> 用 fp32 训练，因为 fp16 会溢出，导致配对的轮次失败。它比 <code>v2-cuda</code> 和 <code>v2-rocm</code> 慢，也需要更多显存，后两者用 bf16 训练。</p>
 <h2 id="kernels">内核<a class="anchor" href="#kernels" aria-label="本节链接">#</a></h2>
 <p>内核是在显卡上完成一项繁重计算的代码。PyTorch 客户端会在任务开始时自行选择内核，并把选择写进日志。你不需要做任何更改。下面的变量用于测试和测量，需在启动客户端之前设置。</p>
