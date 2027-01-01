@@ -81,8 +81,8 @@
 .chat-newer-actions{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;margin-top:14px}
 .chat-newer-actions .press{min-height:40px;padding:0 16px;font-size:15px}
 .is-loading .chat-msg,.is-loading #chat-words{display:none}
-.is-loading .chat-empty{margin-bottom:0}
-.is-loading .chat-log{flex:0 1 62%}
+.is-loading .chat-empty{margin-block:0}
+.is-loading .chat-log{flex:0 1 auto;margin-top:auto;padding-block:0}
 .is-loading .chat-status{max-width:30em;margin-bottom:auto;color:var(--ink);font-size:clamp(18px,2vw,22px);text-align:center}
 
 .chat-form{width:100%;max-width:856px;margin:0 auto;padding:0 20px}
@@ -97,7 +97,7 @@
 .chat-settings input[type=range]{width:84px;margin:0;accent-color:var(--both)}
 .chat-settings input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--both)}
 .chat-settings input[type=number]{width:62px;min-height:28px;padding:0 6px;border:1px solid var(--rule);border-radius:5px;background:none;color:var(--ink);font:inherit}
-.chat-dock{width:88px;height:65px;margin-bottom:13px;display:grid;place-items:center}
+.chat-dock{align-self:center;width:88px;height:65px;display:grid;place-items:center}
 .chat-dock>*{grid-area:1/1}
 .chat-dock .chat-mark{width:76px;height:56px}
 .docked:not(.no-waves):not(.is-working) .chat-dock .chat-mark{opacity:0}
@@ -118,7 +118,7 @@
   .chat-log{padding-bottom:14px}.chat-seat{width:min(128px,15vh)}.chat-seat,.chat-suggest{margin-block:0 12px}.chat-empty{padding:0}.chat-empty h2{font-size:26px}.chat-empty p{font-size:15px;line-height:1.45;margin:8px 0 12px}.chat-suggest{margin-bottom:0}
   .chat-suggest button{width:100%}
   .chat-form{padding:0 12px}.chat-row{grid-template-columns:minmax(0,1fr) 62px;gap:4px}
-  .chat-dock{width:62px;height:46px;margin-bottom:10px}.chat-dock .chat-mark{width:57px;height:42px}
+  .chat-dock{width:62px;height:46px}.chat-dock .chat-mark{width:57px;height:42px}
   .chat-settings{gap:0 14px;padding-inline:14px}.chat-settings input[type=range]{width:74px}
   .chat-fine{font-size:12.500px}.chat-msg.assistant .chat-text{font-size:17.500px}
 }
