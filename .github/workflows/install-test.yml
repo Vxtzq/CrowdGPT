@@ -1,0 +1,103 @@
+name: install-test
+
+# Installs CrowdGPT for real every night, starts it and uninstalls it again, on the CPU.
+#   release   the command from the README, what people get today
+#   checkout  installer.py and the client from this commit, what they get after the next release
+# The installer window and the GPU packages are not covered.
+on:
+  schedule:
+    - cron: "37 3 * * *"
+  pull_request:
+    paths:
+      - install.sh
+      - install.bat
+      - installer.py
+      - uninstall.py
+      - requirements.txt
+      - .github/workflows/install-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    if: github.event_name != 'schedule' || github.repository == 'Vxtzq/CrowdGPT'
+    name: ${{ matrix.source }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        source: [release, checkout]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.source == 'checkout'
+        with:
+          persist-credentials: false
+
+      - name: Install the release on Linux
+        if: matrix.source == 'release' && runner.os == 'Linux'
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          curl -sSLf https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.sh \
+            | bash -s -- --headless --backend cpu --no-launch
+
+      - name: Install the release on Windows
+        if: matrix.source == 'release' && runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        shell: cmd
+        # install.bat ends with a pause, which needs something to read.
+        run: |
+          curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat || exit /b 1
+          call install.bat --headless --backend cpu --no-launch < nul
+
+      - name: Install this commit on Linux
+        if: matrix.source == 'checkout' && runner.os == 'Linux'
+        run: python3 installer.py --repo-dir "$PWD" --headless --backend cpu --no-launch
+
+      - name: Install this commit on Windows
+        if: matrix.source == 'checkout' && runner.os == 'Windows'
+        run: python installer.py --repo-dir "$PWD" --headless --backend cpu --no-launch
+
+      # Away from the checkout, or Python would import its crowdgpt folder instead of the installed one.
+      - name: Start it and uninstall it on Linux
+        if: runner.os == 'Linux'
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          app="$HOME/.local/share/crowdgpt"
+          "$app/.venv/bin/python" -c "import torch; print(torch.__version__, torch.ones(2, 2) @ torch.ones(2, 2))"
+          "$HOME/.local/bin/crowdgpt" --help
+          "$HOME/.local/bin/crowdgpt-uninstall" --yes
+          for path in "$app" "$HOME/.local/bin/crowdgpt" "$HOME/.local/bin/crowdgpt-uninstall"; do
+            if [[ -e "$path" ]]; then echo "::error::$path is still there after uninstalling"; exit 1; fi
+          done
+
+      - name: Start it and uninstall it on Windows
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\CrowdGPT"
+          & "$app\.venv\Scripts\python.exe" -c "import torch; print(torch.__version__, torch.ones(2, 2) @ torch.ones(2, 2))"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$app\bin\crowdgpt.cmd" --help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The command deletes itself, so its exit code says little. What is left on disk decides.
+          & "$app\bin\crowdgpt-uninstall.cmd" --yes
+          for ($i = 0; $i -lt 30 -and (Test-Path $app); $i++) { Start-Sleep 2 }
+          if (Test-Path $app) {
+            Get-ChildItem $app | Out-String | Write-Host
+            Write-Host "::error::$app is still there after uninstalling"
+            exit 1
+          }
+          exit 0
