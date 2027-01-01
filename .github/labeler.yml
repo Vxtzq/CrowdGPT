@@ -1,0 +1,60 @@
+# Labels for pull requests by the files they change, used by .github/workflows/labels.yml.
+app:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'client.py'
+          - 'client.html'
+          - 'crowdgpt/client/app/**'
+          - 'crowdgpt/client/core/**'
+training:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'crowdgpt/client/training/**'
+          - 'crowdgpt/client/transfer/**'
+model and kernels:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'crowdgpt/client/model/**'
+          - 'crowdgpt/client/device/**'
+crowdgpt-rs:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'crowdgpt_rs/**'
+crowdgpt-burn:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'crowdgpt_burn/**'
+          - 'burn_gui.py'
+installer:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'install.sh'
+          - 'install.bat'
+          - 'installer.py'
+          - 'installer_bootstrap.py'
+          - 'uninstall.py'
+          - 'requirements*.txt'
+docker:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'docker/**'
+          - '.dockerignore'
+          - 'DOCKER.md'
+website:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'docs/**/*.html'
+          - 'docs/static/**'
+          - 'docs/CNAME'
+          - 'docs/sitemap.xml'
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'README.md'
+          - 'SECURITY.md'
+          - 'docs/**/*.md'
+ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/**'
+          - 'scripts/**'

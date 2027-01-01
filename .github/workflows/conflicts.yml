@@ -1,0 +1,32 @@
+name: conflicts
+
+# Labels pull requests that conflict with main and tells their authors once.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conflicts
+
+jobs:
+  label:
+    if: github.repository_owner == 'Vxtzq'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/label_conflicts.py
+        env:
+          GH_TOKEN: ${{ github.token }}
