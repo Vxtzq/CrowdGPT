@@ -189,6 +189,7 @@ const stopEl = $('#chat-stop')
 const maxTokensEl = $('#chat-max-tokens')
 const temperatureEl = $('#chat-temperature')
 const thinkingEl = $('#chat-thinking')
+const templateEl = $('#chat-template')
 const clearEl = $('#chat-clear')
 const statusEl = $('#chat-status')
 const statusTextEl = $('#chat-status-text')
@@ -684,6 +685,13 @@ function formatChat(messages, thinking = true) {
   return out
 }
 
+function formatRaw(messages) {
+  return messages
+    .map(m => String(m.content || '').trim())
+    .filter(Boolean)
+    .join('\n\n')
+}
+
 function escapeHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
@@ -709,14 +717,15 @@ function chosenTemperature() {
   return Math.round(Math.max(0, Math.min(2, t)) * 100) / 100
 }
 
-function promptIds(history, maxNew, thinking = true) {
+function promptIds(history, maxNew, thinking = true, raw = false) {
   const tok = state.tokenizer
   let start = 0
-  let ids = tok.encodeIds(formatChat(history, thinking))
+  const format = (messages) => raw ? formatRaw(messages) : formatChat(messages, thinking)
+  let ids = tok.encodeIds(format(history))
   const limit = Math.max(64, MAX_CONTEXT - maxNew)
   while (ids.length > limit && start + 2 <= history.length - 1) {
     start += 2
-    ids = tok.encodeIds(formatChat(history.slice(start), thinking))
+    ids = tok.encodeIds(format(history.slice(start)))
   }
   if (ids.length > limit) ids = ids.slice(ids.length - Math.max(32, limit))
   return ids
@@ -764,10 +773,11 @@ async function generateReply(assistant, body, history) {
   const maxNew = chosenMaxTokens()
   const temperature = chosenTemperature()
   const thinking = thinkingEl ? thinkingEl.checked : true
+  const disableTemplate = templateEl ? templateEl.checked : false
   state.prefillKind = history.length > 1 ? 'conversation' : 'prompt'
   let ids = null
   const turn = state.wasmTurn
-  if (model.kind === 'wasm' && turn && history.length === turn.history.length + 2 &&
+  if (!disableTemplate && model.kind === 'wasm' && turn && history.length === turn.history.length + 2 &&
       history[turn.history.length] === turn.assistant &&
       history[turn.history.length + 1].role === 'user' &&
       turn.history.every((m, i) => history[i] === m)) {
@@ -778,7 +788,7 @@ async function generateReply(assistant, body, history) {
     const candidate = turn.processed.concat(turn.pending, tok.encodeIds(suffix))
     if (candidate.length <= Math.max(64, MAX_CONTEXT - maxNew)) ids = candidate
   }
-  if (!ids) ids = promptIds(history, maxNew, thinking)
+  if (!ids) ids = promptIds(history, maxNew, thinking, disableTemplate)
   let started = false
   const THINK_START = 65480, THINK_END = 65481
   let inThink = false
@@ -819,6 +829,7 @@ async function generateReply(assistant, body, history) {
     if (state.stopRequested) break
     setStatus(tr('generating', { n: step }), null)
     const logits = await model.nextLogits(ids)
+    if (thinking && !disableTemplate && step < 16) logits[THINK_END] = -Infinity
     started = true
     const next = sampleToken(logits, temperature)
     if (STOP_IDS.has(next)) break
@@ -836,7 +847,7 @@ async function generateReply(assistant, body, history) {
   } else if (answerIds.length || thinkIds.length) {
     render()
   }
-  if (model.kind === 'wasm' && started) {
+  if (!disableTemplate && model.kind === 'wasm' && started) {
     const processed = model.processedIds ? model.processedIds() : ids
     state.wasmTurn = {
       history: history.slice(),
@@ -931,6 +942,7 @@ try {
     else if (oldThinking !== null) enabled = oldThinking !== '0'
     thinkingEl.checked = enabled
   }
+  if (templateEl) templateEl.checked = localStorage.getItem('crowd_chat_disable_template') === '1'
 } catch {}
 maxTokensEl?.addEventListener('change', () => {
   maxTokensEl.value = String(chosenMaxTokens())
@@ -942,6 +954,9 @@ temperatureEl?.addEventListener('change', () => {
 })
 thinkingEl?.addEventListener('change', () => {
   try { localStorage.setItem('crowd_chat_enable_thinking', thinkingEl.checked ? '1' : '0') } catch {}
+})
+templateEl?.addEventListener('change', () => {
+  try { localStorage.setItem('crowd_chat_disable_template', templateEl.checked ? '1' : '0') } catch {}
 })
 for (const btn of document.querySelectorAll('[data-prompt]')) {
   btn.addEventListener('click', () => {
