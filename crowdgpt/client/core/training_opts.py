@@ -21,6 +21,11 @@ _R9700_MIN_BUDGET_GB = 28.8
 _LOCK = threading.Lock()
 _UNSET = object()
 _SAVED_CUDA_KERNELS = False
+_KERNEL_ENV_SPECS = (
+    ("v2_engine", "CROWDGPT_V2_ENGINE", "v2_rust"),
+    ("cuda_kernels", "CROWDGPT_CUDA_KERNELS", "cuda_kernels"),
+    ("r9700_fla", "CROWDGPT_R9700_FLA", "r9700_fla"),
+)
 
 
 def _parse_bool_env(name):
@@ -142,6 +147,19 @@ def env_overrides():
         "cuda_kernels": _parse_bool_env("CROWDGPT_CUDA_KERNELS"),
         "v2_engine": _parse_bool_env("CROWDGPT_V2_ENGINE"),
     }
+
+
+def kernel_mode_env_blocker(mode, env=None):
+    """Return ``VAR=0/1`` when an env override forces a different mode than ``mode``, else ``None``."""
+    picked = normalize_kernel_mode(mode)
+    overrides = env_overrides() if env is None else env
+    for key, var, target_mode in _KERNEL_ENV_SPECS:
+        val = overrides.get(key)
+        if val is None:
+            continue
+        if bool(val) != (picked == target_mode):
+            return f"{var}={'1' if val else '0'}"
+    return None
 
 
 def effective_attn(saved=None):
@@ -416,14 +434,29 @@ def event_payload(*, available=None, selected_backend="auto", gpus=None,
     if not kernel_options:
         kernel_options.append({"value": "pytorch", "label": "Standard PyTorch (default)", "experimental": False})
 
-    # Determine if an env var locks the kernel dropdown.
-    kernel_env = None
-    if env["v2_engine"] is not None:
-        kernel_env = f"CROWDGPT_V2_ENGINE={'1' if env['v2_engine'] else '0'}"
-    elif env["cuda_kernels"] is not None:
-        kernel_env = f"CROWDGPT_CUDA_KERNELS={'1' if env['cuda_kernels'] else '0'}"
-    elif env["r9700_fla"] is not None:
-        kernel_env = f"CROWDGPT_R9700_FLA={'1' if env['r9700_fla'] else '0'}"
+    # Annotate per-option env blocks and only lock the whole dropdown when env forces a single mode
+    # or leaves no alternative option selectable.
+    for opt in kernel_options:
+        blocker = kernel_mode_env_blocker(opt["value"], env)
+        if blocker:
+            opt["disabled"] = True
+            opt["env"] = blocker
+        else:
+            opt["disabled"] = False
+
+    forced_on = [f"{var}=1" for key, var, _mode in _KERNEL_ENV_SPECS if env.get(key) is True]
+    other_selectable = [o for o in kernel_options if o["value"] != kernel_mode and not o.get("disabled")]
+    if forced_on:
+        kernel_env = ", ".join(forced_on)
+    elif len(kernel_options) > 1 and not other_selectable:
+        blocked_vars = []
+        for o in kernel_options:
+            ev_str = o.get("env")
+            if ev_str and ev_str not in blocked_vars:
+                blocked_vars.append(ev_str)
+        kernel_env = ", ".join(blocked_vars) if blocked_vars else None
+    else:
+        kernel_env = None
 
     # Hardware-filtered PyTorch attention kernel options (omit cuDNN on non-CUDA unless active).
     attn_options = [{"value": "auto", "label": "Auto (default)"}]

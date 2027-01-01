@@ -1094,14 +1094,17 @@ function drawTrainingOptions(data){
         kSel.innerHTML='';
         kOpts.forEach(o=>{
             const opt=document.createElement('option');
-            opt.value=o.value;opt.textContent=o.label;
+            opt.value=o.value;
+            opt.textContent=o.env&&o.disabled?(o.label+' ('+o.env+')'):o.label;
+            opt.disabled=!!(o.disabled&&o.value!==cur);
             if(o.value===cur){opt.selected=true;activeKernelLabel=o.label;}
             kSel.appendChild(opt);
         });
         kSel.value=cur;kSel.dataset.current=cur;
         const busyV=d.v2_engine_status==='downloading'||d.v2_engine_status==='checking';
         const hasEnv=!!d.kernel_env;
-        kSel.disabled=!!d.probing||hasEnv||busyV||kOpts.length<=1;
+        const selectableCount=kOpts.filter(o=>!o.disabled||o.value===cur).length;
+        kSel.disabled=!!d.probing||hasEnv||busyV||selectableCount<=1;
         kRow.classList.toggle('off',!!d.probing);
         const showV2=!!d.show_v2_deps;
         if(vBtn)vBtn.hidden=!showV2;

@@ -155,13 +155,14 @@ class DeviceSettings:
         self._emit_training_options()
 
     def set_v2_engine(self, enabled, *, auto_select_backend=False):
+        on = bool(enabled)
         env = training_opts.env_overrides()["v2_engine"]
-        if env is not None:
+        if env is not None and env != on:
             self.emit('log', f"CrowdGPT v2 Rust Engine is controlled by CROWDGPT_V2_ENGINE={'1' if env else '0'}; unset it to change from Settings.")
             self._emit_training_options()
             return
-        on = bool(enabled)
-        training_opts.save(v2_engine=on)
+        if env is None:
+            training_opts.save(v2_engine=on)
         if not on:
             was_v2 = burn_backend.is_v2_backend(getattr(self, "selected_backend", ""))
             if was_v2:
@@ -208,13 +209,9 @@ class DeviceSettings:
         """Select one mutually-exclusive training kernel/engine mode."""
         picked = training_opts.normalize_kernel_mode(mode)
         env = training_opts.env_overrides()
-        if env["v2_engine"] is not None or env["cuda_kernels"] is not None or env["r9700_fla"] is not None:
-            for key, var in (("v2_engine", "CROWDGPT_V2_ENGINE"),
-                             ("cuda_kernels", "CROWDGPT_CUDA_KERNELS"),
-                             ("r9700_fla", "CROWDGPT_R9700_FLA")):
-                if env[key] is not None:
-                    self.emit('log', f"Training kernel is controlled by {var}={'1' if env[key] else '0'}; unset it to change from Settings.")
-                    break
+        blocker = training_opts.kernel_mode_env_blocker(picked, env)
+        if blocker:
+            self.emit('log', f"Training kernel is controlled by {blocker}; unset it to change from Settings.")
             self.get_backends()
             return
 
@@ -225,8 +222,19 @@ class DeviceSettings:
             self.set_v2_engine(True, auto_select_backend=True)
             return
 
+        def _save_flags(cuda_kernels=False, r9700_fla=False, v2_engine=False):
+            patch = {}
+            if env["cuda_kernels"] is None:
+                patch["cuda_kernels"] = cuda_kernels
+            if env["r9700_fla"] is None:
+                patch["r9700_fla"] = r9700_fla
+            if env["v2_engine"] is None:
+                patch["v2_engine"] = v2_engine
+            if patch:
+                training_opts.save(**patch)
+
         if picked == "rs_rust":
-            training_opts.save(cuda_kernels=False, r9700_fla=False, v2_engine=False)
+            _save_flags(cuda_kernels=False, r9700_fla=False, v2_engine=False)
             target = cur_be if cur_be.startswith("rs-") else training_opts.preferred_rs_backend(avail)
             if target:
                 self._switch_selected_backend(target, log_msg=f"Training kernel → crowdgpt-rs ({target})")
@@ -234,7 +242,7 @@ class DeviceSettings:
             return
 
         if picked == "burn_rust":
-            training_opts.save(cuda_kernels=False, r9700_fla=False, v2_engine=False)
+            _save_flags(cuda_kernels=False, r9700_fla=False, v2_engine=False)
             target = cur_be if cur_be.startswith("burn-") else training_opts.preferred_burn_backend(avail)
             if target:
                 self._switch_selected_backend(target, log_msg=f"Training kernel → Burn ({target})")
@@ -242,7 +250,7 @@ class DeviceSettings:
             return
 
         if picked == "cuda_kernels":
-            training_opts.save(cuda_kernels=True, r9700_fla=False, v2_engine=False)
+            _save_flags(cuda_kernels=True, r9700_fla=False, v2_engine=False)
             if burn_backend.is_burn_backend(cur_be):
                 target = self._preferred_pytorch_backend("cuda")
                 self._switch_selected_backend(target, log_msg=f"Training kernel → Custom CUDA/PTX kernels (switched backend to {target})")
@@ -253,7 +261,7 @@ class DeviceSettings:
             return
 
         if picked == "r9700_fla":
-            training_opts.save(r9700_fla=True, cuda_kernels=False, v2_engine=False)
+            _save_flags(r9700_fla=True, cuda_kernels=False, v2_engine=False)
             if burn_backend.is_burn_backend(cur_be):
                 target = self._preferred_pytorch_backend("rocm")
                 self._switch_selected_backend(target, log_msg=f"Training kernel → R9700 BF16/FLA profile (switched backend to {target})")
@@ -264,7 +272,7 @@ class DeviceSettings:
             return
 
         # Standard PyTorch
-        training_opts.save(cuda_kernels=False, r9700_fla=False, v2_engine=False)
+        _save_flags(cuda_kernels=False, r9700_fla=False, v2_engine=False)
         if burn_backend.is_burn_backend(cur_be):
             fallback = self._preferred_pytorch_backend()
             self._switch_selected_backend(fallback, log_msg=f"Training kernel → Standard PyTorch (switched backend to {fallback})")

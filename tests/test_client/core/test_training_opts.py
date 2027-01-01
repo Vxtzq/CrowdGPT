@@ -350,6 +350,102 @@ class DeviceSettingsApiTests(unittest.TestCase):
         self.assertTrue(any("CROWDGPT_CUDA_KERNELS=1" in m for m in self.events.logs()))
         self.assertTrue(any("CROWDGPT_V2_ENGINE=1" in m for m in self.events.logs()))
 
+    def test_set_kernel_mode_only_blocked_when_env_forces_different_choice(self):
+        opts = client.training_opts
+        # CROWDGPT_R9700_FLA=0 must NOT block picking custom CUDA kernels, v2 Rust, or PyTorch!
+        with mock.patch.dict(os.environ, {"CROWDGPT_R9700_FLA": "0"}), \
+             mock.patch.dict(
+                 client.hwprobe._BACKEND_CACHE,
+                 {"available": {"cuda": True, "cpu": True, "v2-cuda": True}},
+                 clear=False,
+             ), \
+             mock.patch.object(client.burn_backend, "with_available", side_effect=lambda a, p=None: dict(a)), \
+             mock.patch("platform.system", return_value="Linux"), \
+             mock.patch("platform.machine", return_value="x86_64"):
+            self.assertEqual(opts.kernel_mode_env_blocker("r9700_fla"), "CROWDGPT_R9700_FLA=0")
+            for mode in ("pytorch", "cuda_kernels", "v2_rust", "rs_rust", "burn_rust"):
+                self.assertIsNone(opts.kernel_mode_env_blocker(mode), mode)
+
+            payload = opts.event_payload(
+                available={"cuda": True, "cpu": True, "v2-cuda": True},
+                selected_backend="cuda",
+                gpus=[{"idx": 0, "name": "NVIDIA GeForce RTX 4080", "vram_gb": 16.0, "arch_ok": True}],
+            )
+            self.assertIsNone(payload["kernel_env"])
+            self.assertTrue(all(not o["disabled"] for o in payload["kernel_options"]))
+
+            self.api.set_kernel_mode("cuda_kernels")
+            self.assertTrue(opts.load()["cuda_kernels"])
+            self.assertEqual(self.api.selected_backend, "cuda")
+
+            self.api.set_kernel_mode("v2_rust")
+            self.assertTrue(opts.load()["v2_engine"])
+            self.assertFalse(opts.load()["cuda_kernels"])
+            self.assertEqual(self.api.selected_backend, "v2-cuda")
+
+            self.api.set_kernel_mode("pytorch")
+            self.assertFalse(opts.load()["v2_engine"])
+            self.assertEqual(self.api.selected_backend, "cuda")
+
+            # Picking r9700_fla itself IS blocked by CROWDGPT_R9700_FLA=0.
+            self.api.set_kernel_mode("r9700_fla")
+            self.assertFalse(opts.load()["r9700_fla"])
+            self.assertTrue(any("CROWDGPT_R9700_FLA=0" in m for m in self.events.logs()))
+
+        # CROWDGPT_CUDA_KERNELS=0 disables only the cuda_kernels option while v2_rust remains selectable.
+        with mock.patch.dict(os.environ, {"CROWDGPT_CUDA_KERNELS": "0"}), \
+             mock.patch.dict(
+                 client.hwprobe._BACKEND_CACHE,
+                 {"available": {"cuda": True, "cpu": True, "v2-cuda": True}},
+                 clear=False,
+             ), \
+             mock.patch.object(client.burn_backend, "with_available", side_effect=lambda a, p=None: dict(a)), \
+             mock.patch("platform.system", return_value="Linux"), \
+             mock.patch("platform.machine", return_value="x86_64"):
+            payload = opts.event_payload(
+                available={"cuda": True, "cpu": True, "v2-cuda": True},
+                selected_backend="cuda",
+                gpus=[{"idx": 0, "name": "NVIDIA GeForce RTX 4080", "vram_gb": 16.0, "arch_ok": True}],
+            )
+            self.assertIsNone(payload["kernel_env"])
+            by_val = {o["value"]: o for o in payload["kernel_options"]}
+            self.assertTrue(by_val["cuda_kernels"]["disabled"])
+            self.assertEqual(by_val["cuda_kernels"]["env"], "CROWDGPT_CUDA_KERNELS=0")
+            self.assertFalse(by_val["pytorch"]["disabled"])
+            self.assertFalse(by_val["v2_rust"]["disabled"])
+
+            self.api.set_kernel_mode("cuda_kernels")
+            self.assertFalse(opts.load()["cuda_kernels"])
+            self.api.set_kernel_mode("v2_rust")
+            self.assertTrue(opts.load()["v2_engine"])
+            self.assertEqual(self.api.selected_backend, "v2-cuda")
+
+            # When v2 is unavailable on this host, only pytorch remains selectable so kernel_env explains the lock.
+            with mock.patch.object(opts, "_v2_platform_supported", return_value=False):
+                p_locked = opts.event_payload(
+                    available={"cuda": True, "cpu": True},
+                    selected_backend="cuda",
+                    gpus=[{"idx": 0, "name": "NVIDIA GeForce RTX 4080", "vram_gb": 16.0, "arch_ok": True}],
+                )
+                self.assertEqual(p_locked["kernel_env"], "CROWDGPT_CUDA_KERNELS=0")
+
+        # CROWDGPT_CUDA_KERNELS=1 forces custom CUDA kernels and blocks switching to other modes.
+        opts.save(cuda_kernels=False, r9700_fla=False, v2_engine=False)
+        self.api.selected_backend = "cuda"
+        with mock.patch.dict(os.environ, {"CROWDGPT_CUDA_KERNELS": "1"}), \
+             mock.patch("platform.system", return_value="Linux"), \
+             mock.patch("platform.machine", return_value="x86_64"):
+            payload = opts.event_payload(
+                available={"cuda": True, "cpu": True, "v2-cuda": True},
+                selected_backend="cuda",
+                gpus=[{"idx": 0, "name": "NVIDIA GeForce RTX 4080", "vram_gb": 16.0, "arch_ok": True}],
+            )
+            self.assertEqual(payload["kernel_env"], "CROWDGPT_CUDA_KERNELS=1")
+            self.api.set_kernel_mode("v2_rust")
+            self.api.set_kernel_mode("pytorch")
+            self.assertEqual(self.api.selected_backend, "cuda")
+            self.assertEqual(opts.load(), {"attn": "auto", "r9700_fla": False, "cuda_kernels": False, "v2_engine": False})
+
     def test_web_api_allowlist_includes_training_option_setters(self):
         self.assertIn("set_attn", web_app.WEB_API_METHODS)
         self.assertIn("set_kernel_mode", web_app.WEB_API_METHODS)
