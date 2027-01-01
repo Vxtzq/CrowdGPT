@@ -84,8 +84,9 @@ class ModelSpecTests(unittest.TestCase):
         self.assertEqual(full.n_phys_layers, 20)
         self.assertEqual(full.n_eff_layers, 28)
         self.assertEqual(full.head_params, 65536 * 1536)
-        self.assertEqual(full.per_block_params, 1536 * 4352 * 3 + 1536 * 1536 * 4)
-        self.assertEqual(full.extra_params, 1536 * 1536 * 2 + 1536 * 512)
+        self.assertEqual(full.per_block_params, 27_743_405)
+        self.assertEqual(full.extra_params, 5_517_837)
+        self.assertEqual(full.dense_params, 661_049_233)
         self.assertEqual(full.dense_params, full.head_params + 20 * full.per_block_params + full.extra_params)
         self.assertEqual(full.model_flat_bytes, full.dense_params * 2)
         self.assertEqual(full.engram_size, 683593 * 512)
@@ -114,12 +115,12 @@ class ModelSpecTests(unittest.TestCase):
         self.assertEqual(untied.model_flat_bytes, untied.dense_params * 2)
 
         no_mtp = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "mtpWeight": 0})
-        self.assertEqual(base_spec.extra_params - no_mtp.extra_params, 1536 * 1536 * 2)
+        self.assertEqual(base_spec.extra_params - no_mtp.extra_params, 2 * 1536 * 1536 + 3 * 1536)
 
         no_eng = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "engramBuckets": 0})
         self.assertEqual(no_eng.engram_size, 0)
         self.assertEqual(no_eng.engram_flat_bytes, 0)
-        self.assertEqual(base_spec.extra_params - no_eng.extra_params, 1536 * 512)
+        self.assertEqual(base_spec.extra_params - no_eng.extra_params, 512 + 512 * 1536 + 1)
 
         custom = me.ModelSpec.from_config({
             **DEFAULT_V17_CFG,
@@ -155,22 +156,79 @@ class ModelSpecTests(unittest.TestCase):
         spec17 = me.ModelSpec.from_config(DEFAULT_V17_CFG)
         for u8 in (True, False):
             for offload in (False, True):
-                opt_b = 0 if offload else (2 if u8 else 8)
-                expected_v17 = int(
-                    spec17.dense_params * (4 + 4 + opt_b)
-                    + 28 * 2 * 4096 * 1536 * 4
-                    + 2 * 4096 * (1536 * 14 + 4352 * 3) * 4
-                    + min(2 * 4096, 1024) * 65536 * 4 * 2
-                    + int(cfg.ALLOCATOR_RESERVE_GB * GiB)
-                )
+                for act_bytes in (4, 2):
+                    opt_b = 0 if offload else (2 if u8 else 8)
+                    expected_v17 = int(
+                        spec17.dense_params * (4 + 4 + opt_b)
+                        + 28 * 2 * 4096 * 1536 * act_bytes
+                        + 2 * 4096 * (1536 * 14 + 4352 * 3) * act_bytes
+                        + min(2 * 4096, 1024) * 65536 * 4 * 2
+                        + int(cfg.ALLOCATOR_RESERVE_GB * GiB)
+                    )
+                    self.assertEqual(
+                        client.batch_sizing.estimate_vram_bytes_v17(
+                            2, 4096, u8=u8, model_cfg=DEFAULT_V17_CFG, offload=offload, act_bytes=act_bytes
+                        ),
+                        expected_v17,
+                    )
+                    self.assertEqual(
+                        me.estimate_vram_bytes_for_spec(spec17, 2, 4096, u8, offload=offload, act_bytes=act_bytes),
+                        expected_v17,
+                    )
+        self.assertLess(
+            me.estimate_vram_bytes_v17(2, 4096, u8=False, model_cfg=DEFAULT_V17_CFG, act_bytes=2),
+            me.estimate_vram_bytes_v17(2, 4096, u8=False, model_cfg=DEFAULT_V17_CFG, act_bytes=4),
+        )
+        self.assertLess(
+            me.estimate_vram_bytes(2, 2048, u8=False, act_bytes=2),
+            me.estimate_vram_bytes(2, 2048, u8=False, act_bytes=4),
+        )
+
+    def test_v17_spec_exact_variants_and_invariant(self):
+        me = client.memory_estimate
+        variants = [
+            {"useDeltanet": False},
+            {"useDeltanet": True, "deltanetFullEvery": 2},
+            {"weightTying": False},
+            {"mtpWeight": 0.0},
+            {"engramBuckets": 0},
+            {"qkNorm": False},
+            {"useLoopFilm": False},
+            {"useValueResidual": False},
+            {
+                "dim": 64, "vocabSize": 128, "mlpHidden": 128,
+                "nHeads": 4, "nKvHeads": 2, "headDim": 16,
+                "numEntryLayers": 2, "numCoreLayers": 4, "numExitLayers": 2,
+                "numLoops": 2, "maxLoops": 3, "engramBuckets": 100, "engramDim": 32,
+            },
+            {
+                "dim": 64, "vocabSize": 128, "mlpHidden": 128,
+                "nHeads": 4, "nKvHeads": 2, "headDim": 16,
+                "numEntryLayers": 1, "numCoreLayers": 0, "numExitLayers": 1,
+                "numLoops": 1, "maxLoops": 1, "engramBuckets": 0, "mtpWeight": 0,
+            },
+        ]
+        for overrides in variants:
+            with self.subTest(overrides=overrides):
+                cfg = {**DEFAULT_V17_CFG, **overrides}
+                spec = me.ModelSpec.from_config(cfg)
                 self.assertEqual(
-                    client.batch_sizing.estimate_vram_bytes_v17(2, 4096, u8=u8, model_cfg=DEFAULT_V17_CFG, offload=offload),
-                    expected_v17,
+                    spec.dense_params,
+                    spec.head_params + spec.n_phys_layers * spec.per_block_params + spec.extra_params,
                 )
-                self.assertEqual(
-                    me.estimate_vram_bytes_for_spec(spec17, 2, 4096, u8, offload=offload),
-                    expected_v17,
-                )
+        base_spec = me.ModelSpec.from_config(DEFAULT_V17_CFG)
+        no_dn = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "useDeltanet": False})
+        no_qk = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "qkNorm": False})
+        no_film = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "useLoopFilm": False})
+        no_vres = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "useValueResidual": False})
+        # Disabling DeltaNet switches 6 core blocks from DeltaNet to GQA (smaller with nKvHeads < nHeads).
+        self.assertLess(no_dn.dense_params, base_spec.dense_params)
+        # 14 full-attention blocks (6 entry + 2 core + 6 exit) * 2 * 96
+        self.assertEqual(base_spec.dense_params - no_qk.dense_params, 14 * 2 * 96)
+        # 8 core blocks * 2 * maxLoops(3) * dim(1536)
+        self.assertEqual(base_spec.dense_params - no_film.dense_params, 8 * 2 * 3 * 1536)
+        # 5 entry + 2 core attn + 6 exit = 13 v_res_alpha scalars
+        self.assertEqual(base_spec.dense_params - no_vres.dense_params, 13)
 
 
 class PlacementUnificationTests(unittest.TestCase):
@@ -409,6 +467,150 @@ class DeduplicatedBatchSizingTests(unittest.TestCase):
                  mock.patch.dict(client.device_state.memory_config, {"ram_gb": 512.0, "unified": False}), \
                  mock.patch.dict(os.environ, {"CROWDGPT_ROCM_BATCH": "4", "CROWDGPT_ROCM_VRAM_FRACTION": "0.85"}):
                 self.assertEqual(fn(force_mode="adamw8bit"), 4)
+
+    def test_v17_bf16_act_bytes_and_autodetect(self):
+        cfg = {"architecture": "CrowdV17"}
+        with mock.patch.object(client.device_state, "train_backend", "CUDA"), \
+             mock.patch.dict(client.device_state.memory_config, {"ram_gb": 13.58, "unified": False}):
+            # Removing the 34.94M overcount (533 MiB) and halving activations for BF16 makes
+            # bs=4 (13.2176 GiB) fit inside 13.58 GiB; FP32 still fits bs=2 (13.2176 GiB).
+            self.assertEqual(
+                client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, act_bytes=2),
+                4,
+            )
+            self.assertEqual(
+                client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, act_bytes=4),
+                2,
+            )
+            # At 12.0 GiB, bs=2 with adamw32 + BF16 (12.0340 GiB) does not fit.
+            with mock.patch.dict(client.device_state.memory_config, {"ram_gb": 12.0, "unified": False}):
+                self.assertEqual(
+                    client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, act_bytes=2),
+                    1,
+                )
+            # At 13.0 GiB, BF16 fits bs=2 while FP32 drops to bs=1.
+            with mock.patch.dict(client.device_state.memory_config, {"ram_gb": 13.0, "unified": False}):
+                with mock.patch.object(client.accel, "_pick_autocast", return_value=(True, "bf16")):
+                    self.assertEqual(
+                        client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg),
+                        2,
+                    )
+                with mock.patch.object(client.accel, "_pick_autocast", return_value=(False, None)):
+                    self.assertEqual(
+                        client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg),
+                        1,
+                    )
+                with mock.patch.object(client.accel, "_pick_autocast", side_effect=RuntimeError("no torch")):
+                    self.assertEqual(
+                        client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg),
+                        1,
+                    )
+
+    def test_client_headers_passes_act_bytes_to_v17_batch_sizing(self):
+        cases = (
+            ((True, "bf16"), False, 2),
+            ((False, None), False, 4),
+            ((True, "bf16"), True, 4),  # heterogeneous multi-GPU forces fp32
+        )
+        for pick_res, hetero, expected_act_bytes in cases:
+            with self.subTest(pick_res=pick_res, hetero=hetero), \
+                 mock.patch.object(client.device_state, "train_backend", "CUDA"), \
+                 mock.patch.dict(client.device_state.memory_config, {"ram_gb": 16.0, "unified": False}), \
+                 mock.patch.object(client.accel, "_pick_autocast", return_value=pick_res), \
+                 mock.patch.object(client.gpu_pin, "_multi_gpu_heterogeneous", return_value=hetero), \
+                 mock.patch.object(client.batch_sizing, "recommend_batch_size", return_value=2), \
+                 mock.patch.object(client.batch_sizing, "recommend_batch_size_v17", return_value=2) as rec17:
+                hdrs = client.client_headers._hardware_headers(force_mode="adamw32")
+            rec17.assert_called_once_with(4096, force_mode="adamw32", act_bytes=expected_act_bytes)
+            self.assertEqual(hdrs["X-Client-Autocast"], "bf16" if expected_act_bytes == 2 else "fp32")
+
+    def test_rounds_call_spec_recommend_bs_handles_act_bytes_signature(self):
+        fn_with = mock.Mock(return_value=2)
+        self.assertEqual(
+            client.rounds._call_spec_recommend_bs(
+                fn_with, 4096, force_mode="adamw32", model_cfg=DEFAULT_V17_CFG, offload=True, act_bytes=2
+            ),
+            2,
+        )
+        fn_with.assert_called_once_with(4096, force_mode="adamw32", model_cfg=DEFAULT_V17_CFG, offload=True, act_bytes=2)
+
+        seen = {}
+        def fn_without(sl, force_mode=None, model_cfg=None, offload=False):
+            seen.update({"sl": sl, "force_mode": force_mode, "offload": offload})
+            return 1
+
+        self.assertEqual(
+            client.rounds._call_spec_recommend_bs(
+                fn_without, 4096, force_mode="adamw32", model_cfg=DEFAULT_V17_CFG, offload=False, act_bytes=2
+            ),
+            1,
+        )
+        self.assertEqual(seen, {"sl": 4096, "force_mode": "adamw32", "offload": False})
+
+    def test_rounds_threads_act_bytes_into_recommend_batch_size_v17(self):
+        import contextlib
+        import threading
+
+        class _FakeHB:
+            def __init__(self, *a, **kw): self.tid = None
+            def start(self): pass
+            def should_stop(self): return False
+            def close(self): return None
+
+        class _FakeDS:
+            def __init__(self, *a, **kw):
+                self.ci = self.off = 0
+                self.sub_size = self.chunk_size = 100
+                self.n = 10
+
+        for ua, expected_act_bytes in ((True, 2), (False, 4)):
+            with self.subTest(ua=ua):
+                md = {
+                    "taskId": "task-act",
+                    "globalStep": 1,
+                    "currentRound": 1,
+                    "modelSize": 16,
+                    "engramParams": 0,
+                    "weights": {"source": "huggingface"},
+                    "modelConfig": dict(DEFAULT_V17_CFG),
+                    "datasetConfig": {"tokensPerSample": 4097},
+                    "crossCheck": {
+                        "enabled": True, "targetSeed": 1, "targetLocalSteps": 2,
+                        "targetBatchSize": 2, "targetAccumSteps": 1,
+                        "targetAutocast": "bf16" if ua else "fp32",
+                        "targetOptimizer": "adamw_fp32",
+                        "targetDeltaNetKernel": "torch",
+                    },
+                }
+                rs = {"current_round": 1, "max_round_hours": 2.0, "round_elapsed_hours": 0.0}
+                rec_spy = mock.Mock(return_value=1)
+                with contextlib.ExitStack() as stack:
+                    stack.enter_context(mock.patch.object(client.device_state, "train_backend", "CUDA"))
+                    stack.enter_context(mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(type="cuda", index=0)))
+                    stack.enter_context(mock.patch.dict(client.device_state.memory_config, {"ram_gb": 13.58, "unified": False}))
+                    stack.enter_context(mock.patch.object(client.config, "USE_HF_WEIGHTS", True))
+                    stack.enter_context(mock.patch.object(client.config, "ENGRAM_ACTIVE", False))
+                    stack.enter_context(mock.patch.object(client.round_wait, "wait_for_round", return_value=rs))
+                    stack.enter_context(mock.patch.object(client.heartbeat, "HeartbeatManager", _FakeHB))
+                    stack.enter_context(mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md))
+                    stack.enter_context(mock.patch.object(client.weights, "fetch_weights_from_hf", return_value=(types.SimpleNamespace(numel=lambda: 16), None)))
+                    stack.enter_context(mock.patch.object(client.hf_cache, "prune_hf_cache"))
+                    stack.enter_context(mock.patch.object(client.hardware, "_check_arch_and_warn", return_value=True))
+                    stack.enter_context(mock.patch.object(client.round_autocast, "resolve", return_value=(ua, None, True)))
+                    stack.enter_context(mock.patch.object(client.crowd_v17, "_v17_fla_compatible_for_device", return_value=False))
+                    stack.enter_context(mock.patch.object(client.tokenizer, "start_v17_tokenizer_loader"))
+                    stack.enter_context(mock.patch.object(client.dataset, "StreamingShardDataset", _FakeDS))
+                    stack.enter_context(mock.patch.object(client.batch_sizing, "recommend_batch_size_v17", rec_spy))
+                    stack.enter_context(mock.patch.object(client.offload_plan, "decide", return_value=True))
+                    stack.enter_context(mock.patch.object(client.model_build, "build_with_oom_retry", return_value=(None, 2)))
+                    stack.enter_context(mock.patch.object(client.heap, "_trim_heap"))
+                    stack.enter_context(mock.patch.object(client.heap, "_rss_gb", return_value=0.0))
+                    stack.enter_context(mock.patch.object(client.accel, "_clear_accel_cache"))
+                    client.rounds.run_single_round_wrapper("https://coord.invalid", None, threading.Event(), lambda *a: None)
+                self.assertEqual(rec_spy.call_count, 2)
+                self.assertEqual(rec_spy.call_args_list[0].kwargs["act_bytes"], expected_act_bytes)
+                self.assertEqual(rec_spy.call_args_list[1].kwargs["act_bytes"], expected_act_bytes)
+                self.assertTrue(rec_spy.call_args_list[1].kwargs["offload"])
 
 
 if __name__ == "__main__":

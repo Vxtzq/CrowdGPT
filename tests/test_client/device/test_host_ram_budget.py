@@ -152,8 +152,12 @@ class FootprintTest(unittest.TestCase):
         with_extra = client.batch_sizing.estimate_vram_bytes_v17(1, 4096, u8=True, model_cfg=v17_cfg)
         no_extra_cfg = {**v17_cfg, "mtpWeight": 0.0, "engramBuckets": 0}
         without_extra = client.batch_sizing.estimate_vram_bytes_v17(1, 4096, u8=True, model_cfg=no_extra_cfg)
-        # MTP (2 * 1536^2) + Engram proj (1536 * 512) = 5,505,024 params * 10 B/param (fp32 + grad + 8bit Adam).
-        self.assertEqual(with_extra - without_extra, (1536 * 1536 * 2 + 1536 * 512) * 10)
+        # Exact CrowdV17 extra params: MTP (2 * 1536^2 + 3 * 1536) + Engram dense (512 + 512 * 1536 + 1)
+        # = 5,510,145 params * 10 B/param (fp32 + grad + 8bit Adam).
+        self.assertEqual(
+            with_extra - without_extra,
+            ((2 * 1536 * 1536 + 3 * 1536) + (512 + 512 * 1536 + 1)) * 10,
+        )
 
 
 class FitsTest(unittest.TestCase):

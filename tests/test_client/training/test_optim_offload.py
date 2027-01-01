@@ -57,8 +57,12 @@ class PlannerTest(unittest.TestCase):
             with self.subTest(ram_gb=ram_gb), \
                  mock.patch.object(client.device_state, "train_backend", "CUDA"), \
                  mock.patch.dict(client.device_state.memory_config, {"ram_gb": ram_gb, "unified": False}):
-                std_est = client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, offload=False)
-                off_est = client.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw32", model_cfg=cfg, offload=True)
+                std_est = client.batch_sizing.recommend_batch_size_v17(
+                    4096, force_mode="adamw32", model_cfg=cfg, offload=False, act_bytes=4
+                )
+                off_est = client.batch_sizing.recommend_batch_size_v17(
+                    4096, force_mode="adamw32", model_cfg=cfg, offload=True, act_bytes=4
+                )
                 self.assertEqual(std_est, 1)
                 self.assertGreaterEqual(off_est, 2)
                 forced = client.placement._cohort_predegrade(2, off_est)

@@ -1,5 +1,5 @@
 """How much device memory the client may use: detection, shared-memory ceiling, hard cap, user override, and the budget of each further card in a multi-GPU run"""
-import logging, math, os, subprocess
+import ctypes, glob, logging, math, os, subprocess, sys
 from contextlib import contextmanager
 import torch
 
@@ -79,10 +79,385 @@ def _uma_ram_ceiling_gb(idx, total_bytes):
     share = max(0.4, min(1.0, share))
     return total_ram * share / 1024**3
 
+_NVML_SUCCESS = 0
+_NVML_ERROR_INSUFFICIENT_SIZE = 7
+_NVML_VALUE_NOT_AVAILABLE = 0xFFFFFFFFFFFFFFFF
+_NVML_LIB = False  # False = uninitialized, None = unavailable, else CDLL
+
+
+class _NvmlMemory(ctypes.Structure):
+    _fields_ = [
+        ("total", ctypes.c_ulonglong),
+        ("free", ctypes.c_ulonglong),
+        ("used", ctypes.c_ulonglong),
+    ]
+
+
+class _NvmlMemoryV2(ctypes.Structure):
+    _fields_ = [
+        ("version", ctypes.c_uint),
+        ("total", ctypes.c_ulonglong),
+        ("reserved", ctypes.c_ulonglong),
+        ("free", ctypes.c_ulonglong),
+        ("used", ctypes.c_ulonglong),
+    ]
+
+
+class _NvmlProcessInfoV1(ctypes.Structure):
+    _fields_ = [
+        ("pid", ctypes.c_uint),
+        ("usedGpuMemory", ctypes.c_ulonglong),
+    ]
+
+
+class _NvmlProcessInfoV2(ctypes.Structure):
+    _fields_ = [
+        ("pid", ctypes.c_uint),
+        ("usedGpuMemory", ctypes.c_ulonglong),
+        ("gpuInstanceId", ctypes.c_uint),
+        ("computeInstanceId", ctypes.c_uint),
+    ]
+
+
+_NVML_MEMORY_V2_VERSION = ctypes.sizeof(_NvmlMemoryV2) | (2 << 24)
+
+
+def _is_plain_int(val):
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _load_nvml():
+    global _NVML_LIB
+    if _NVML_LIB is not False:
+        return _NVML_LIB
+    candidates = []
+    if sys.platform == "win32":
+        candidates.append("nvml.dll")
+        sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+        candidates.append(os.path.join(sys_root, "System32", "nvml.dll"))
+    elif sys.platform.startswith("linux"):
+        candidates.append("libnvidia-ml.so.1")
+    lib = None
+    for name in candidates:
+        try:
+            lib = ctypes.CDLL(name)
+            break
+        except OSError:
+            continue
+    _NVML_LIB = lib
+    return lib
+
+
+def _nvml_pci_bus_id_from_props(props):
+    bus = getattr(props, "pci_bus_id", None)
+    if isinstance(bus, str) and ":" in bus:
+        return bus.strip()
+    dev_id = getattr(props, "pci_device_id", None)
+    if not (_is_plain_int(bus) and _is_plain_int(dev_id)):
+        return None
+    domain = getattr(props, "pci_domain_id", 0)
+    if not _is_plain_int(domain):
+        domain = 0
+    return f"{domain:08x}:{bus:02x}:{dev_id:02x}.0"
+
+
+def _nvml_uuid_from_props(props):
+    raw = getattr(props, "uuid", None)
+    if raw is None:
+        return None
+    if isinstance(raw, bytes):
+        try:
+            u = raw.decode("ascii").strip()
+        except Exception:
+            return None
+    else:
+        u = str(raw).strip()
+    if not u:
+        return None
+    if not u.upper().startswith(("GPU-", "MIG-")):
+        u = "GPU-" + u
+    return u
+
+
+def _set_nvml_sig(fn, argtypes, restype=ctypes.c_int):
+    try:
+        fn.argtypes = argtypes
+        fn.restype = restype
+    except Exception:
+        pass
+
+
+def _nvml_device_handle(lib, idx, props):
+    dev = ctypes.c_void_p()
+    if props is not None:
+        uuid = _nvml_uuid_from_props(props)
+        fn = getattr(lib, "nvmlDeviceGetHandleByUUID", None)
+        if uuid and fn is not None:
+            try:
+                _set_nvml_sig(fn, [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)])
+                if fn(uuid.encode("ascii"), ctypes.byref(dev)) == _NVML_SUCCESS:
+                    return dev
+            except Exception:
+                pass
+        pci = _nvml_pci_bus_id_from_props(props)
+        if pci:
+            for name in ("nvmlDeviceGetHandleByPciBusId_v2", "nvmlDeviceGetHandleByPciBusId"):
+                fn = getattr(lib, name, None)
+                if fn is None:
+                    continue
+                try:
+                    _set_nvml_sig(fn, [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)])
+                    if fn(pci.encode("ascii"), ctypes.byref(dev)) == _NVML_SUCCESS:
+                        return dev
+                except Exception:
+                    continue
+    if os.environ.get("CUDA_VISIBLE_DEVICES", "").strip():
+        return None
+    for name in ("nvmlDeviceGetHandleByIndex_v2", "nvmlDeviceGetHandleByIndex"):
+        fn = getattr(lib, name, None)
+        if fn is None:
+            continue
+        try:
+            _set_nvml_sig(fn, [ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p)])
+            if fn(ctypes.c_uint(int(idx)), ctypes.byref(dev)) == _NVML_SUCCESS:
+                return dev
+        except Exception:
+            continue
+    return None
+
+
+def _nvml_total_matches(lib, dev, total_bytes):
+    if total_bytes is None:
+        return True
+    if not _is_plain_int(total_bytes) or total_bytes <= 0:
+        return False
+    fn_v2 = getattr(lib, "nvmlDeviceGetMemoryInfo_v2", None)
+    if fn_v2 is not None:
+        try:
+            _set_nvml_sig(fn_v2, [ctypes.c_void_p, ctypes.POINTER(_NvmlMemoryV2)])
+            m2 = _NvmlMemoryV2(version=_NVML_MEMORY_V2_VERSION)
+            if fn_v2(dev, ctypes.byref(m2)) == _NVML_SUCCESS:
+                nvml_total = int(m2.total)
+                usable_total = nvml_total - int(m2.reserved)
+                tol = max(64 * 1024**2, int(nvml_total * 0.02))
+                return nvml_total > 0 and abs(usable_total - total_bytes) <= tol
+        except Exception:
+            pass
+    fn_v1 = getattr(lib, "nvmlDeviceGetMemoryInfo", None)
+    if fn_v1 is not None:
+        try:
+            _set_nvml_sig(fn_v1, [ctypes.c_void_p, ctypes.POINTER(_NvmlMemory)])
+            m1 = _NvmlMemory()
+            if fn_v1(dev, ctypes.byref(m1)) == _NVML_SUCCESS:
+                nvml_total = int(m1.total)
+                tol = max(1024**3, int(nvml_total * 0.10))
+                return nvml_total > 0 and total_bytes <= nvml_total and (nvml_total - total_bytes) <= tol
+        except Exception:
+            pass
+    return False
+
+
+def _nvml_query_process_vram(lib, dev, base_name, target_pid):
+    fn = None
+    struct_cls = None
+    for suffix, cls in (("_v3", _NvmlProcessInfoV2), ("_v2", _NvmlProcessInfoV2), ("", _NvmlProcessInfoV1)):
+        cand = getattr(lib, base_name + suffix, None)
+        if cand is not None:
+            fn = cand
+            struct_cls = cls
+            break
+    if fn is None:
+        return 0
+    _set_nvml_sig(fn, [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(struct_cls)])
+    cnt = ctypes.c_uint(0)
+    rc = fn(dev, ctypes.byref(cnt), None)
+    if rc == _NVML_SUCCESS and cnt.value == 0:
+        return 0
+    if rc not in (_NVML_SUCCESS, _NVML_ERROR_INSUFFICIENT_SIZE):
+        return 0
+    cap = max(int(cnt.value) + 8, 16)
+    for _ in range(3):
+        arr = (struct_cls * cap)()
+        n = ctypes.c_uint(cap)
+        rc = fn(dev, ctypes.byref(n), arr)
+        if rc == _NVML_SUCCESS:
+            best = 0
+            limit = min(int(n.value), cap)
+            for i in range(limit):
+                entry = arr[i]
+                if int(entry.pid) == target_pid:
+                    used = int(entry.usedGpuMemory)
+                    if used != _NVML_VALUE_NOT_AVAILABLE and used > best:
+                        best = used
+            return best
+        if rc == _NVML_ERROR_INSUFFICIENT_SIZE:
+            cap = max(int(n.value) + 8, cap * 2)
+            continue
+        break
+    return 0
+
+
+def _nvml_own_vram_bytes(idx, total_bytes=None):
+    lib = _load_nvml()
+    if lib is None:
+        return 0
+    init_fn = getattr(lib, "nvmlInit_v2", None) or getattr(lib, "nvmlInit", None)
+    shutdown_fn = getattr(lib, "nvmlShutdown", None)
+    if init_fn is None:
+        return 0
+    _set_nvml_sig(init_fn, [])
+    if init_fn() != _NVML_SUCCESS:
+        return 0
+    try:
+        try:
+            props = torch.cuda.get_device_properties(idx)
+        except Exception:
+            props = None
+        dev = _nvml_device_handle(lib, idx, props)
+        if dev is None:
+            return 0
+        if not _nvml_total_matches(lib, dev, total_bytes):
+            return 0
+        pid = os.getpid()
+        compute = _nvml_query_process_vram(lib, dev, "nvmlDeviceGetComputeRunningProcesses", pid)
+        graphics = _nvml_query_process_vram(lib, dev, "nvmlDeviceGetGraphicsRunningProcesses", pid)
+        # Deduplicate by PID: a process with both compute and graphics contexts can appear in both
+        # lists; taking max avoids double-counting and never masks external VRAM usage.
+        return max(compute, graphics)
+    except Exception:
+        return 0
+    finally:
+        if shutdown_fn is not None:
+            try:
+                _set_nvml_sig(shutdown_fn, [])
+                shutdown_fn()
+            except Exception:
+                pass
+
+
+def _parse_drm_memory_bytes(raw_val):
+    parts = raw_val.strip().split()
+    if not parts:
+        return 0
+    try:
+        num = int(parts[0])
+    except ValueError:
+        return 0
+    if num <= 0:
+        return 0
+    unit = parts[1].lower() if len(parts) > 1 else "b"
+    if unit in ("kib", "kb"):
+        return num * 1024
+    if unit in ("mib", "mb"):
+        return num * 1024**2
+    if unit in ("gib", "gb"):
+        return num * 1024**3
+    return num
+
+
+def _parse_rocm_fdinfo_dir(fdinfo_dir="/proc/self/fdinfo", target_pdev=None):
+    by_client = {}
+    target_norm = target_pdev.lower() if target_pdev else None
+    for path in glob.glob(os.path.join(fdinfo_dir, "*")):
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                text = f.read()
+        except OSError:
+            continue
+        if "drm-memory-vram:" not in text:
+            continue
+        driver = None
+        client_id = None
+        pdev = None
+        vram_bytes = 0
+        for line in text.splitlines():
+            if ":" not in line:
+                continue
+            key, val = line.split(":", 1)
+            key = key.strip()
+            val = val.strip()
+            if key == "drm-driver":
+                driver = val.lower()
+            elif key == "drm-client-id":
+                client_id = val
+            elif key == "drm-pdev":
+                pdev = val
+            elif key == "drm-memory-vram":
+                vram_bytes = _parse_drm_memory_bytes(val)
+        if driver is not None and driver != "amdgpu":
+            continue
+        if target_norm is not None and pdev is not None and pdev.lower() != target_norm:
+            continue
+        if client_id is None or vram_bytes <= 0:
+            continue
+        prev = by_client.get(client_id, 0)
+        if vram_bytes > prev:
+            by_client[client_id] = vram_bytes
+    return sum(by_client.values())
+
+
+def _rocm_fdinfo_own_vram_bytes(idx, total_bytes=None):
+    if not sys.platform.startswith("linux"):
+        return 0
+    props = None
+    try:
+        props = torch.cuda.get_device_properties(idx)
+    except Exception:
+        pass
+    if total_bytes is not None:
+        props_total = getattr(props, "total_memory", None) if props is not None else None
+        if not (_is_plain_int(total_bytes) and _is_plain_int(props_total) and props_total > 0 and props_total == total_bytes):
+            return 0
+    target_pdev = _nvml_pci_bus_id_from_props(props) if props is not None else None
+    if target_pdev and len(target_pdev) == 16 and target_pdev.startswith("0000"):
+        # Standard Linux DRM pdev uses 4-digit domain (e.g. 0000:03:00.0).
+        target_pdev = target_pdev[4:]
+    try:
+        return _parse_rocm_fdinfo_dir("/proc/self/fdinfo", target_pdev=target_pdev)
+    except Exception:
+        return 0
+
+
+def _cuda_own_vram_bytes(idx, total_bytes=None):
+    """VRAM (bytes) currently held by this process on CUDA/ROCm device `idx`.
+
+    Includes PyTorch's caching allocator (`memory_reserved`) plus per-process driver
+    accounting so persistent CUDA/ROCm runtime context (cuBLAS, cuDNN, Triton, driver
+    state) is not mistaken for lost VRAM after `empty_cache()`.
+    Only queries live host NVML/fdinfo when CUDA is actually initialized and (if
+    provided) driver total memory matches `total_bytes`, keeping unit tests isolated.
+    """
+    try:
+        is_init = getattr(torch.cuda, "is_initialized", None) is not None and torch.cuda.is_initialized() is True
+    except Exception:
+        is_init = False
+    if not is_init:
+        return 0
+    own = 0
+    try:
+        reserved = torch.cuda.memory_reserved(idx)
+        if _is_plain_int(reserved) and reserved > 0:
+            own = reserved
+    except Exception:
+        pass
+    hip = getattr(getattr(torch, "version", None), "hip", None)
+    if hip is None:
+        driver_own = _nvml_own_vram_bytes(idx, total_bytes=total_bytes)
+    elif sys.platform.startswith("linux"):
+        driver_own = _rocm_fdinfo_own_vram_bytes(idx, total_bytes=total_bytes)
+    else:
+        driver_own = 0
+    if _is_plain_int(driver_own) and driver_own > own:
+        own = driver_own
+    return own
+
+
 def _cuda_budget_gb(idx):
     """(GB a CUDA/ROCm card can give to training, whether that memory is shared with the system)."""
     fb, tb = torch.cuda.mem_get_info(idx)
-    total_gb = tb / 1024**3; free_gb = fb / 1024**3
+    own = _cuda_own_vram_bytes(idx, total_bytes=tb)
+    eff_free = min(tb, fb + max(0, int(own)))
+    total_gb = tb / 1024**3; free_gb = eff_free / 1024**3
     usable = max(0.25, min(total_gb, free_gb) - config.SAFETY_MARGIN_GB - config.ALLOCATOR_RESERVE_GB)
     ceiling = _uma_ram_ceiling_gb(idx, tb)
     if ceiling is not None: usable = max(0.25, min(usable, ceiling - config.SAFETY_MARGIN_GB))
