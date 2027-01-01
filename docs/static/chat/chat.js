@@ -1145,7 +1145,10 @@ async function generateReply(turn) {
     if (STOP_IDS.has(next)) break
     const t = describeChoice(logits, next, tok)
     if (next === THINK_START) inThink = true
-    else if (next === THINK_END) inThink = false
+    else if (next === THINK_END) {
+      inThink = false
+      waves.set({ sep: 0 })
+    }
     else if (!tok.added?.has(next)) t.part = inThink ? 'think' : 'answer'
     t.born = performance.now()
     ids.push(next); gen.push(t)
