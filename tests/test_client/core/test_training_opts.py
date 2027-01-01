@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,6 +50,29 @@ class TrainingOptsPersistenceTests(unittest.TestCase):
         saved = opts.save(v2_engine=True)
         self.assertEqual(saved, {"attn": "cudnn", "r9700_fla": True, "cuda_kernels": True, "v2_engine": True})
         self.assertTrue(opts.effective_v2_engine())
+
+    def test_cuda_kernels_stay_the_same_until_the_round_ends(self):
+        # A change halfway made the recomputed forward use other kernels and failed the round.
+        opts = client.training_opts
+        seen = []
+
+        def round_(*_a, **_k):
+            seen.append(opts._SAVED_CUDA_KERNELS)
+            saved = opts.save(cuda_kernels=not opts.load()["cuda_kernels"])
+            opts.load()
+            seen.append(opts._SAVED_CUDA_KERNELS)
+            self.assertEqual(opts.effective_cuda_kernels(), saved["cuda_kernels"])   # Settings shows the new choice
+            if len(seen) == 2:
+                raise RuntimeError("a failed round lets go too")
+
+        with mock.patch.object(client.rounds, "run_single_round_wrapper", round_), \
+             mock.patch.object(client.backend_setup, "_gpu_preflight", return_value=True), \
+             mock.patch.object(client.vram_budget, "apply_vram_override"):
+            client.session_loop.run_round_loop(
+                server_url="", get_auth_token=lambda: "", get_vram_gb=lambda: 0, stop_event=threading.Event(),
+                emit=lambda *_a: None, max_rounds=3, sleep=lambda _s: None)
+        self.assertEqual(seen, [False, False, True, True, False, False])
+        self.assertTrue(opts._SAVED_CUDA_KERNELS)   # the last choice, now that no round is running
 
     def test_invalid_or_corrupt_file_falls_back_to_defaults(self):
         opts = client.training_opts

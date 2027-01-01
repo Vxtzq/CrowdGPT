@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import threading, time, traceback, types
 
-from crowdgpt.client.core import errors
+from crowdgpt.client.core import errors, training_opts
 from crowdgpt.client.device import backend_setup, low_vram, vram_budget
 from crowdgpt.client.training import rounds
 
@@ -94,7 +94,8 @@ def run_round_loop(
 
         skip_update = False
         try:
-            rounds.run_single_round_wrapper(server_url, get_auth_token(), stop_event, emit, stop_after=sac)
+            with training_opts.held_for_round():
+                rounds.run_single_round_wrapper(server_url, get_auth_token(), stop_event, emit, stop_after=sac)
         except errors.CohortMemoryAbort as e:
             if not low_vram._low_vram_fallback_ok(): raise
             emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {low_vram.LOW_VRAM_GB:g} GB) from the next round.")

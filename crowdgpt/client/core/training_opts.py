@@ -5,6 +5,7 @@ import os
 import platform
 import re
 import threading
+from contextlib import contextmanager
 
 from crowdgpt.client.core import storage
 
@@ -16,7 +17,30 @@ _R9700_MIN_VRAM_GB = 29.5
 _R9700_MIN_BUDGET_GB = 28.8
 _LOCK = threading.Lock()
 _UNSET = object()
-_SAVED_CUDA_KERNELS = False
+_SAVED_CUDA_KERNELS = False     # read by the kernels on every call
+_ROUND_HOLD = False
+
+
+def _use_cuda_kernels(value):
+    global _SAVED_CUDA_KERNELS
+    if not _ROUND_HOLD:
+        _SAVED_CUDA_KERNELS = bool(value)
+
+
+@contextmanager
+def held_for_round():
+    """Keep the custom CUDA kernels as they are until the round ends, whatever is saved meanwhile.
+
+    A change between a forward pass and its checkpoint recomputation would mix two kernels and fail the round.
+    """
+    global _ROUND_HOLD
+    load()
+    _ROUND_HOLD = True
+    try:
+        yield
+    finally:
+        _ROUND_HOLD = False
+        load()
 
 
 def _parse_bool_env(name):
@@ -37,14 +61,13 @@ def normalize_attn(value):
 
 def load():
     """Saved opt-in training options; defaults when missing or unreadable."""
-    global _SAVED_CUDA_KERNELS
     try:
         raw = json.loads(opts_file().read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
-            _SAVED_CUDA_KERNELS = False
+            _use_cuda_kernels(False)
             return {"attn": "auto", "r9700_fla": False, "cuda_kernels": False, "v2_engine": False}
         cuda_k = bool(raw.get("cuda_kernels", False))
-        _SAVED_CUDA_KERNELS = cuda_k
+        _use_cuda_kernels(cuda_k)
         return {
             "attn": normalize_attn(raw.get("attn")),
             "r9700_fla": bool(raw.get("r9700_fla", False)),
@@ -52,13 +75,12 @@ def load():
             "v2_engine": bool(raw.get("v2_engine", False)),
         }
     except Exception:
-        _SAVED_CUDA_KERNELS = False
+        _use_cuda_kernels(False)
         return {"attn": "auto", "r9700_fla": False, "cuda_kernels": False, "v2_engine": False}
 
 
 def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET, v2_engine=_UNSET):
     """Persist one or more training options atomically and return the saved dict."""
-    global _SAVED_CUDA_KERNELS
     with _LOCK:
         cur = load()
         if attn is not _UNSET:
@@ -69,7 +91,7 @@ def save(*, attn=_UNSET, r9700_fla=_UNSET, cuda_kernels=_UNSET, v2_engine=_UNSET
             cur["cuda_kernels"] = bool(cuda_kernels)
         if v2_engine is not _UNSET:
             cur["v2_engine"] = bool(v2_engine)
-        _SAVED_CUDA_KERNELS = bool(cur["cuda_kernels"])
+        _use_cuda_kernels(cur["cuda_kernels"])
         try:
             storage._write_private(opts_file(), json.dumps(cur))
         except OSError as exc:
