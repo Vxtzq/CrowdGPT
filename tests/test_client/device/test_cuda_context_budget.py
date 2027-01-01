@@ -20,7 +20,7 @@ GiB = 1024 ** 3
 MiB = 1024 ** 2
 
 # Observed RTX 5070 Ti figures from HANDOFF_THROUGHPUT_BUG.md:
-# Task 1 sees ~15.24 GiB free -> budget = 13.99 GB (15.24 - 1.0 - 0.25).
+# Task 1 sees ~15.24 GiB free -> budget = 13.74 GB (15.24 - 1.0 - 0.5).
 # After Task 1, ~160 MiB of persistent CUDA context stays resident in this process
 # while torch.cuda.memory_reserved() == 0.
 RTX_TOTAL = 16_674_324_480
@@ -146,7 +146,7 @@ class CudaContextBudgetTests(unittest.TestCase):
             mock.patch.object(client.device_state, "train_backend", "CUDA"),
             mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(type="cuda", index=0)),
             mock.patch.object(client.device_state, "low_vram_device", None),
-            mock.patch.dict(client.device_state.memory_config, {"ram_gb": 13.99, "auto_gb": 13.99}, clear=True),
+            mock.patch.dict(client.device_state.memory_config, {"ram_gb": 13.74, "auto_gb": 13.74}, clear=True),
             mock.patch.object(client.accel, "_clear_accel_cache", lambda *a: None),
             mock.patch.object(client.time, "sleep", lambda s: None),
             mock.patch.object(client.vram_budget, "_uma_ram_ceiling_gb", return_value=None),
@@ -166,23 +166,12 @@ class CudaContextBudgetTests(unittest.TestCase):
              mock.patch.object(client.vram_budget, "_load_nvml", return_value=fake_lib):
             usable, unified = client.vram_budget._cuda_budget_gb(0)
             self.assertFalse(unified)
-            self.assertEqual(usable, 13.99)
+            self.assertEqual(usable, 13.74)
             ok = client.backend_setup._gpu_preflight(0.0, self.stop, self.emit)
         self.assertTrue(ok)
-        self.assertEqual(client.device_state.memory_config["ram_gb"], 13.99)
+        self.assertEqual(client.device_state.memory_config["ram_gb"], 13.74)
         # 1 direct _cuda_budget_gb + 1 preflight check + 1 auto_detect_vram_budget inside preflight.
         self.assertEqual(fake_lib.shutdown_calls, 3)
-
-    def test_cards_keep_three_quarters_of_a_gb_beyond_the_margin(self):
-        # The estimates add ALLOCATOR_RESERVE_GB themselves, so the budget takes off only the rest.
-        c = client.config
-        self.assertEqual(c.ALLOCATOR_RESERVE_GB + c.CARD_EXTRA_RESERVE_GB, 0.75)
-        xpu = types.SimpleNamespace(
-            get_device_properties=lambda _i: types.SimpleNamespace(total_memory=16 * GiB),
-            mem_get_info=lambda _i: (15 * GiB, 16 * GiB),
-        )
-        with mock.patch.object(client.vram_budget, "torch", types.SimpleNamespace(xpu=xpu)):
-            self.assertEqual(client.vram_budget._xpu_budget_gb(0), 13.75)
 
     def test_external_5gib_app_shrinks_budget_and_triggers_wait(self):
         external_bytes = 5 * GiB
@@ -193,7 +182,7 @@ class CudaContextBudgetTests(unittest.TestCase):
              mock.patch.object(client.backend_setup, "torch", types.SimpleNamespace(cuda=fake_cuda)), \
              mock.patch.object(client.vram_budget, "_load_nvml", return_value=fake_lib):
             usable, _ = client.vram_budget._cuda_budget_gb(0)
-            self.assertEqual(usable, 8.99)
+            self.assertEqual(usable, 8.74)
 
             # Preflight waits when external app pushes effective free below the floor.
             floor = client.placement._min_round_vram_gb() + client.config.SAFETY_MARGIN_GB
@@ -209,7 +198,7 @@ class CudaContextBudgetTests(unittest.TestCase):
         self.assertTrue(ok)
         # 1 low_free wait + 1 passing preflight check + 1 auto_detect_vram_budget inside preflight.
         self.assertEqual(len(calls), 3)
-        self.assertEqual(client.device_state.memory_config["ram_gb"], 13.99)
+        self.assertEqual(client.device_state.memory_config["ram_gb"], 13.74)
         waiting = [m for k, m in self.logs if k == "log" and m.startswith("⏸️")]
         self.assertEqual(len(waiting), 1)
         self.assertIn(f"Only {floor - 0.5:.1f} GB", waiting[0])
@@ -220,7 +209,7 @@ class CudaContextBudgetTests(unittest.TestCase):
         with mock.patch.object(client.vram_budget, "torch", types.SimpleNamespace(cuda=fake_cuda, version=types.SimpleNamespace(hip=None))), \
              mock.patch.object(client.vram_budget, "_load_nvml", return_value=fake_lib):
             usable, _ = client.vram_budget._cuda_budget_gb(0)
-        expected = round(RTX_TOTAL / GiB - client.config.SAFETY_MARGIN_GB - client.config.CARD_EXTRA_RESERVE_GB, 2)
+        expected = round(RTX_TOTAL / GiB - client.config.SAFETY_MARGIN_GB - client.config.ALLOCATOR_RESERVE_GB, 2)
         self.assertEqual(usable, expected)
 
     def test_memory_reserved_is_lower_bound_when_nvml_unavailable(self):

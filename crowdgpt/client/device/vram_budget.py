@@ -458,7 +458,7 @@ def _cuda_budget_gb(idx):
     own = _cuda_own_vram_bytes(idx, total_bytes=tb)
     eff_free = min(tb, fb + max(0, int(own)))
     total_gb = tb / 1024**3; free_gb = eff_free / 1024**3
-    usable = max(0.25, min(total_gb, free_gb) - config.SAFETY_MARGIN_GB - config.CARD_EXTRA_RESERVE_GB)
+    usable = max(0.25, min(total_gb, free_gb) - config.SAFETY_MARGIN_GB - config.ALLOCATOR_RESERVE_GB)
     ceiling = _uma_ram_ceiling_gb(idx, tb)
     if ceiling is not None: usable = max(0.25, min(usable, ceiling - config.SAFETY_MARGIN_GB))
     return round(usable, 2), ceiling is not None
@@ -468,7 +468,7 @@ def _xpu_budget_gb(idx):
     try: free, _t = torch.xpu.mem_get_info(idx)
     except Exception: pass
     total_gb, free_gb = total / 1024**3, int(free) / 1024**3
-    return round(max(0.25, min(total_gb, free_gb) - config.SAFETY_MARGIN_GB - config.CARD_EXTRA_RESERVE_GB), 2)
+    return round(max(0.25, min(total_gb, free_gb) - config.SAFETY_MARGIN_GB - config.ALLOCATOR_RESERVE_GB), 2)
 
 @contextmanager
 def _card_budget(device):
