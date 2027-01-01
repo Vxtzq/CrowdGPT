@@ -66,7 +66,7 @@ class UmaBudgetTests(unittest.TestCase):
     def test_discrete_card_keeps_mem_get_info_budget(self):
         budget, unified = self._budget(24.0, 23.5, 64.0, integrated=False, arch="gfx1100")
         self.assertFalse(unified)
-        self.assertAlmostEqual(budget, 23.5 - client.config.SAFETY_MARGIN_GB - client.config.ALLOCATOR_RESERVE_GB, places=2)
+        self.assertAlmostEqual(budget, 23.5 - client.config.SAFETY_MARGIN_GB - client.config.CARD_EXTRA_RESERVE_GB, places=2)
 
     def test_apu_budget_is_capped_by_system_ram(self):
         # Measured shape: 32 GB pool, 31.84 GB free, 30.48 GB RAM.

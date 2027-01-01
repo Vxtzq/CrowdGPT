@@ -160,7 +160,7 @@ class EachCardItsOwnMemory(unittest.TestCase):
         self.memory_config = client.device_state.memory_config
         client.vram_budget.auto_detect_vram_budget(); self.memory_config["auto_gb"] = self.memory_config["ram_gb"]
         client.vram_budget.apply_vram_override(0.0)
-        self.margin = client.config.SAFETY_MARGIN_GB + client.config.ALLOCATOR_RESERVE_GB
+        self.margin = client.config.SAFETY_MARGIN_GB + client.config.CARD_EXTRA_RESERVE_GB
         self.second = types.SimpleNamespace(type="cuda", index=1)
 
     def test_the_second_card_is_planned_with_its_own_vram(self):

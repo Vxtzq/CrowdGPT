@@ -63,6 +63,9 @@ ENGRAM_ACTIVE = envvars.env_flag("CROWDGPT_ENGRAM", True)
 
 LOSS_CHUNK = 256; UPLOAD_BUFFER_MIN = 25; ALLOWED_BATCH_SIZES = [1, 2, 4, 8, 16, 32, 64, 128]
 SAFETY_MARGIN_GB = 1.0; ALLOCATOR_RESERVE_GB = 0.5; MIN_HEADROOM_GB = 0.25
+# Every estimate of what a model needs already includes ALLOCATOR_RESERVE_GB, so a budget must not take it
+# off again. CUDA, ROCm and XPU cards keep this much more free, 0.75 GB in all with the reserve.
+CARD_EXTRA_RESERVE_GB = 0.25
 # The planner's byte estimate is tight enough that a 512 MiB allocation can
 # still fail on a 12 GB card. Keep a full gigabyte out of placement decisions.
 PLACEMENT_SAFETY_GB = 1.0
