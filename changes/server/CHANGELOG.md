@@ -1,8 +1,9 @@
 # Changelog
 
-Every version of the CrowdGPT server, newest first. Each merge into main bumps `SERVER_VERSION` in
-server.py and adds its entry here, and the running server shows its version in `/health` and in
-`/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
+Every version of the CrowdGPT server, newest first. After a merge the notes in `changes/next/` become
+the next version here and in `SERVER_VERSION` in server.py, and the running server shows its version
+in `/health` and in `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with
+New in place of Added.
 
 ## 3.54 - 2027-01-01
 
