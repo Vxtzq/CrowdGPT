@@ -796,6 +796,7 @@ body.dark{--dz-shield-stroke:#2e9e4a}
             <label><input id="lab-async" type="radio" name="lab-mode" value="pilot"><span>Async training<small>3 shared updates</small></span></label>
           </div>
           <p id="lab-details"></p>
+          <p class="dz-gpunote warn" id="lab-kernel-note" hidden></p>
           <div class="lab-fields" id="lab-device-row" hidden>
             <label>Async device
               <select id="lab-device" aria-describedby="lab-download">
@@ -883,10 +884,8 @@ body.dark{--dz-shield-stroke:#2e9e4a}
           <div class="dz-field" id="dz-s-gpu-row" hidden><div><b>GPUs</b><small>Tick more than one to share each task between them. Applies from the next task.</small></div>
             <div class="dz-gpus" id="gpu-select" role="group" aria-label="GPUs to train on"></div><p class="dz-gpunote" id="gpu-note" hidden></p></div>
           <div class="dz-field"><div><b>VRAM limit</b><small>Lower uses less VRAM and streams more from RAM, which is slower. Applies from the next task.</small></div><div class="ctl" id="dz-s-vram"></div></div>
-          <div class="dz-field" id="dz-s-attn-row"><div><b>Attention kernel <span class="dz-tag">Experimental</span></b><small>PyTorch attention backend. Applies from the next task.</small></div><div class="ctl"><select class="backend-select" id="attn-select" aria-label="Attention kernel" disabled><option value="auto">Auto (default)</option><option value="cudnn">cuDNN (NVIDIA — experimental)</option><option value="fastest">Fastest (benchmark)</option></select></div><p class="dz-gpunote" id="attn-note" hidden></p></div>
-          <div class="dz-field" id="dz-s-r9700-row"><div><b>R9700 BF16/FLA profile <span class="dz-tag">Experimental</span></b><small>Lowers activation checkpointing (and uses FP32 moments on non-8-bit pools) on 32 GB Radeon AI PRO R9700 GPUs. Uses ~2–3 GB more VRAM. Applies from the next task.</small></div><div class="ctl"><input type="checkbox" id="r9700-fla-toggle" class="dz-check" aria-label="R9700 BF16/FLA profile" disabled></div><p class="dz-gpunote" id="r9700-note" hidden></p></div>
-          <div class="dz-field" id="dz-s-cuda-kernels-row"><div><b>Custom CUDA kernels <span class="dz-tag">Experimental</span></b><small>Runtime-compiled CUDA/PTX kernels for Crowd-v1.7 on NVIDIA GPUs (faster training and lower VRAM with no Triton/FLA needed). Applies from the next task.</small></div><div class="ctl"><input type="checkbox" id="cuda-kernels-toggle" class="dz-check" aria-label="Custom CUDA kernels" disabled></div><p class="dz-gpunote" id="cuda-kernels-note" hidden></p></div>
-          <div class="dz-field" id="dz-s-v2-engine-row"><div><b>CrowdGPT v2 Rust Engine <span class="dz-tag">Experimental</span></b><small>Opt-in pure-Rust Crowd-v1.7 engine (CUDA/cuDNN 9, Vulkan/DX12, Metal) with lower VRAM and faster throughput. Enabling downloads the SHA-256 verified binary (~65–140 MB) and unlocks <code>v2-*</code> backends above.</small></div><div class="ctl" style="display:flex;align-items:center;gap:8px"><button type="button" class="dz-btn" id="btn-v2-deps">Check dependencies</button><input type="checkbox" id="v2-engine-toggle" class="dz-check" aria-label="CrowdGPT v2 Rust Engine" disabled></div><p class="dz-gpunote" id="v2-engine-note" hidden></p><div id="v2-deps-box" hidden style="grid-column:1/-1;margin-top:8px;padding:10px 12px;border-radius:6px;border:1px solid var(--border);background:var(--bg-soft);font-size:12px;line-height:1.5"></div></div>
+          <div class="dz-field" id="dz-s-kernel-row"><div><b>Training kernel</b><small>Only kernels and engines supported by your detected hardware are listed. Applies from the next task.</small></div><div class="ctl" style="display:flex;align-items:center;gap:8px"><select class="backend-select" id="kernel-select" aria-label="Training kernel" disabled><option value="pytorch">Standard PyTorch (default)</option></select><button type="button" class="dz-btn" id="btn-v2-deps" hidden>Check dependencies</button></div><p class="dz-gpunote" id="kernel-note" hidden></p><div id="v2-deps-box" hidden style="grid-column:1/-1;margin-top:8px;padding:10px 12px;border-radius:6px;border:1px solid var(--border);background:var(--bg-soft);font-size:12px;line-height:1.5"></div></div>
+          <div class="dz-field" id="dz-s-attn-row"><div><b>Attention kernel <span class="dz-tag">Experimental</span></b><small>PyTorch attention backend. Applies from the next task.</small></div><div class="ctl"><select class="backend-select" id="attn-select" aria-label="Attention kernel" disabled><option value="auto">Auto (default)</option><option value="fastest">Fastest (benchmark)</option></select></div><p class="dz-gpunote" id="attn-note" hidden></p></div>
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Appearance</h2></div>
@@ -995,11 +994,11 @@ Object.assign(I18N.en, {
     err_service_unavailable: 'The service is unavailable. Try again shortly.'
 });
 I18N.en.updates_managed = 'Updates managed by the launcher';
-Object.assign(I18N.en, {backend_info_title: 'Training backends', backend_info_body: 'PyTorch backends (CUDA, ROCm, MPS, XPU) are the default on supported GPUs. Burn and crowdgpt-rs use the lighter Rust trainer. You can also opt in to the experimental CrowdGPT v2 Rust engine (CUDA/cuDNN 9, Vulkan, Metal) below for faster throughput and lower VRAM on Crowd-v1.7. CPU works everywhere and is much slower.'});
-Object.assign(I18N.fr, {backend_info_title: "Backends d'entraînement", backend_info_body: "Les backends PyTorch (CUDA, ROCm, MPS, XPU) sont le choix par défaut sur les GPU compatibles. Burn et crowdgpt-rs utilisent l'entraîneur Rust léger. Vous pouvez aussi activer le moteur Rust expérimental CrowdGPT v2 (CUDA/cuDNN 9, Vulkan, Metal) ci-dessous pour plus de vitesse et moins de VRAM sur Crowd-v1.7. CPU marche partout mais reste bien plus lent."});
-Object.assign(I18N.es, {backend_info_title: 'Backends de entrenamiento', backend_info_body: 'Los backends de PyTorch (CUDA, ROCm, MPS, XPU) son la opción predeterminada en GPU compatibles. Burn y crowdgpt-rs usan el entrenador Rust ligero. También puedes activar el motor Rust experimental CrowdGPT v2 (CUDA/cuDNN 9, Vulkan, Metal) más abajo para mayor velocidad y menor VRAM en Crowd-v1.7. CPU funciona en cualquier equipo pero es mucho más lento.'});
-Object.assign(I18N.de, {backend_info_title: 'Trainings-Backends', backend_info_body: 'PyTorch-Backends (CUDA, ROCm, MPS, XPU) sind der Standard auf unterstützten GPUs. Burn und crowdgpt-rs nutzen den leichteren Rust-Trainer. Unten kannst du optional die experimentelle CrowdGPT v2 Rust-Engine (CUDA/cuDNN 9, Vulkan, Metal) für höheren Durchsatz und weniger VRAM bei Crowd-v1.7 aktivieren. CPU läuft überall, ist aber viel langsamer.'});
-Object.assign(I18N.tr, {backend_info_title: 'Eğitim arka uçları', backend_info_body: "PyTorch arka uçları (CUDA, ROCm, MPS, XPU) desteklenen GPU'larda varsayılandır. Burn ve crowdgpt-rs daha hafif Rust eğitmenini kullanır. Crowd-v1.7 için daha yüksek hız ve daha düşük VRAM istiyorsanız aşağıdan deneysel CrowdGPT v2 Rust motorunu (CUDA/cuDNN 9, Vulkan, Metal) etkinleştirebilirsiniz. CPU her yerde çalışır ama çok daha yavaştır."});
+Object.assign(I18N.en, {backend_info_title: 'Training backends', backend_info_body: 'PyTorch backends (CUDA, ROCm, MPS, XPU) are the default on supported GPUs. Pick your engine or kernel (including experimental Custom CUDA kernels or the CrowdGPT v2 Rust engine) in the Training kernel dropdown below; only options supported on this computer are listed. CPU works everywhere and is much slower.'});
+Object.assign(I18N.fr, {backend_info_title: "Backends d'entraînement", backend_info_body: "Les backends PyTorch (CUDA, ROCm, MPS, XPU) sont le choix par défaut sur les GPU compatibles. Choisissez votre moteur ou noyau (y compris les noyaux CUDA personnalisés ou le moteur Rust CrowdGPT v2) dans le menu déroulant ci-dessous ; seules les options compatibles avec cet ordinateur sont affichées. CPU marche partout mais reste bien plus lent."});
+Object.assign(I18N.es, {backend_info_title: 'Backends de entrenamiento', backend_info_body: 'Los backends de PyTorch (CUDA, ROCm, MPS, XPU) son la opción predeterminada en GPU compatibles. Elige tu motor o núcleo (incluidos los núcleos CUDA personalizados o el motor Rust CrowdGPT v2) en el menú desplegable de abajo; solo se muestran las opciones compatibles con este equipo. CPU funciona en cualquier equipo pero es mucho más lento.'});
+Object.assign(I18N.de, {backend_info_title: 'Trainings-Backends', backend_info_body: 'PyTorch-Backends (CUDA, ROCm, MPS, XPU) sind der Standard auf unterstützten GPUs. Wähle deine Engine oder deinen Kernel (einschließlich benutzerdefinierter CUDA-Kernel oder der CrowdGPT v2 Rust-Engine) im Dropdown unten aus; es werden nur Optionen angezeigt, die auf diesem Computer unterstützt werden. CPU läuft überall, ist aber viel langsamer.'});
+Object.assign(I18N.tr, {backend_info_title: 'Eğitim arka uçları', backend_info_body: "PyTorch arka uçları (CUDA, ROCm, MPS, XPU) desteklenen GPU'larda varsayılandır. Motor veya çekirdeğinizi (özel CUDA çekirdekleri veya CrowdGPT v2 Rust motoru dahil) aşağıdaki açılır listeden seçin; yalnızca bu bilgisayarda desteklenen seçenekler listelenir. CPU her yerde çalışır ama çok daha yavaştır."});
 let lang='en',statusKey='idle';
 const lossHistory=[];const MAXP=80;
 function t(k){return (I18N[lang]&&I18N[lang][k])||I18N.en[k]||k}
@@ -1026,7 +1025,7 @@ document.getElementById('go-to-login').addEventListener('click',e=>{e.preventDef
 function canCall(name) {
     const web = window.__CROWD_WEB__;
     if (web && !(web.methods || ['login','register','login_anon','logout','start','stop','stop_after_current',
-                                'get_backends','set_backend','set_gpu','set_vram','set_attn','set_r9700_fla','set_cuda_kernels','set_v2_engine','check_v2_deps']).includes(name)) return false;
+                                'get_backends','set_backend','set_gpu','set_vram','set_attn','set_kernel_mode','set_r9700_fla','set_cuda_kernels','set_v2_engine','check_v2_deps']).includes(name)) return false;
     return typeof window.pywebview?.api?.[name] === 'function';
 }
 async function invokeApi(name, ...args) {
@@ -1056,20 +1055,8 @@ function showActionError(name, error) {
         document.getElementById('btn-stop').disabled = false;
         document.getElementById('btn-stop-after-current').disabled = false;
     }
-    const fieldId = {set_backend:'backend-select',set_vram:'vram-select',set_attn:'attn-select'}[name];
+    const fieldId = {set_backend:'backend-select',set_vram:'vram-select',set_attn:'attn-select',set_kernel_mode:'kernel-select'}[name];
     if (name === 'set_gpu') drawGpus();
-    if (name === 'set_r9700_fla') {
-        const cb = document.getElementById('r9700-fla-toggle');
-        if (cb && cb.dataset.current !== undefined) cb.checked = cb.dataset.current === '1';
-    }
-    if (name === 'set_cuda_kernels') {
-        const cb = document.getElementById('cuda-kernels-toggle');
-        if (cb && cb.dataset.current !== undefined) cb.checked = cb.dataset.current === '1';
-    }
-    if (name === 'set_v2_engine') {
-        const cb = document.getElementById('v2-engine-toggle');
-        if (cb && cb.dataset.current !== undefined) cb.checked = cb.dataset.current === '1';
-    }
     if (fieldId) {
         const field = document.getElementById(fieldId);
         if (field.dataset.current !== undefined) field.value = field.dataset.current;
@@ -1097,21 +1084,78 @@ let trainingOptsData=null;
 function drawTrainingOptions(data){
     if(data)trainingOptsData=data;
     const d=trainingOptsData;if(!d)return;
+    const kRow=document.getElementById('dz-s-kernel-row'),kSel=document.getElementById('kernel-select'),kNote=document.getElementById('kernel-note'),vBtn=document.getElementById('btn-v2-deps'),vBox=document.getElementById('v2-deps-box');
+    let activeKernelLabel='Standard PyTorch';
+    if(kRow&&kSel&&kNote){
+        const cur=String(d.kernel_mode||'pytorch');
+        const kOpts=Array.isArray(d.kernel_options)&&d.kernel_options.length
+            ? d.kernel_options
+            : [{value:'pytorch',label:'Standard PyTorch (default)',experimental:false}];
+        kSel.innerHTML='';
+        kOpts.forEach(o=>{
+            const opt=document.createElement('option');
+            opt.value=o.value;
+            opt.textContent=o.env&&o.disabled?(o.label+' ('+o.env+')'):o.label;
+            opt.disabled=!!(o.disabled&&o.value!==cur);
+            if(o.value===cur){opt.selected=true;activeKernelLabel=o.label;}
+            kSel.appendChild(opt);
+        });
+        kSel.value=cur;kSel.dataset.current=cur;
+        const busyV=d.v2_engine_status==='downloading'||d.v2_engine_status==='checking';
+        const hasEnv=!!d.kernel_env;
+        const selectableCount=kOpts.filter(o=>!o.disabled||o.value===cur).length;
+        kSel.disabled=!!d.probing||hasEnv||busyV||selectableCount<=1;
+        kRow.classList.toggle('off',!!d.probing);
+        const showV2=!!d.show_v2_deps;
+        if(vBtn)vBtn.hidden=!showV2;
+        if(vBox&&!showV2)vBox.hidden=true;
+        let msg='',warn=false;
+        if(d.probing){
+            msg='Detecting hardware…';
+        }else if(d.kernel_env_conflict){
+            msg=d.kernel_env_conflict;warn=true;
+        }else if(hasEnv){
+            msg='Controlled by environment variable '+d.kernel_env+'.';
+            if(cur==='v2_rust'&&d.v2_engine_detail)msg+=' '+d.v2_engine_detail;
+        }else if(cur==='cuda_kernels'){
+            msg='Experimental: custom NVRTC CUDA/PTX kernels enabled for Crowd-v1.7 on PyTorch CUDA (verified on RTX 5060 Ti, RTX 4090, and GTX 1080 Ti; no Triton/FLA needed).';warn=true;
+        }else if(cur==='r9700_fla'){
+            msg='Experimental: R9700 BF16/FLA profile lowers activation checkpointing (+1.9% AdamW8bit, +8.4% AdamW32 on 32 GB R9700; uses ~2–3 GB more VRAM).';warn=true;
+            if(d.r9700_vram_warning)msg+=' Current VRAM limit is below 28.8 GB — set VRAM limit to Auto for this profile to activate.';
+        }else if(cur==='v2_rust'){
+            msg=d.v2_engine_detail||'Pure-Rust Crowd-v1.7 engine with lower VRAM and faster throughput. Selecting it downloads the SHA-256 verified binary (~65–140 MB) if not already installed.';
+            warn=d.v2_engine_status==='error'||d.v2_engine_status==='not_installed';
+        }else if(cur==='rs_rust'){
+            msg='Using the native crowdgpt-rs Rust trainer.';
+        }else if(cur==='burn_rust'){
+            msg='Using the native Burn Rust trainer.';
+        }
+        kNote.textContent=msg;kNote.classList.toggle('warn',warn);kNote.hidden=!msg;
+    }
+    const labKNote=document.getElementById('lab-kernel-note');
+    if(labKNote){
+        const km=String(d.kernel_mode||'pytorch');
+        if(km&&km!=='pytorch'&&!d.probing){
+            labKNote.textContent='SENECA Lab benchmarks standard PyTorch (Torch/FLA) only — your selected '+activeKernelLabel+' is not used during Lab benchmarks.';
+            labKNote.hidden=false;
+        }else{
+            labKNote.textContent='';
+            labKNote.hidden=true;
+        }
+    }
     const aRow=document.getElementById('dz-s-attn-row'),aSel=document.getElementById('attn-select'),aNote=document.getElementById('attn-note');
     if(aRow&&aSel&&aNote){
         const envAttn=d.attn_env||null,cur=String(d.attn||'auto');
-        const opts=[
-            {v:'auto',l:'Auto (default)',off:false},
-            {v:'cudnn',l:d.cudnn_supported?'cuDNN (NVIDIA — experimental)':'cuDNN (NVIDIA CUDA only)',off:!d.cudnn_supported},
-            {v:'fastest',l:'Fastest (benchmark)',off:false},
-        ];
-        if(envAttn&&!opts.some(o=>o.v===envAttn))opts.push({v:envAttn,l:envAttn+' (env)',off:false});
+        const showAttn=!!(d.attn_supported||envAttn)&&!d.probing;
+        aRow.hidden=!showAttn;
+        const opts=Array.isArray(d.attn_options)&&d.attn_options.length
+            ? d.attn_options
+            : [{value:'auto',label:'Auto (default)'},{value:'fastest',label:'Fastest (benchmark)'}];
         aSel.innerHTML='';
         opts.forEach(o=>{
             const opt=document.createElement('option');
-            opt.value=o.v;opt.textContent=o.l;
-            opt.disabled=!!(o.off&&o.v!==cur);
-            if(o.v===cur)opt.selected=true;
+            opt.value=o.value;opt.textContent=o.label;
+            if(o.value===cur)opt.selected=true;
             aSel.appendChild(opt);
         });
         aSel.value=cur;aSel.dataset.current=cur;
@@ -1130,73 +1174,11 @@ function drawTrainingOptions(data){
             msg='Benchmarks supported PyTorch attention kernels at task setup and keeps the quickest (never picks cuDNN automatically).';
         }else if(d.cudnn_supported){
             msg='cuDNN is experimental (tested on RTX 5080 only; untested on other NVIDIA GPUs) and falls back to Auto if unsupported.';
-        }else{
-            msg=d.cudnn_reason||'';
         }
         aNote.textContent=msg;aNote.classList.toggle('warn',warn);aNote.hidden=!msg;
     }
-    const rRow=document.getElementById('dz-s-r9700-row'),rChk=document.getElementById('r9700-fla-toggle'),rNote=document.getElementById('r9700-note');
-    if(rRow&&rChk&&rNote){
-        const envR=d.r9700_env,on=!!d.r9700_fla;
-        rChk.checked=on;rChk.dataset.current=on?'1':'0';
-        const hasEnv=envR!==null&&envR!==undefined;
-        rChk.disabled=hasEnv||!d.r9700_supported;
-        rRow.classList.toggle('off',!d.r9700_supported&&!hasEnv);
-        let msg='',warn=false;
-        if(hasEnv){
-            msg='Controlled by environment variable CROWDGPT_R9700_FLA='+(envR?'1':'0')+'.';
-        }else if(!d.r9700_supported){
-            msg=d.r9700_reason||'Requires a single 32 GB Radeon AI PRO R9700 on ROCm.';
-        }else if(on){
-            msg='Experimental: measured on one R9700 (+1.9% AdamW8bit, +8.4% AdamW32). Uses ~2–3 GB more VRAM; OOM fallback remains active.';warn=true;
-            if(d.r9700_vram_warning)msg+=' Current VRAM limit is below 28.8 GB — set VRAM limit to Auto for this profile to activate.';
-        }else if(d.r9700_vram_warning){
-            msg='Current VRAM limit is below 28.8 GB — set VRAM limit to Auto (≥ 28.8 GB) before enabling.';warn=true;
-        }
-        rNote.textContent=msg;rNote.classList.toggle('warn',warn);rNote.hidden=!msg;
-    }
-    const cRow=document.getElementById('dz-s-cuda-kernels-row'),cChk=document.getElementById('cuda-kernels-toggle'),cNote=document.getElementById('cuda-kernels-note');
-    if(cRow&&cChk&&cNote){
-        const envC=d.cuda_kernels_env,on=!!d.cuda_kernels;
-        cChk.checked=on;cChk.dataset.current=on?'1':'0';
-        const hasEnv=envC!==null&&envC!==undefined;
-        cChk.disabled=hasEnv||!d.cuda_kernels_supported;
-        cRow.classList.toggle('off',!d.cuda_kernels_supported&&!hasEnv);
-        let msg='',warn=false;
-        if(hasEnv){
-            msg='Controlled by environment variable CROWDGPT_CUDA_KERNELS='+(envC?'1':'0')+'.';
-        }else if(!d.cuda_kernels_supported){
-            msg=d.cuda_kernels_reason||'Requires NVIDIA CUDA (compute capability 6.0+) with the PyTorch backend.';
-        }else if(on){
-            msg='Experimental: custom NVRTC CUDA/PTX kernels enabled for Crowd-v1.7 (verified on RTX 5060 Ti, RTX 4090, and GTX 1080 Ti). Turn off to restore standard PyTorch kernels.';warn=true;
-        }
-        cNote.textContent=msg;cNote.classList.toggle('warn',warn);cNote.hidden=!msg;
-    }
-    const vRow=document.getElementById('dz-s-v2-engine-row'),vChk=document.getElementById('v2-engine-toggle'),vNote=document.getElementById('v2-engine-note');
-    if(vRow&&vChk&&vNote){
-        const envV=d.v2_engine_env,on=!!d.v2_engine;
-        vChk.checked=on;vChk.dataset.current=on?'1':'0';
-        const hasEnv=envV!==null&&envV!==undefined;
-        const busyV=d.v2_engine_status==='downloading'||d.v2_engine_status==='checking';
-        vChk.disabled=hasEnv||!d.v2_engine_supported||busyV;
-        vRow.classList.toggle('off',!d.v2_engine_supported&&!hasEnv);
-        let msg='',warn=false;
-        if(hasEnv){
-            msg='Controlled by environment variable CROWDGPT_V2_ENGINE='+(envV?'1':'0')+'.';
-            if(d.v2_engine_detail)msg+=' '+d.v2_engine_detail;
-        }else if(!d.v2_engine_supported){
-            msg=d.v2_engine_reason||'Prebuilt CrowdGPT v2 Rust binaries are available for Windows x86_64, Linux x86_64, and macOS Apple Silicon.';
-        }else if(on){
-            msg=d.v2_engine_detail||'Opt-in enabled. Select a CrowdGPT v2 backend under Compute backend to train with it.';
-            warn=d.v2_engine_status==='error'||d.v2_engine_status==='not_installed';
-        }
-        vNote.textContent=msg;vNote.classList.toggle('warn',warn);vNote.hidden=!msg;
-    }
 }
 document.getElementById('attn-select').addEventListener('change',e=>{callApi('set_attn',e.target.value)});
-document.getElementById('r9700-fla-toggle').addEventListener('change',e=>{callApi('set_r9700_fla',!!e.target.checked)});
-document.getElementById('cuda-kernels-toggle').addEventListener('change',e=>{callApi('set_cuda_kernels',!!e.target.checked)});
-document.getElementById('v2-engine-toggle').addEventListener('change',e=>{callApi('set_v2_engine',!!e.target.checked)});
 function drawV2Deps(d){
     const box=document.getElementById('v2-deps-box'),btn=document.getElementById('btn-v2-deps');
     if(!box||!d)return;
@@ -1241,16 +1223,25 @@ function drawGpus(){
 }
 document.getElementById('gpu-select').addEventListener('change',e=>{const on=tickedGpus();if(on.length)callApi('set_gpu',on);else e.target.checked=true});
 (function(){
-    const sel=document.getElementById('backend-select'),box=document.getElementById('backend-confirm');
-    let pendingBackend=null;
-    function closeBackendConfirm(){box.classList.remove('show');pendingBackend=null;if(window._currentBackend)sel.value=window._currentBackend;sel.focus();}
+    const sel=document.getElementById('backend-select'),kSel=document.getElementById('kernel-select'),box=document.getElementById('backend-confirm');
+    let pendingAction=null;
+    function isTrainingActive(){
+        const st=(document.getElementById('status-indicator')||{dataset:{}}).dataset.s||'';
+        return _trainState==='starting'||_trainState==='running'||['training','downloading','preparing','calibrating','uploading'].includes(st);
+    }
+    function closeBackendConfirm(){
+        box.classList.remove('show');
+        const wasKernel=pendingAction&&pendingAction.kind==='kernel';
+        pendingAction=null;
+        if(window._currentBackend)sel.value=window._currentBackend;
+        if(kSel&&kSel.dataset.current)kSel.value=kSel.dataset.current;
+        (wasKernel&&kSel?kSel:sel).focus();
+    }
     sel.addEventListener('change',e=>{
         const nb=e.target.value;
         if(nb===window._currentBackend)return;
-        const st=(document.getElementById('status-indicator')||{dataset:{}}).dataset.s||'';
-        const active=_trainState==='starting'||_trainState==='running'||['training','downloading','preparing','calibrating','uploading'].includes(st);
-        if(active){
-            pendingBackend=nb;
+        if(isTrainingActive()){
+            pendingAction={kind:'backend',value:nb};
             if(window._currentBackend)sel.value=window._currentBackend;
             box.classList.add('show');
             document.getElementById('backend-confirm-cancel').focus();
@@ -1258,10 +1249,27 @@ document.getElementById('gpu-select').addEventListener('change',e=>{const on=tic
         }
         callApi('set_backend',nb);
     });
+    if(kSel){
+        const isNativeMode=m=>m==='v2_rust'||m==='rs_rust'||m==='burn_rust';
+        kSel.addEventListener('change',e=>{
+            const nm=e.target.value,cur=kSel.dataset.current||'pytorch';
+            if(nm===cur)return;
+            if(isTrainingActive()&&(isNativeMode(nm)||isNativeMode(cur))){
+                pendingAction={kind:'kernel',value:nm};
+                kSel.value=cur;
+                box.classList.add('show');
+                document.getElementById('backend-confirm-cancel').focus();
+                return;
+            }
+            callApi('set_kernel_mode',nm);
+        });
+    }
     document.getElementById('backend-confirm-cancel').addEventListener('click',closeBackendConfirm);
     document.getElementById('backend-confirm-yes').addEventListener('click',()=>{
-        const nb=pendingBackend;pendingBackend=null;box.classList.remove('show');
-        if(nb)callApi('set_backend',nb);
+        const act=pendingAction;pendingAction=null;box.classList.remove('show');
+        if(!act)return;
+        if(act.kind==='kernel')callApi('set_kernel_mode',act.value);
+        else callApi('set_backend',act.value);
     });
     box.addEventListener('click',e=>{if(e.target===box)closeBackendConfirm();});
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&box.classList.contains('show'))closeBackendConfirm();});
@@ -1418,7 +1426,7 @@ else if(ev==='stopped'){if(_trainState!=='idle')_trainState='stopping';document.
 else if(ev==='start_refused'){_trainState='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true}
 else if(ev==='logged_out'){document.getElementById('view-dashboard').classList.remove('active');document.getElementById('view-login').classList.add('active');document.body.classList.remove('dashboard-active');document.getElementById('user-info').textContent='';window._user=null;renderFoot();_trainState='idle';statusKey='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true;lossHistory.length=0;['stat-loss','stat-tps','stat-time','stat-round'].forEach(i=>document.getElementById(i).textContent='—');['stat-step-cur','stat-step-tot'].forEach(i=>document.getElementById(i).textContent='0');document.getElementById('progress-bar').style.width='0%';document.getElementById('progress-text').textContent='0%';document.getElementById('graph-last').textContent='';document.getElementById('status-event').textContent='';overlayHide();document.getElementById('login-pass').value='';setPendingAuth(null);showAuthScreen('login');applyT();requestAnimationFrame(drawGraph)}
 else if(ev==='log'){document.getElementById('status-event').textContent=data}
-else if(ev==='backends'){const sel=document.getElementById('backend-select');sel.innerHTML='';window._currentBackend=data.current;const raw=(data.os||((navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||'')).toLowerCase();const mac=raw.includes('mac')||raw.includes('darwin');const order=mac?[{key:'burn-metal',label:'Burn (Metal)'},{key:'rs-metal',label:'crowdgpt-rs (Metal)'},{key:'v2-metal',label:'CrowdGPT v2 Rust (Metal)'},{key:'mps',label:'MPS (Apple)'},{key:'cpu',label:'CPU'}]:[{key:'burn-cuda',label:'Burn (CUDA)'},{key:'burn-rocm',label:'Burn (ROCm)'},{key:'burn-vulkan',label:'Burn (Vulkan)'},{key:'rs-cuda',label:'crowdgpt-rs (CUDA)'},{key:'rs-rocm',label:'crowdgpt-rs (ROCm)'},{key:'v2-cuda',label:'CrowdGPT v2 Rust (CUDA)'},{key:'v2-rocm',label:'CrowdGPT v2 Rust (ROCm)'},{key:'v2-vulkan',label:'CrowdGPT v2 Rust (Vulkan)'},{key:'cuda',label:'CUDA (NVIDIA)'},{key:'rocm',label:'ROCm (AMD)'},{key:'xpu',label:'XPU (Intel)'},{key:'cpu',label:'CPU'}];order.forEach(bk=>{if((bk.key.startsWith('burn-')||bk.key.startsWith('rs-')||bk.key.startsWith('v2-'))&&!data.available[bk.key])return;const opt=document.createElement('option');opt.value=bk.key;opt.textContent=bk.label;opt.disabled=!data.available[bk.key];if(bk.key===data.current)opt.selected=true;sel.appendChild(opt)});sel.dataset.current=sel.value;sel.disabled=false}
+else if(ev==='backends'){const sel=document.getElementById('backend-select');sel.innerHTML='';window._currentBackend=data.current;const raw=(data.os||((navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||'')).toLowerCase();const mac=raw.includes('mac')||raw.includes('darwin');const order=mac?[{key:'burn-metal',label:'Burn (Metal)'},{key:'rs-metal',label:'crowdgpt-rs (Metal)'},{key:'v2-metal',label:'CrowdGPT v2 Rust (Metal)'},{key:'mps',label:'MPS (Apple)'},{key:'cpu',label:'CPU'}]:[{key:'burn-cuda',label:'Burn (CUDA)'},{key:'burn-rocm',label:'Burn (ROCm)'},{key:'burn-vulkan',label:'Burn (Vulkan)'},{key:'rs-cuda',label:'crowdgpt-rs (CUDA)'},{key:'rs-rocm',label:'crowdgpt-rs (ROCm)'},{key:'v2-cuda',label:'CrowdGPT v2 Rust (CUDA)'},{key:'v2-rocm',label:'CrowdGPT v2 Rust (ROCm)'},{key:'v2-vulkan',label:'CrowdGPT v2 Rust (Vulkan)'},{key:'cuda',label:'CUDA (NVIDIA)'},{key:'rocm',label:'ROCm (AMD)'},{key:'xpu',label:'XPU (Intel)'},{key:'directml',label:'DirectML'},{key:'cpu',label:'CPU'}];order.forEach(bk=>{if((bk.key.startsWith('burn-')||bk.key.startsWith('rs-')||bk.key.startsWith('v2-')||bk.key==='directml')&&!data.available[bk.key])return;const opt=document.createElement('option');opt.value=bk.key;opt.textContent=bk.label;opt.disabled=!data.available[bk.key];if(bk.key===data.current)opt.selected=true;sel.appendChild(opt)});sel.dataset.current=sel.value;sel.disabled=false}
 else if(ev==='vram'){const vs=document.getElementById('vram-select');if(vs){const vv=String(Math.round(data.current||0));vs.value=[...vs.options].some(o=>o.value===vv)?vv:'0';vs.dataset.current=vs.value}}
 else if(ev==='gpus'){gpuData=data;drawGpus()}
 else if(ev==='training_options'){drawTrainingOptions(data)}
