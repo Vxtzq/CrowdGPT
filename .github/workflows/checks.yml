@@ -117,8 +117,8 @@ jobs:
   # dependencies with the CPU build of torch and runs the same suite without those skips.
   unit-tests-torch:
     runs-on: ubuntu-latest
-    # A normal run takes under 2 min; a hung test otherwise holds the runner for hours.
-    timeout-minutes: 5
+    # A normal run takes 3 to 5 min; a hung test otherwise holds the runner for hours.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
