@@ -88,13 +88,12 @@ class _MultiGpuMicrobatchRunner:
                 continue
             try:
                 if offload_plan._host_ram_guard_enabled():
-                    # Conservative: upper-bounds a replica by the primary's footprint
-                    # minus the shared flat weights (replicas have no optimizer of their own).
-                    _spec = offload_plan._host_ram_spec(offload_plan._model_cfg_for(primary))
-                    _flats = _spec["model_flat_bytes"] + (_spec["engram_flat_bytes"] if config.ENGRAM_ACTIVE else 0)
-                    _need = offload_plan._model_host_ram_bytes(primary) - _flats + offload_plan._host_ram_reserve_bytes()
-                    if offload_plan._available_training_ram() < _need:
-                        emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx} (needs ~{_need / 1024**3:.1f} GiB available)")
+                    _need = (offload_plan._replica_host_ram_bytes(primary, built_replicas=len(self.replicas))
+                             + offload_plan._host_ram_reserve_bytes())
+                    _avail = offload_plan._available_training_ram()
+                    if _avail < _need:
+                        emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx} "
+                                    f"(needs ~{_need / 1024**3:.1f} GiB available, has {_avail / 1024**3:.1f})")
                         break
             except Exception:
                 pass

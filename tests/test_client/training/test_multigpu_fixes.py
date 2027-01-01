@@ -55,15 +55,15 @@ class MultiGpuReplicaSetupTests(unittest.TestCase):
             return rep
 
         spec_calls = []
+        real_spec = client.offload_plan._host_ram_spec
 
         def spy_spec(cfg):
             spec_calls.append(cfg)
-            return {"model_flat_bytes": 1_322_000_000, "engram_flat_bytes": 700_000_000}
+            return real_spec(cfg)
 
         with mock.patch.object(client.hardware, "_check_arch_and_warn", return_value=True), \
              mock.patch.object(client.offload_plan, "_host_ram_guard_enabled", return_value=True), \
              mock.patch.object(client.offload_plan, "_host_ram_spec", side_effect=spy_spec), \
-             mock.patch.object(client.offload_plan, "_model_host_ram_bytes", return_value=2_500_000_000), \
              mock.patch.object(client.offload_plan, "_host_ram_reserve_bytes", return_value=100_000_000), \
              mock.patch.object(client.offload_plan, "_available_training_ram", return_value=10_000_000_000), \
              mock.patch.object(client.vram_budget, "install_hard_vram_cap"), \
@@ -120,6 +120,21 @@ class MultiGpuReplicaSetupTests(unittest.TestCase):
                 self.assertIs(runner.replicas[0].optim_offload, False)
             finally:
                 runner.close()
+
+    def test_low_host_ram_skips_the_replica_and_logs_what_was_available(self):
+        primary = self._make_primary()
+        primary.optim_offload = True
+        emit = mock.Mock()
+        with mock.patch.object(client.hardware, "_check_arch_and_warn", return_value=True), \
+             mock.patch.object(client.offload_plan, "_host_ram_guard_enabled", return_value=True), \
+             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=8 * 1024 ** 3), \
+             mock.patch.object(client.crowd_v17, "CrowdV17") as build:
+            runner = client.multigpu._MultiGpuMicrobatchRunner(
+                primary, None, [0, 1], "CUDA", 2, 4096, True, 4, False, emit
+            )
+        self.assertFalse(runner.active)
+        build.assert_not_called()
+        self.assertIn("has 8.0", emit.call_args.args[1])
 
 
 if __name__ == "__main__":
