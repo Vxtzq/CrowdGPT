@@ -84,8 +84,9 @@ class ModelSpecTests(unittest.TestCase):
         self.assertEqual(full.n_phys_layers, 20)
         self.assertEqual(full.n_eff_layers, 28)
         self.assertEqual(full.head_params, 65536 * 1536)
-        self.assertEqual(full.per_block_params, 1536 * 4352 * 3 + 1536 * 1536 * 4)
-        self.assertEqual(full.extra_params, 1536 * 1536 * 2 + 1536 * 512)
+        self.assertEqual(full.per_block_params, 27_743_405)
+        self.assertEqual(full.extra_params, 5_517_837)
+        self.assertEqual(full.dense_params, 661_049_233)
         self.assertEqual(full.dense_params, full.head_params + 20 * full.per_block_params + full.extra_params)
         self.assertEqual(full.model_flat_bytes, full.dense_params * 2)
         self.assertEqual(full.engram_size, 683593 * 512)
@@ -114,12 +115,12 @@ class ModelSpecTests(unittest.TestCase):
         self.assertEqual(untied.model_flat_bytes, untied.dense_params * 2)
 
         no_mtp = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "mtpWeight": 0})
-        self.assertEqual(base_spec.extra_params - no_mtp.extra_params, 1536 * 1536 * 2)
+        self.assertEqual(base_spec.extra_params - no_mtp.extra_params, 2 * 1536 * 1536 + 3 * 1536)
 
         no_eng = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "engramBuckets": 0})
         self.assertEqual(no_eng.engram_size, 0)
         self.assertEqual(no_eng.engram_flat_bytes, 0)
-        self.assertEqual(base_spec.extra_params - no_eng.extra_params, 1536 * 512)
+        self.assertEqual(base_spec.extra_params - no_eng.extra_params, 512 + 512 * 1536 + 1)
 
         custom = me.ModelSpec.from_config({
             **DEFAULT_V17_CFG,
@@ -164,13 +165,61 @@ class ModelSpecTests(unittest.TestCase):
                     + int(cfg.ALLOCATOR_RESERVE_GB * GiB)
                 )
                 self.assertEqual(
-                    client.batch_sizing.estimate_vram_bytes_v17(2, 4096, u8=u8, model_cfg=DEFAULT_V17_CFG, offload=offload),
+                    client.batch_sizing.estimate_vram_bytes_v17(
+                        2, 4096, u8=u8, model_cfg=DEFAULT_V17_CFG, offload=offload
+                    ),
                     expected_v17,
                 )
                 self.assertEqual(
                     me.estimate_vram_bytes_for_spec(spec17, 2, 4096, u8, offload=offload),
                     expected_v17,
                 )
+
+    def test_v17_spec_exact_variants_and_invariant(self):
+        me = client.memory_estimate
+        variants = [
+            {"useDeltanet": False},
+            {"useDeltanet": True, "deltanetFullEvery": 2},
+            {"weightTying": False},
+            {"mtpWeight": 0.0},
+            {"engramBuckets": 0},
+            {"qkNorm": False},
+            {"useLoopFilm": False},
+            {"useValueResidual": False},
+            {
+                "dim": 64, "vocabSize": 128, "mlpHidden": 128,
+                "nHeads": 4, "nKvHeads": 2, "headDim": 16,
+                "numEntryLayers": 2, "numCoreLayers": 4, "numExitLayers": 2,
+                "numLoops": 2, "maxLoops": 3, "engramBuckets": 100, "engramDim": 32,
+            },
+            {
+                "dim": 64, "vocabSize": 128, "mlpHidden": 128,
+                "nHeads": 4, "nKvHeads": 2, "headDim": 16,
+                "numEntryLayers": 1, "numCoreLayers": 0, "numExitLayers": 1,
+                "numLoops": 1, "maxLoops": 1, "engramBuckets": 0, "mtpWeight": 0,
+            },
+        ]
+        for overrides in variants:
+            with self.subTest(overrides=overrides):
+                cfg = {**DEFAULT_V17_CFG, **overrides}
+                spec = me.ModelSpec.from_config(cfg)
+                self.assertEqual(
+                    spec.dense_params,
+                    spec.head_params + spec.n_phys_layers * spec.per_block_params + spec.extra_params,
+                )
+        base_spec = me.ModelSpec.from_config(DEFAULT_V17_CFG)
+        no_dn = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "useDeltanet": False})
+        no_qk = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "qkNorm": False})
+        no_film = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "useLoopFilm": False})
+        no_vres = me.ModelSpec.from_config({**DEFAULT_V17_CFG, "useValueResidual": False})
+        # Disabling DeltaNet switches 6 core blocks from DeltaNet to GQA (smaller with nKvHeads < nHeads).
+        self.assertLess(no_dn.dense_params, base_spec.dense_params)
+        # 14 full-attention blocks (6 entry + 2 core + 6 exit) * 2 * 96
+        self.assertEqual(base_spec.dense_params - no_qk.dense_params, 14 * 2 * 96)
+        # 8 core blocks * 2 * maxLoops(3) * dim(1536)
+        self.assertEqual(base_spec.dense_params - no_film.dense_params, 8 * 2 * 3 * 1536)
+        # 5 entry + 2 core attn + 6 exit = 13 v_res_alpha scalars
+        self.assertEqual(base_spec.dense_params - no_vres.dense_params, 13)
 
 
 class PlacementUnificationTests(unittest.TestCase):
@@ -409,6 +458,30 @@ class DeduplicatedBatchSizingTests(unittest.TestCase):
                  mock.patch.dict(client.device_state.memory_config, {"ram_gb": 512.0, "unified": False}), \
                  mock.patch.dict(os.environ, {"CROWDGPT_ROCM_BATCH": "4", "CROWDGPT_ROCM_VRAM_FRACTION": "0.85"}):
                 self.assertEqual(fn(force_mode="adamw8bit"), 4)
+
+    def test_v17_batch_sizing_thresholds_with_exact_param_count(self):
+        cfg = {"architecture": "CrowdV17"}
+        # Exact 661,049,233 param count removes 533 MiB of phantom VRAM under adamw32 so
+        # 16 GB cards keep bs=2 at 13.58 GB and 13.74 GB, while standard 12/16/24 GB cards
+        # preserve their existing adamw8bit buckets (2 / 4 / 8).
+        expected = (
+            (10.50, "adamw8bit", 2),
+            (10.50, "adamw32", 1),
+            (13.58, "adamw8bit", 4),
+            (13.58, "adamw32", 2),
+            (13.74, "adamw8bit", 4),
+            (13.74, "adamw32", 2),
+            (22.00, "adamw8bit", 8),
+            (22.00, "adamw32", 8),
+        )
+        for ram_gb, mode, want_bs in expected:
+            with self.subTest(ram_gb=ram_gb, mode=mode), \
+                 mock.patch.object(client.device_state, "train_backend", "CUDA"), \
+                 mock.patch.dict(client.device_state.memory_config, {"ram_gb": ram_gb, "unified": False}):
+                self.assertEqual(
+                    client.batch_sizing.recommend_batch_size_v17(4096, force_mode=mode, model_cfg=cfg),
+                    want_bs,
+                )
 
 
 if __name__ == "__main__":

@@ -96,15 +96,53 @@ class ModelSpec:
             n_core = int(model_cfg.get("numCoreLayers", 8))
             n_exit = int(model_cfg.get("numExitLayers", 6))
             n_loops = int(model_cfg.get("numLoops", 2))
+            max_loops = int(model_cfg.get("maxLoops", 3))
+            n_heads = int(model_cfg.get("nHeads", 16))
+            n_kv_heads = int(model_cfg.get("nKvHeads", 4))
+            head_dim = int(model_cfg.get("headDim", 96))
+            qk_norm = bool(model_cfg.get("qkNorm", True))
+            use_loop_film = bool(model_cfg.get("useLoopFilm", True))
+            use_value_residual = bool(model_cfg.get("useValueResidual", True))
+            use_deltanet = bool(model_cfg.get("useDeltanet", True))
+            dn_every = max(1, int(model_cfg.get("deltanetFullEvery", 4)))
             n_phys_layers = n_entry + n_core + n_exit
             raw_eff = model_cfg.get("effectiveLayers")
             n_eff_layers = int(raw_eff) if raw_eff else (n_entry + n_core * n_loops + n_exit)
+            q_dim = n_heads * head_dim
+            kv_dim = n_kv_heads * head_dim
+            attn_base = (
+                2 * dim
+                + 2 * dim * (q_dim + kv_dim)
+                + (2 * head_dim if qk_norm else 0)
+                + 3 * dim * mlp_hidden
+            )
+            dn_base = (
+                2 * dim
+                + 5 * dim * q_dim
+                + 2 * (dim * n_heads + n_heads)
+                + head_dim
+                + 3 * dim * mlp_hidden
+            )
+            n_core_dn = sum(1 for i in range(n_core) if use_deltanet and ((i + 1) % dn_every != 0))
+            n_core_attn = n_core - n_core_dn
+            n_attn_vres = (max(0, n_entry - 1) + n_core_attn + n_exit) if use_value_residual else 0
+            film_params = (n_core * 2 * max_loops * dim) if use_loop_film else 0
+            total_block_params = (
+                (n_entry + n_core_attn + n_exit) * attn_base
+                + n_core_dn * dn_base
+                + film_params
+                + n_attn_vres
+            )
+            per_block_params = (total_block_params // n_phys_layers) if n_phys_layers > 0 else 0
+            block_rem = total_block_params - n_phys_layers * per_block_params
             head_params = vocab_size * dim * (1 if model_cfg.get("weightTying", True) else 2)
-            per_block_params = dim * mlp_hidden * 3 + dim * dim * 4
+            loop_cond_params = max_loops * dim + dim + max_loops
+            final_norm_params = dim
+            mtp_params = (2 * dim * dim + 3 * dim) if float(model_cfg.get("mtpWeight", 0.2) or 0.0) > 0.0 else 0
             eng_buckets = max(0, int(model_cfg.get("engramBuckets", 683593) or 0))
             eng_dim = max(0, int(model_cfg.get("engramDim", 512) or 0)) if eng_buckets > 0 else 0
-            mtp_params = (dim * dim * 2) if float(model_cfg.get("mtpWeight", 0.2) or 0.0) > 0.0 else 0
-            extra_params = mtp_params + dim * eng_dim
+            eng_dense_params = (eng_dim + eng_dim * dim + 1) if eng_buckets > 0 else 0
+            extra_params = block_rem + loop_cond_params + final_norm_params + mtp_params + eng_dense_params
             dense_params = head_params + n_phys_layers * per_block_params + extra_params
             engram_size = eng_buckets * eng_dim
             default_ce_chunk = max(32, int(model_cfg.get("chunkedCeTokens") or 1024))

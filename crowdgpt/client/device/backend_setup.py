@@ -46,7 +46,9 @@ def _gpu_preflight(vram_gb, se, emit):
             accel._clear_accel_cache(device_state.train_device)
             free, total = torch.cuda.mem_get_info(idx)
         except Exception: return True
-        free_gb = free / 1024**3
+        own = vram_budget._cuda_own_vram_bytes(idx, total_bytes=total)
+        eff_free = min(total, free + max(0, int(own)))
+        free_gb = eff_free / 1024**3
         if model_floor is not None and model_floor <= total / 1024**3:
             need = max(need, model_floor)
         if free_gb >= need:
@@ -62,7 +64,7 @@ def _gpu_preflight(vram_gb, se, emit):
         waited = True
         if time.monotonic() - last_log > 120 or last_log == 0.0:
             last_log = time.monotonic()
-            emit('log', f"⏸️ Only {free_gb:.1f} GB of GPU memory is free, a round needs {need:.1f} GB ({(total - free) / 1024**3:.1f} of {total / 1024**3:.1f} GB in use "
+            emit('log', f"⏸️ Only {free_gb:.1f} GB of GPU memory is free, a round needs {need:.1f} GB ({(total - eff_free) / 1024**3:.1f} of {total / 1024**3:.1f} GB in use "
                         f"by other programs — a game, another AI app, or an old CrowdGPT window still running). "
                         f"Waiting for it to free up; check `nvidia-smi`. Set CROWDGPT_MIN_FREE_VRAM_GB=0 to try anyway.")
             emit('status', 'waiting')
