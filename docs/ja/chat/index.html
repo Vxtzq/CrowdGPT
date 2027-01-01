@@ -13,7 +13,7 @@
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../../static/site.css?v=9fb6b7d6de12">
-<link rel="stylesheet" href="../../static/chat/chat.css?v=ef0c67f35594">
+<link rel="stylesheet" href="../../static/chat/chat.css?v=be1389b276cf">
 </head>
 <body class="chat">
 <a class="skip" href="#main">本文へ移動</a>
@@ -44,7 +44,7 @@
 <label for="chat-thinking"><input id="chat-thinking" type="checkbox" checked><span>思考を有効にする</span></label>
 <label for="chat-template"><input id="chat-template" type="checkbox"><span>チャットテンプレートを無効にする</span></label>
 </div></div>
-<div class="chat-dock" id="chat-dock"><svg class="chat-mark" viewBox="0 0 76 56" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><button id="chat-send" type="submit" aria-label="送信"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button><button id="chat-stop" type="button" aria-label="停止" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button></div></div>
+<div class="chat-dock" id="chat-dock"><svg class="chat-mark" viewBox="0 0 76 56" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><button id="chat-send" type="submit" aria-label="送信"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button><button id="chat-stop" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="3"/></svg><span>停止</span></button></div></div>
 <p class="chat-fine"><strong>選好アラインメントされていません。</strong> Crowd-v1.7 は有害または不正確な内容を言うことがあり、出力についてはあなたが責任を負います。</p>
 </form>
 </div>
