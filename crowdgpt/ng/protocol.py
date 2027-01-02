@@ -145,13 +145,17 @@ def merkle_proof(leaves: Sequence[str], leaf: str) -> list[dict[str, str]]:
 
 
 def verify_merkle_proof(leaf: str, proof: Sequence[Mapping[str, str]], root: str) -> bool:
-    """Check an inclusion proof against a root."""
+    """Check an inclusion proof against a root.
+
+    Steps may name the sibling side ``side`` or ``position`` (the server's
+    name); ``side`` wins when both are present.
+    """
 
     try:
         current = _require_hex64(leaf, "merkle leaf")
         _require_hex64(root, "merkle root")
         for step in proof:
-            side = step["side"]
+            side = step["side"] if "side" in step else step["position"]
             sibling = _require_hex64(step["hash"], "merkle sibling")
             if side == "left":
                 current = hashlib.sha256(bytes.fromhex(sibling) + bytes.fromhex(current)).hexdigest()
