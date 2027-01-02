@@ -62,16 +62,23 @@ def _start_ui_health_watchdog(window, html_getter, api):
                     n = int(os.environ.get("CROWDGPT_UI_RESTARTS", "0") or 0)
                     if n < 2:
                         os.environ["CROWDGPT_UI_RESTARTS"] = str(n + 1)
-                        try: api.emit('log', "[ui] the window lost its link to the client after the reload; restarting the client and resuming training.")
+                        # Resume only a run that was training: an idle user must not find the GPU busy. The new
+                        # process keeps the session either way (CROWDGPT_RESTORE_SESSION, read by jsapi.Api).
+                        was_training = api.thread is not None and api.thread.is_alive()
+                        try: api.emit('log', "[ui] the window lost its link to the client after the reload; restarting the client"
+                                      + (" and resuming training." if was_training else "."))
                         except Exception: pass
-                        log.warning("[ui] pywebview bridge missing after reload; restarting the client with resume")
-                        try: api.stop_event.set()
-                        except Exception: pass
+                        log.warning("[ui] pywebview bridge missing after reload; restarting the client"
+                                    + (" with resume" if was_training else ""))
+                        if was_training:
+                            try: api.stop_event.set()
+                            except Exception: pass
                         time.sleep(2.0)
                         if upload._upload_active():
                             log.info("[ui] waiting for in-flight upload to finish before restarting")
                         upload._join_upload(getattr(api, "stop_event", None))
-                        launcher._restart_self(resume_training=True)
+                        os.environ["CROWDGPT_RESTORE_SESSION"] = "1"
+                        launcher._restart_self(resume_training=was_training)
                 api.emit('login_success', {'username': api.username or 'anonymous', 'autologin': True})
             try: api.get_backends()
             except Exception: pass
