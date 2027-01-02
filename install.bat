@@ -15,6 +15,7 @@ set "REPO_URL=https://github.com/Vxtzq/CrowdGPT.git"
 set "INSTALLER_URL=https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/installer.py"
 if not defined REPO_DIR set "REPO_DIR=%USERPROFILE%\CrowdGPT"
 set "PASS_ARGS="
+set "HEADLESS="
 set "OWNED="
 set "LOGO_LIGHT="
 set "LOGO_DARK="
@@ -33,7 +34,7 @@ if /i "%~1"=="--backend" (
 )
 if /i "%~1"=="--no-launch"    ( set PASS_ARGS=!PASS_ARGS! --no-launch & shift & goto parse )
 if /i "%~1"=="--no-integrate" ( set PASS_ARGS=!PASS_ARGS! --no-integrate & shift & goto parse )
-if /i "%~1"=="--headless"     ( set PASS_ARGS=!PASS_ARGS! --headless & shift & goto parse )
+if /i "%~1"=="--headless"     ( set "HEADLESS=1" & set PASS_ARGS=!PASS_ARGS! --headless & shift & goto parse )
 if /i "%~1"=="--debug"        ( set DEBUG=1 & shift & goto parse )
 echo Unknown argument: %1
 exit /b 1
@@ -270,6 +271,7 @@ if defined LOGO_DARK  set LAUNCH_ARGS=!LAUNCH_ARGS! --logo-dark "!LOGO_DARK!"
 set "RC=%ERRORLEVEL%"
 if defined NEW_INSTALLER del /q "!NEW_INSTALLER!" >nul 2>&1
 if defined INSTALLER_BACKUP del /q "!INSTALLER_BACKUP!" >nul 2>&1
+if exist "!INSTALLER_VENV!" rmdir /s /q "!INSTALLER_VENV!" >nul 2>&1
 
 if not "%RC%"=="0" (
     echo.
@@ -278,5 +280,5 @@ if not "%RC%"=="0" (
     echo   install.bat --headless
 )
 
-pause
+if not defined HEADLESS pause
 exit /b %RC%

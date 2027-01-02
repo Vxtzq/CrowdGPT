@@ -70,6 +70,7 @@ _DEVICE_ENV_VARS = {
 _LOCK = threading.Lock()
 _STATUS_LOCK = threading.Lock()
 _PREPARE_LOCK = threading.Lock()
+_CHECKS_LOCK = threading.Lock()
 _HASHES: dict[tuple[str, int, int], str] = {}
 _CHECKS: dict[tuple[str, str], tuple[bool, str]] = {}
 _STATUS: dict[str, str] = {"state": "idle", "detail": ""}
@@ -410,17 +411,18 @@ def _saved_checks() -> dict:
 
 
 def _save_pass(sha: str, device: str) -> None:
-    data = _saved_checks()
-    data.setdefault(sha, {})[device] = "ok"
-    data = {k: data[k] for k in list(data)[-4:]}
-    try:
-        path = _check_file()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".new")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError:
-        pass
+    with _CHECKS_LOCK:
+        data = _saved_checks()
+        data.setdefault(sha, {})[device] = "ok"
+        data = {k: data[k] for k in list(data)[-4:]}
+        try:
+            path = _check_file()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.new")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            pass
 
 
 def check(exe, device, run=None):
@@ -432,11 +434,12 @@ def check(exe, device, run=None):
     except OSError as e:
         return False, str(e)
     key = (sha, dev)
-    if key in _CHECKS:
-        return _CHECKS[key]
-    if _saved_checks().get(sha, {}).get(dev) == "ok":
-        _CHECKS[key] = (True, "")
-        return _CHECKS[key]
+    with _CHECKS_LOCK:
+        if key in _CHECKS:
+            return _CHECKS[key]
+        if _saved_checks().get(sha, {}).get(dev) == "ok":
+            _CHECKS[key] = (True, "")
+            return _CHECKS[key]
     _set_status("checking", f"Verifying CrowdGPT v2 on {dev}…")
     cmd = [str(exe), "--check", "--device", dev]
     kwargs = {
@@ -462,7 +465,8 @@ def check(exe, device, run=None):
         result = (False, f"timed out after {CHECK_TIMEOUT_S} s")
     except OSError as e:
         result = (False, str(e))
-    _CHECKS[key] = result
+    with _CHECKS_LOCK:
+        _CHECKS[key] = result
     if result[0]:
         _save_pass(sha, dev)
         log.info(f"CrowdGPT v2: {dev} self-check passed")
@@ -480,10 +484,11 @@ def check_passed(device, exe) -> bool:
         sha = _sha256(Path(exe))
     except OSError:
         return False
-    got = _CHECKS.get((sha, dev))
-    if got is not None:
-        return got[0]
-    return _saved_checks().get(sha, {}).get(dev) == "ok"
+    with _CHECKS_LOCK:
+        got = _CHECKS.get((sha, dev))
+        if got is not None:
+            return got[0]
+        return _saved_checks().get(sha, {}).get(dev) == "ok"
 
 
 def _has_rocm_runtime(system: str | None = None) -> bool:

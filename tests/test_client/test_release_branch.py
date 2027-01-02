@@ -112,6 +112,10 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn(r'copy /y "!INSTALLER_BACKUP!" "%CD%\installer.py"', bat)
         self.assertIn('set "INSTALLER_PY=!INSTALLER_BACKUP!"', bat)
         self.assertIn('if defined INSTALLER_BACKUP del /q "!INSTALLER_BACKUP!"', bat)
+        self.assertIn('if exist "!INSTALLER_VENV!" rmdir /s /q "!INSTALLER_VENV!"', bat)
+        self.assertIn('if not defined HEADLESS pause', bat)
+        # Only explicit --headless skips pause (not the interactive WebView2 fallback).
+        self.assertEqual(bat.count('set "HEADLESS=1"'), 1)
 
 
 class ReleasePushDocsTest(unittest.TestCase):
