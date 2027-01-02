@@ -1,11 +1,12 @@
 //! A task's delta on its way to the coordinator, as client.py uploads it: one upload at a
 //! time, in the background while the next task trains, then the file is deleted.
 
+use std::fmt;
 use std::fs;
 use std::future::Future;
 use std::io::SeekFrom;
 use std::pin::Pin;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::{CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
@@ -27,6 +28,25 @@ const CHUNK: u64 = 64 * MIB;
 /// The smallest chunk a 413 halves down to.
 const MIN_CHUNK: u64 = 8 * MIB;
 const CHUNK_TRIES: u32 = 4;
+/// How long a finalize is waited for once its answer got lost, or while the server finishes
+/// it in the background: client.py's `FINALIZE_PENDING_WAIT_S` and `SUBMIT_TRANSIENT_BUDGET_S`.
+const FINALIZE_WAIT: Duration = Duration::from_secs(900);
+/// How often a finalize still running from an attempt that got no answer is checked.
+const FINALIZE_POLL: f64 = 30.0;
+/// How often the result of a background finalize is asked for.
+const STATUS_POLL: f64 = 5.0;
+
+/// The server may have counted the delta, but it never said so.
+#[derive(Debug)]
+struct Unconfirmed(String);
+
+impl fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unconfirmed {}
 
 /// Work for after an upload.
 pub type Then = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -118,6 +138,10 @@ pub async fn upload(coordinator: &Coordinator, delta: &Delta) -> bool {
     );
     let accepted = match send(coordinator, delta).await {
         Ok(reply) => report(coordinator, &reply).await,
+        Err(error) if error.is::<Unconfirmed>() => {
+            log::info!("Upload not confirmed: {error}. It may still have counted.");
+            false
+        }
         Err(error) => {
             log::info!("Upload failed: {error}");
             false
@@ -196,6 +220,7 @@ async fn chunked(
     let Value::Object(mut init) = serde_json::from_str(&delta.header)? else {
         return Err("the delta's header is not a JSON object".into());
     };
+    let task_id = init.get("taskId").filter(|id| !id.is_null()).cloned();
     init.extend([
         ("totalBytes".into(), json!(total)),
         ("chunkSize".into(), json!(size)),
@@ -270,15 +295,133 @@ async fn chunked(
         log::info!("  chunk {}/{chunks} ({done:.1}/{all:.1} MB)", index + 1);
     }
     log::info!("Finalizing chunked upload...");
-    Ok(coordinator
-        .post_json("/fl/submit/finalize", &json!({"uploadId": upload_id}), 2)
-        .await?)
+    Ok(finalize(coordinator, &upload_id, task_id.as_ref()).await?)
+}
+
+/// Closes the upload as client.py does: the server finishes it in the background and its
+/// result is polled. Once an attempt got no answer, the server may still be working on it or
+/// may have counted it already: a 409 then means wait, and a 404 leaves it unconfirmed.
+async fn finalize(
+    coordinator: &Coordinator,
+    upload_id: &str,
+    task_id: Option<&Value>,
+) -> Result<Reply> {
+    let mut payload = json!({"uploadId": upload_id, "async": true});
+    if let Some(task_id) = task_id {
+        payload["taskId"] = task_id.clone();
+    }
+    let (mut unanswered, mut told) = (0_i32, false);
+    let mut deadline = None;
+    loop {
+        let reply = match coordinator
+            .post_json("/fl/submit/finalize", &payload, 1)
+            .await
+        {
+            Ok(reply) => reply,
+            Err(error) => {
+                unanswered += 1;
+                let deadline = *deadline.get_or_insert_with(|| Instant::now() + FINALIZE_WAIT);
+                if Instant::now() >= deadline {
+                    let error = format!("no answer to finalize for 15 min (last: {error})");
+                    return Err(Unconfirmed(error).into());
+                }
+                log::info!("Finalize retry {unanswered}: {error}");
+                tokio::time::sleep(secs(2_f64.powi(unanswered).min(FINALIZE_POLL))).await;
+                continue;
+            }
+        };
+        match reply.status.as_u16() {
+            202 => return finalized(coordinator, upload_id, task_id).await,
+            409 if unanswered > 0 => {
+                let deadline = *deadline.get_or_insert_with(|| Instant::now() + FINALIZE_WAIT);
+                if Instant::now() >= deadline {
+                    let error = "the server was still finalizing it after 15 min";
+                    return Err(Unconfirmed(error.into()).into());
+                }
+                if !told {
+                    log::info!(
+                        "The server is still finalizing this upload from the attempt that timed out; checking every 30s for up to 15 min"
+                    );
+                    told = true;
+                }
+                tokio::time::sleep(secs(FINALIZE_POLL)).await;
+            }
+            404 if unanswered > 0 => {
+                let error = "the coordinator no longer knows this upload: the attempt that timed out most likely finished it, unless the server restarted in between";
+                return Err(Unconfirmed(error.into()).into());
+            }
+            _ => return Ok(reply),
+        }
+    }
+}
+
+/// Polls a background finalize until it ends: its result, or the refusal the server stored.
+/// The server already has the whole delta, so no answer in time leaves it unconfirmed.
+async fn finalized(
+    coordinator: &Coordinator,
+    upload_id: &str,
+    task_id: Option<&Value>,
+) -> Result<Reply> {
+    let mut path = format!("/fl/submit/status?uploadId={}", query(upload_id));
+    if let Some(task_id) = task_id {
+        path += &format!("&taskId={}", query(&shown(task_id)));
+    }
+    let deadline = Instant::now() + FINALIZE_WAIT;
+    let mut told = false;
+    loop {
+        let timeout = Some(secs(30.0));
+        let error = match coordinator
+            .get(&path, &HeaderMap::new(), timeout, &Flag::default())
+            .await
+        {
+            Ok(response) => match Reply::read(response).await {
+                Ok(reply) if gateway(&reply) => format!("HTTP {}", reply.status.as_u16()),
+                Ok(reply) if reply.status == 202 => {
+                    if Instant::now() >= deadline {
+                        let error = "the server was still finalizing it after 15 min";
+                        return Err(Unconfirmed(error.into()).into());
+                    }
+                    if !told {
+                        log::info!(
+                            "Server is finishing the upload in the background; waiting for its result..."
+                        );
+                        told = true;
+                    }
+                    tokio::time::sleep(secs(STATUS_POLL)).await;
+                    continue;
+                }
+                Ok(reply) => return Ok(reply),
+                Err(error) => error.to_string(),
+            },
+            Err(error) => error.to_string(),
+        };
+        if Instant::now() >= deadline {
+            let error =
+                format!("no answer about the background finalize for 15 min (last: {error})");
+            return Err(Unconfirmed(error).into());
+        }
+        log::info!("Finalize poll retry: {error}");
+        tokio::time::sleep(secs(STATUS_POLL)).await;
+    }
+}
+
+/// A 429 or 5xx from the proxy in front of the coordinator. A refusal the coordinator stored
+/// for the upload can be a 5xx too, but it always comes as JSON with a "detail".
+fn gateway(reply: &Reply) -> bool {
+    (reply.status == 429 || reply.status.is_server_error()) && reply.json().get("detail").is_none()
 }
 
 /// Logs what the server made of the upload; returns whether it counted it.
 async fn report(coordinator: &Coordinator, reply: &Reply) -> bool {
     if reply.status == 200 {
         let answer = reply.json();
+        if truthy(&answer["duplicate"]) && answer["reason"] == "already_submitted" {
+            // A replay: an earlier attempt landed and was counted, its answer got lost.
+            log::info!(
+                "Submitted successfully! (server already had this delta; an earlier attempt landed)"
+            );
+            return true;
+        }
         if truthy(&answer["duplicate"]) {
             let reason = answer.get("reason").map_or("duplicate".into(), shown);
             log::info!("Not counted by server ({reason})");
@@ -505,7 +648,82 @@ mod tests {
                 Some("application/octet-stream")
             );
         }
-        assert_eq!(requests[10].json(), json!({"uploadId": "u 2"}));
+        assert_eq!(
+            requests[10].json(),
+            json!({"uploadId": "u 2", "async": true, "taskId": "round_4_p1"})
+        );
+    }
+
+    /// The finalize runs in the background and its result is polled; one whose answer got
+    /// lost is not a lost round, and the replay of a delta that landed counts.
+    #[test]
+    fn finalize_waits_for_the_server() {
+        let dir = scratch("finalize");
+        let server = scripted(vec![
+            (
+                "/fl/submit/init",
+                fake::Reply::json(200, json!({"uploadId": "u"})),
+            ),
+            (
+                "/fl/submit/finalize",
+                fake::Reply::json(202, json!({"status": "finalizing"})),
+            ),
+            (
+                "/fl/submit/status",
+                fake::Reply::json(202, json!({"status": "finalizing"})),
+            ),
+            // From the proxy, not the coordinator: asked again.
+            ("/fl/submit/status", fake::Reply::json(502, json!({}))),
+            (
+                "/fl/submit/status",
+                fake::Reply::json(200, json!({"status": "ok"})),
+            ),
+        ]);
+        let delta = delta(&dir, "delta-1.gz", b"abcdefghij");
+        let Ok(reply) = block_on(chunked(&coordinator(&server), &delta, 64 * MIB)) else {
+            panic!("failed")
+        };
+        assert_eq!(reply.json(), json!({"status": "ok"}));
+        let requests = server.requests();
+        let targets: Vec<_> = requests
+            .iter()
+            .map(|request| request.target.as_str())
+            .collect();
+        assert_eq!(
+            targets[2..],
+            [
+                "/fl/submit/finalize",
+                "/fl/submit/status?uploadId=u&taskId=round_4_p1",
+                "/fl/submit/status?uploadId=u&taskId=round_4_p1",
+                "/fl/submit/status?uploadId=u&taskId=round_4_p1",
+            ]
+        );
+
+        let lost = scripted(vec![
+            (
+                "/fl/submit/init",
+                fake::Reply::json(200, json!({"uploadId": "u"})),
+            ),
+            ("/fl/submit/finalize", fake::Reply::hang_up()),
+            (
+                "/fl/submit/finalize",
+                fake::Reply::json(404, json!({"detail": "Unknown uploadId"})),
+            ),
+        ]);
+        let Err(Failure::Other(error)) = block_on(chunked(&coordinator(&lost), &delta, 64 * MIB))
+        else {
+            panic!("a 404 after a lost answer was taken as the server's answer")
+        };
+        assert!(error.is::<Unconfirmed>());
+
+        let replayed = scripted(vec![(
+            "/fl/submit",
+            fake::Reply::json(
+                200,
+                json!({"duplicate": true, "reason": "already_submitted"}),
+            ),
+        )]);
+        assert!(block_on(upload(&coordinator(&replayed), &delta)));
     }
 
     /// Chunks cover the file in order; four failures of one end the upload.
