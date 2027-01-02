@@ -130,33 +130,44 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = task_meta._parse_task_meta(md, emit)
             cc_lr, cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=emit)
             cc_warmup, cc_warmup_from_srv = learning_rate._parse_target_warmup_steps(md, emit=emit)
-            if not tid: emit('log', "Coordinator task metadata missing taskId."); return
+            if not tid: hb.tid = None; emit('log', "Coordinator task metadata missing taskId."); return
             _md_round = md.get("currentRound")
             if _md_round is not None:
                 try:
                     if int(_md_round) != int(cr):
+                        hb.tid = None
                         emit('log', f"Task {tid} belongs to round {_md_round} (expected {cr}); releasing to resync.")
                         transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
                         return
                 except (TypeError, ValueError):
                     pass
-            if tid == upload._inflight_task_id and upload._upload_active():
-                emit('log', f"⏳ Task {tid} is the one whose delta is still uploading; waiting for it to land before taking new work.")
-                upload._wait_for_upload(se)
-                return
-            hb.tid = tid
             canary_info = task_meta.extract_canary_info(md, rs)
             canary_track_id = canary_info["trackId"] if canary_info else ""
+            if canary_info:
+                emit('log', f"[CANARY] track={canary_track_id} round={cr} model={md.get('modelVersion') or 'unknown'}"
+                            + (f" reason={canary_info['routeReason']}" if canary_info.get("routeReason") else ""))
             try:
                 model_spec = registry.resolve_model_spec(md.get("modelVersion"), md.get("modelConfig"))
                 opt_spec = registry.resolve_optimizer_spec(md.get("modelConfig"), cc_optim)
             except (registry.UnsupportedModelError, registry.UnsupportedOptimizerError) as exc:
+                hb.tid = None
                 raise errors.CohortAbort(str(exc)) from exc
+            if tid == upload._inflight_task_id and upload._upload_active():
+                hb.tid = None
+                emit('log', f"⏳ Task {tid} is the one whose delta is still uploading; waiting for it to land before taking new work.")
+                upload._wait_for_upload(se)
+                return
+            if (cohort_mode and crowd_v17._FLA_DELTANET_FAILED and model_spec.uses_deltanet_kernel
+                    and (md.get("crossCheck") or {}).get("targetDeltaNetKernel") == "fla"):
+                hb.tid = None
+                raise errors.CohortKernelAbort(f"Task {tid} still requires FLA after a kernel failure. Requesting a Torch task.")
             optim_mode = task_meta._cohort_optimizer(cc_optim, emit)
             ua, ad, _autocast_ok = round_autocast.resolve(device_state.train_backend, cohort_mode, cc_autocast, emit)
             if not _autocast_ok:
+                hb.tid = None
                 transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
                 return
+            hb.tid = tid
             bbl, ebl, needed = task_fetch._inline_weight_sizes(md)
             if len(wb) < needed: raise RuntimeError(f"Incomplete coordinator payload: got {len(wb)}, expected {needed}")
             iw = dense_delta._bf16_from_bytes(wb, 0, bbl); ie = dense_delta._bf16_from_bytes(wb, bbl, ebl) if (config.ENGRAM_ACTIVE and ebl > 0) else None
@@ -444,8 +455,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         emit('status', 'training'); last_stats_emit = 0.0
 
         cc_step_cap = int(cc_steps) if cohort_mode else 0
-        def _outer_continue(): return (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
-        def _inner_continue(): return (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
+        def _can_continue(): return (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
 
         def _record_step(raw_lo, numel, cards, ce):
             nonlocal tt, accum_count, micro_step, als, round_loss_sum, round_loss_sq_sum, round_loss_count, last_step_loss, target_micro_steps, last_stats_emit
@@ -468,7 +478,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                                **window_ce.fields(accum_count), 'tps': jsonsafe.safe_float(tt / max(elapsed_total, 1)),
                                'global_step': gs, 'round': cr, 'time_left': jsonsafe.safe_float(max(0, rem_time / 60))})
 
-        while _outer_continue():
+        while _can_continue():
             ob.zero_grad(set_to_none=True); als = 0.0; accum_count = 0
             window_ce = loss_summary.NextTokenCE()
             if multi_runner is not None and multi_runner.active:
@@ -496,7 +506,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             else:
                 window = []
                 for mi in range(as_):
-                    if not _inner_continue(): break
+                    if not _can_continue(): break
                     if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
                     sd = None if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi   # a cohort's order comes from its seed (the slot) and the step
                     with profiler.section("data"): x, y = ds.get_batch(bs, seed=sd, step=micro_step)
@@ -600,12 +610,6 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             "oomDownscales": int(batch_sizing._BS_STATE["downscales"]),
             **report_stats,
         }
-        _cc_obj = md.get("crossCheck") or {}
-        if _cc_obj.get("isSolo") is not None:
-            _is_solo_task = bool(_cc_obj.get("isSolo"))
-        else:
-            _cc_cohort_size = _cc_obj.get("cohortSize")
-            _is_solo_task = (int(_cc_cohort_size) == 1) if _cc_cohort_size is not None else (not cohort_mode)
         _ef_ctx = {
             "is_solo": _is_solo_task,
             "global_step": gs,

@@ -27,7 +27,8 @@ class SotaGPT(nn.Module):
                 u8=_u8, act_bytes=act_bytes_override, offload=optim_offload,
             )
         else:
-            head_gpu = int(gpu_layers) >= config.N_LAYERS; self.loss_chunk_hint = config.LOSS_CHUNK
+            head_gpu = int(gpu_layers) >= config.N_LAYERS
+            self.loss_chunk_hint = placement._rocm_loss_chunk(config.LOSS_CHUNK) if bn == "ROCM" else config.LOSS_CHUNK
         self.gpu_layers = 0 if is_cpu else max(0, min(config.N_LAYERS, int(gpu_layers)))
         self.gpu_layer_set = set(range(self.gpu_layers))
         self.head_on_gpu = bool(head_gpu) and not is_cpu and not bool(force_head_cpu)
