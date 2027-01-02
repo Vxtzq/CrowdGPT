@@ -147,8 +147,8 @@ def merkle_proof(leaves: Sequence[str], leaf: str) -> list[dict[str, str]]:
 def verify_merkle_proof(leaf: str, proof: Sequence[Mapping[str, str]], root: str) -> bool:
     """Check an inclusion proof against a root.
 
-    Older servers name the step key ``position`` instead of ``side``; both
-    are accepted.
+    Steps may name the sibling side ``side`` or ``position`` (the server's
+    name); ``side`` wins when both are present.
     """
 
     try:

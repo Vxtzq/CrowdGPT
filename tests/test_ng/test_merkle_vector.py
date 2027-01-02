@@ -1,4 +1,4 @@
-"""Shared Merkle test vector, the same numbers as in the server tests."""
+"""Merkle test vector meant to be shared with the server tests."""
 
 import hashlib
 
@@ -39,3 +39,5 @@ def test_position_alias():
     assert not verify_merkle_proof(LEAVES[0], bad, ROOT)
     assert not verify_merkle_proof(LEAVES[0], [{"hash": PROOF_A[0]["hash"]}], ROOT)
     assert not verify_merkle_proof(LEAVES[1], PROOF_A, ROOT)
+    both = [{"side": s["side"], "position": "up", "hash": s["hash"]} for s in PROOF_A]
+    assert verify_merkle_proof(LEAVES[0], both, ROOT)

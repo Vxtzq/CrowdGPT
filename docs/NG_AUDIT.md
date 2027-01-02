@@ -47,9 +47,9 @@ are not hashed again. A layer with an odd count repeats its last node, a parent 
 SHA-256 of the two child digests as bytes, and an empty tree has root `sha256(b"")`.
 A proof is a list of `{"side": "left"|"right", "hash": ...}` steps, where `side`
 says where the sibling sits. `verify_merkle_proof` also accepts the key `position`,
-which older servers wrote. `tests/test_ng/test_merkle_vector.py` holds a shared test
-vector (leaves `sha256(b"a")`, `sha256(b"b")`, `sha256(b"c")`); the server tests check
-the same numbers.
+the name the server uses. Roots from servers that hashed each leaf again before the
+first layer will not match. `tests/test_ng/test_merkle_vector.py` holds a test vector
+(leaves `sha256(b"a")`, `sha256(b"b")`, `sha256(b"c")`) that the server can share.
 
 `public_rounds.jsonl` is copied into the HF
 upload folder as `rounds.jsonl`; `CROWDGPT_AUDIT_MIRROR` copies it to an

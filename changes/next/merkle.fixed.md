@@ -1,1 +1,1 @@
-Audit proofs written by older servers, which name each step `position` instead of `side`, are now accepted by `verify_merkle_proof`.
+`verify_merkle_proof` now also reads the proof step key `position`, the name the server uses, not only `side`.
