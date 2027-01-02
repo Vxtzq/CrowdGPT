@@ -5,6 +5,26 @@ the next version here and in `SERVER_VERSION` in server.py, and the running serv
 in `/health` and in `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with
 New in place of Added.
 
+## 3.65 - 2027-01-02
+
+### Fixed
+- Raising the desktop minimum client version, with force_update or periodic HF patches, no longer locks every browser tab out with "Update required". The browser trainer has its own floor in `CROWDGPT_MIN_WEB_CLIENT_VERSION`, off by default (#223).
+
+## 3.64 - 2027-01-02
+
+### Fixed
+- User, client key and subnet bans are now saved to bans.json and come back after a restart. Bans that ran out while the server was down are dropped (#222).
+
+## 3.63 - 2027-01-02
+
+### Fixed
+- Round record roots and /api/audit proofs now use the same Merkle tree as the client's ng protocol, so they can be checked with crowdgpt.ng.protocol. Each published round says which tree its roots use in a new merkle field, and rounds published before this keep version 1 and can still be checked with the server module (#221).
+
+## 3.62 - 2027-01-02
+
+### Fixed
+- With a target batch size of 0 (per-client batch sizes), a cross-check submission now matches its ticket whatever batch size the client used, so those clients are no longer held to the minimum training time and submit interval (#224).
+
 ## 3.61 - 2027-01-02
 
 ### Fixed
