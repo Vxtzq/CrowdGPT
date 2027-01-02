@@ -33,6 +33,7 @@ TESTS = Path(__file__).resolve().parents[2]
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 from support import stub_client as tcr  # noqa: E402  stubbed client.py, nothing live is imported
+from support.client_files import module_source  # noqa: E402
 
 CLIENT = tcr.client
 
@@ -127,8 +128,9 @@ def _run_fetch(mod, cache_dir, md, write_download_bytes=None, rec=None, calls=No
         stack.enter_context(mock.patch.object(mod.weights, "_hf_head_identity", side_effect=fake_head))
         stack.enter_context(mock.patch.object(mod.download, "_download_file_with_progress", side_effect=fake_download))
         stack.enter_context(mock.patch.object(mod.weights, "_load_safetensors_flat", side_effect=fake_load))
-        # Mirror the real call site (client.py:4639 / client_legacy.py:2972): the "Checking
-        # weights on Hugging Face..." line is emitted BEFORE the routine evaluates the cache.
+        # Mirror the real call site in training/rounds.py: the "Checking weights on Hugging
+        # Face..." line is emitted BEFORE the routine evaluates the cache.
+        # test_call_site_logs_the_check_before_fetching pins that order in rounds.py.
         rec("log", "Checking weights on Hugging Face...")
         iw, ie = mod.weights.fetch_weights_from_hf(md, stop, rec)
     return iw, ie, rec, calls, loads, snapshots
@@ -271,10 +273,17 @@ class WeightStatusVerification(unittest.TestCase):
             self.assertEqual(stateful, [], "checking emitted stateful events: " + str(stateful))
         # and in the all-hit case the whole run never leaves the neutral state
         self.assertEqual(calls, [])
-        self.assertEqual(rec.events[0], ("log", "Checking weights on Hugging Face..."))
         self.assertEqual(rec.kinds("overlay_show"), [])
         self.assertEqual([p for p in rec.kinds("status") if p == "downloading"], [])
         self.assertEqual(rec.kinds("status"), ["preparing"])
+
+    def test_call_site_logs_the_check_before_fetching(self):
+        src = module_source("training/rounds")
+        check = src.find("emit('log', \"Checking weights on Hugging Face...\")")
+        fetch = src.find("weights.fetch_weights_from_hf(")
+        self.assertNotEqual(check, -1, "rounds.py no longer logs the checking step")
+        self.assertNotEqual(fetch, -1, "rounds.py no longer calls fetch_weights_from_hf")
+        self.assertLess(check, fetch, "the checking line must come before the cache decision")
 
     # -- scenario 6: lazy *.part cleanup respects an in-flight download (#197/#201) ----------
     def test_part_cleanup_skips_busy_blob(self):

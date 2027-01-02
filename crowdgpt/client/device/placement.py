@@ -81,7 +81,7 @@ def _v17_plan_placement(cfg, device, backend_name, budget_gb, bs=1, sl=4096,
 
     def fixed_cost(chunk_tok):
         return (
-            spec.n_eff_layers * bs * sl * spec.dim * cd
+            spec.n_eff_layers * bs * sl * spec.dim * 4  # residual stream stays fp32 in CrowdV17
             + bs * sl * (spec.dim * 10 + spec.mlp_hidden * 2) * cd
             + spec.per_block_params * cd * 2
             + extra_res

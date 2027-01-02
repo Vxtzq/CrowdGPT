@@ -829,7 +829,8 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
 
         # Non-MPS (CUDA/ROCm) preserves the conservative block counts while enabling the fused head.
         self.assertEqual(plan(29.5, act_bytes=2, u8=True, dn_kernel="torch", is_mps=False), (23, True))
-        self.assertEqual(plan(30.0, act_bytes=2, u8=True, dn_kernel="fla", is_mps=False), (13, True))
+        # fla keeps bf16 block activations, but the residual stream between blocks is fp32.
+        self.assertEqual(plan(30.0, act_bytes=2, u8=True, dn_kernel="fla", is_mps=False), (14, True))
         self.assertEqual(plan(43.44, act_bytes=2, u8=False, dn_kernel="torch", is_mps=False), (18, True))
 
         # 64 GB Mac fp32 budget (~47 GiB, is_mps=True) keeps all 16 Attention blocks
@@ -868,7 +869,7 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
             u8=True, act_bytes=2, offload=False, budget_gb=22.0, deltanet_kernel="fla", is_mps=False,
         )
-        self.assertEqual(ckpt_16, 21)
+        self.assertEqual(ckpt_16, 22)
         self.assertLessEqual(ckpt_16_5, ckpt_16)
         self.assertLessEqual(ckpt_22, ckpt_16)
 
@@ -897,8 +898,9 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             "dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, "mtpWeight": 0.2,
             "useDeltanet": True,
         }
-        # At 46 GB (bf16, fp32 AdamW, with Z-loss + MTP), fla fits uncheckpointed while
-        # pure-PyTorch DeltaNet reserves selective checkpointing for its extra intermediates.
+        # At 46 GB (bf16, fp32 AdamW, with Z-loss + MTP), fla checkpoints a single block (the
+        # fp32 residual stream takes the rest) while pure-PyTorch DeltaNet reserves far more
+        # checkpointing for its extra intermediates.
         ckpt_fla, loss_fla = C.crowd_v17._v17_initial_ckpt_plan(
             full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
             u8=False, act_bytes=2, offload=False, budget_gb=46.0,
@@ -909,7 +911,7 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             u8=False, act_bytes=2, offload=False, budget_gb=46.0,
             deltanet_kernel="torch",
         )
-        self.assertEqual(ckpt_fla, 0)
+        self.assertEqual(ckpt_fla, 1)
         self.assertTrue(loss_fla)
         self.assertGreater(ckpt_torch, 0)
         self.assertLess(ckpt_torch, 28)

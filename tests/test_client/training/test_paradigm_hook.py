@@ -147,23 +147,25 @@ def test_train_step_dispatches_to_the_attached_paradigm():
     assert cards == []
 
 
-# Never ran in CI before (unittest discovery does not collect plain test functions) and fails on main:
-# _paradigm_step_safe hands loss_scale to the paradigm and does not scale the gradients itself, while
-# this test expects the client to scale them. Whether the client or the test is right is undecided;
-# strict, so the mark has to be removed once either is fixed.
-@pytest.mark.xfail(strict=True, reason="client passes loss_scale to the paradigm instead of scaling the gradients itself")
-def test_gradient_accumulation_scale_is_applied_for_self_assigning_paradigms():
+# Every paradigm applies loss_scale itself (registry, dust and solo all multiply by it), so the
+# client must hand the scale over once and leave the gradients alone. Scaling them again in
+# _paradigm_step_safe would apply it twice under gradient accumulation.
+def test_gradient_accumulation_scale_is_passed_to_the_paradigm_once():
+    seen = []
+
     class _P:
         name = "dust"
 
         def step(self, model, x, y, *, loss_scale=1.0, loss_chunk=256):
+            seen.append(loss_scale)
             for p in model.parameters():
-                p.grad = torch.ones_like(p)
+                p.grad = torch.ones_like(p) * loss_scale
             return 0.5
 
     model = _fake(1)
     model.paradigm_obj = _P()
     client().trainstep._train_step(model, None, None, 8, False, None, 0.25, False, _Ladder(), None)
+    assert seen == [0.25]
     for name, p in model.named_parameters():
         if name.startswith("blocks."):
             assert torch.allclose(p.grad, torch.full_like(p.grad, 0.25)), name

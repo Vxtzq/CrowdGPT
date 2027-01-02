@@ -437,6 +437,13 @@ class ComposeWebTest(unittest.TestCase):
         self.assertEqual(env["CROWDGPT_NO_UPDATE"], "${CROWDGPT_NO_UPDATE:-0}")
         self.assertEqual(env["CROWDGPT_ROCM_AUTOUPDATE"], "${CROWDGPT_ROCM_AUTOUPDATE:-}")
 
+    def test_documented_optimizer_variables_pass_through(self):
+        # DOCKER.md tells people to set these in .env, so Compose has to hand them to the client.
+        prebuilt = yaml.safe_load(Path(ROOT, "docker", "docker-compose.rocm-prebuilt.yml").read_text())
+        for env in (self.service["environment"], prebuilt["services"]["crowdgpt"]["environment"]):
+            self.assertEqual(env.get("CROWDGPT_OPTIM_OFFLOAD"), "${CROWDGPT_OPTIM_OFFLOAD:-auto}")
+            self.assertEqual(env.get("CROWDGPT_DISABLE_BNB"), "${CROWDGPT_DISABLE_BNB:-}")
+
     def test_rocm_uses_one_openblas_thread(self):
         # Local builds start from rocm/pytorch, so the ENV in rocm-base.Dockerfile misses them.
         self.assertIn('OPENBLAS_NUM_THREADS: "1"', Path(ROOT, "docker", "docker-compose.rocm.yml").read_text())
