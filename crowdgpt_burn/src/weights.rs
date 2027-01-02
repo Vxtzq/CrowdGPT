@@ -444,7 +444,13 @@ pub async fn from_hf(
                 cleanup_patch(&patch);
                 rebuilt?;
             }
-            write_anchor(cache, role, &target, &base_name)?;
+            // Only the prune needs it, so a failure leaves the weights usable, as in client.py.
+            if let Err(error) = write_anchor(cache, role, &target, &base_name) {
+                log::info!(
+                    "[cache] could not record the base of {}: {error}",
+                    role.name()
+                );
+            }
             target
         } else {
             let url = info["url"]
