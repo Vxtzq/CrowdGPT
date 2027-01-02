@@ -1274,6 +1274,9 @@ fn run_round_with_heartbeat(
     let hw_headers = client.hardware_headers();
     let server = client.cfg.server.clone();
 
+    // A cohort peer that skips a step no longer matches the pool, so it stops
+    // at the first one, as the Python client does.
+    let nonfinite_limit = nonfinite_step_limit(meta.cohort_mode);
     let step_window_end = |engine: &mut TrainEngine,
                            accum_count: usize,
                            accum_target: usize,
@@ -1289,9 +1292,9 @@ fn run_round_with_heartbeat(
             *skipped += 1;
             log_warn(&format!(
                 "Non-finite gradients at micro-step {micro_step}: optimizer step skipped ({}/{})",
-                *skipped, NONFINITE_STEP_LIMIT
+                *skipped, nonfinite_limit
             ));
-            Ok(*skipped < NONFINITE_STEP_LIMIT)
+            Ok(*skipped < nonfinite_limit)
         }
     };
 
@@ -1349,9 +1352,7 @@ fn run_round_with_heartbeat(
                 micro_step,
             )?
         {
-            log_warn(&format!(
-                "Training produced non-finite gradients {skipped} times; abandoning this task without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h)."
-            ));
+            abandon_nonfinite(client, token, &meta, hb, skipped);
             return Ok(());
         }
     }
@@ -1455,9 +1456,7 @@ fn run_round_with_heartbeat(
             &mut skipped,
             micro_step,
         )? {
-            log_warn(&format!(
-                "Training produced non-finite gradients {skipped} times; abandoning this task without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h)."
-            ));
+            abandon_nonfinite(client, token, &meta, hb, skipped);
             return Ok(());
         }
     }
@@ -1633,6 +1632,31 @@ fn run_round_with_heartbeat(
     Ok(())
 }
 
+fn nonfinite_step_limit(cohort_mode: bool) -> usize {
+    if cohort_mode { 1 } else { NONFINITE_STEP_LIMIT }
+}
+
+/// Drop a task whose gradients went non-finite and hand it back to the
+/// coordinator, so the pool does not wait for its timeout.
+fn abandon_nonfinite(
+    client: &Client,
+    token: Option<&str>,
+    meta: &TaskMeta,
+    hb: &Heartbeat,
+    skipped: usize,
+) {
+    if meta.cohort_mode {
+        log_warn(
+            "Training produced non-finite gradients in a cross-checked cohort; releasing this task without uploading to avoid diverging from pool peers.",
+        );
+    } else {
+        log_warn(&format!(
+            "Training produced non-finite gradients {skipped} times; abandoning this task without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h)."
+        ));
+    }
+    release_task(client, token, &meta.tid, Some(hb));
+}
+
 /// Whether training should stop: the round ended, or a stop signal came.
 fn stopped(hb: &Heartbeat) -> bool {
     hb.should_stop() || host::stop_requested()
@@ -1733,6 +1757,12 @@ mod tests {
         assert_eq!(emb_shared_value(Some(""), Some(0.05)), 0.05);
         assert_eq!(emb_shared_value(Some("0.2"), Some(1.0)), 0.2);
         assert_eq!(emb_shared_value(Some("junk"), Some(1.0)), 0.1);
+    }
+
+    #[test]
+    fn cohort_stops_at_the_first_non_finite_step() {
+        assert_eq!(nonfinite_step_limit(true), 1);
+        assert_eq!(nonfinite_step_limit(false), NONFINITE_STEP_LIMIT);
     }
 
     #[test]
