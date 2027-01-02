@@ -463,17 +463,29 @@ fn parse_emb_shared_at_ms() -> Option<f64> {
     Some(secs as f64 * 1000.0)
 }
 
-fn emb_shared_beta(created_ms: Option<f64>) -> f32 {
-    let shared = match std::env::var("CROWDGPT_EMB_SHARED") {
-        Ok(v) => v
-            .trim()
+/// Share of the embedding step's common part to keep: a set local
+/// CROWDGPT_EMB_SHARED wins, then the server's modelConfig.embShared, then 0.1,
+/// as in the Python client's projection.py.
+fn emb_shared_value(env: Option<&str>, server: Option<f64>) -> f64 {
+    let local = env.and_then(|v| {
+        v.trim()
             .parse::<f64>()
             .ok()
             .filter(|x| x.is_finite())
             .map(|x| x.clamp(0.0, 1.0))
+    });
+    match env {
+        Some(v) if !v.is_empty() => local.unwrap_or(0.1),
+        _ => server
+            .filter(|x| x.is_finite())
+            .map(|x| x.clamp(0.0, 1.0))
             .unwrap_or(0.1),
-        Err(_) => 0.1,
-    };
+    }
+}
+
+fn emb_shared_beta(created_ms: Option<f64>, server: Option<f64>) -> f32 {
+    let env = std::env::var("CROWDGPT_EMB_SHARED").ok();
+    let shared = emb_shared_value(env.as_deref(), server);
     if shared >= 1.0 {
         return 1.0;
     }
@@ -1063,7 +1075,12 @@ fn run_round_with_heartbeat(
     };
 
     let sl = meta.sl;
-    let beta = emb_shared_beta(meta.created_at);
+    let beta = emb_shared_beta(
+        meta.created_at,
+        md.get("modelConfig")
+            .and_then(|mc| mc.get("embShared"))
+            .and_then(value_as_f64),
+    );
     let dc = md
         .get("datasetConfig")
         .cloned()
@@ -1705,6 +1722,17 @@ mod tests {
         // Negative sizes count as missing.
         assert!(!parse_task_meta(&cohort_md(json!({"targetBatchSize": -1}))).cohort_mode);
         assert!(!parse_task_meta(&cohort_md(json!({"targetLocalSteps": -1}))).cohort_mode);
+    }
+
+    #[test]
+    fn emb_shared_follows_the_server_unless_set_locally() {
+        assert_eq!(emb_shared_value(None, None), 0.1);
+        assert_eq!(emb_shared_value(None, Some(1.0)), 1.0);
+        assert_eq!(emb_shared_value(None, Some(0.05)), 0.05);
+        assert_eq!(emb_shared_value(None, Some(3.0)), 1.0);
+        assert_eq!(emb_shared_value(Some(""), Some(0.05)), 0.05);
+        assert_eq!(emb_shared_value(Some("0.2"), Some(1.0)), 0.2);
+        assert_eq!(emb_shared_value(Some("junk"), Some(1.0)), 0.1);
     }
 
     #[test]
