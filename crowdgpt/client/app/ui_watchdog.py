@@ -3,6 +3,7 @@ import logging, os, sys, threading, time
 
 from crowdgpt.client.core import launcher
 from crowdgpt.client.transfer import upload
+from crowdgpt.client.app import update_policy
 
 log = logging.getLogger("client")
 
@@ -34,6 +35,26 @@ def _eval_js(window, script, timeout=10.0):
     th.join(timeout)
     return box.get("r")
 
+def _update_in_progress():
+    lock = getattr(launcher, "_UPDATE_LOCK", None)
+    if lock is None:
+        return False
+    if lock.acquire(blocking=False):
+        lock.release()
+        return False
+    return True
+
+
+def _restart_blocker(api):
+    if update_policy._lab_busy(api):
+        return "SENECA lab is busy"
+    if update_policy._REPAIR_RUNNING.locked():
+        return "repair is running"
+    if _update_in_progress():
+        return "update is running"
+    return None
+
+
 def _start_ui_health_watchdog(window, html_getter, api):
     """Linux/WebKitGTK: the web process can die or lose its surface after hours (the window turns white and
     stays white). Probe the page every few seconds; two failed probes in a row reload it and restore the
@@ -55,13 +76,12 @@ def _start_ui_health_watchdog(window, html_getter, api):
                 # nothing. Only a new process fixes that: restart and resume (the same path an update uses).
                 state = _eval_js(window, _UI_STATE_JS)
                 if isinstance(state, str) and state.endswith("-"):
-                    lab = getattr(api, "_lab", None)
-                    if lab is not None and lab.busy():
-                        log.info("[ui] pywebview bridge missing after reload while SENECA lab is busy; skipping restart")
+                    blocker = _restart_blocker(api)
+                    if blocker:
+                        log.info(f"[ui] pywebview bridge missing after reload while {blocker}; skipping restart")
                         return
                     n = int(os.environ.get("CROWDGPT_UI_RESTARTS", "0") or 0)
                     if n < 2:
-                        os.environ["CROWDGPT_UI_RESTARTS"] = str(n + 1)
                         # Resume only a run that was training: an idle user must not find the GPU busy. The new
                         # process keeps the session either way (CROWDGPT_RESTORE_SESSION, read by jsapi.Api).
                         was_training = api.thread is not None and api.thread.is_alive()
@@ -77,6 +97,11 @@ def _start_ui_health_watchdog(window, html_getter, api):
                         if upload._upload_active():
                             log.info("[ui] waiting for in-flight upload to finish before restarting")
                         upload._join_upload(getattr(api, "stop_event", None))
+                        blocker = _restart_blocker(api)
+                        if blocker:
+                            log.info(f"[ui] skipping watchdog restart after upload drain while {blocker}")
+                            return
+                        os.environ["CROWDGPT_UI_RESTARTS"] = str(n + 1)
                         os.environ["CROWDGPT_RESTORE_SESSION"] = "1"
                         launcher._restart_self(resume_training=was_training)
                 api.emit('login_success', {'username': api.username or 'anonymous', 'autologin': True})

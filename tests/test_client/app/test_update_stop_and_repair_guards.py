@@ -172,6 +172,102 @@ class RepairBeginsBeforeTheRestart(unittest.TestCase):
         restart.assert_not_called()
         self.assertTrue(any("repair is running" in str(d) for ev, d in logs if ev == "log"))
 
+    def test_idle_install_skips_restart_if_lab_becomes_busy_during_pause(self):
+        lab_busy = [False]
+        api = SimpleNamespace(thread=None, emit=lambda *a: None, _lab=SimpleNamespace(busy=lambda: lab_busy[0]))
+
+        def lab_starts(*_a, **_k):
+            lab_busy[0] = True
+            return True
+
+        with mock.patch.object(client.update_policy, "_update_mode", lambda: "auto"), \
+             mock.patch.object(client.update_policy, "time", SimpleNamespace(sleep=lambda s: None)), \
+             mock.patch.object(client.upload, "_upload_active", lambda: False), \
+             mock.patch.object(client, "_newer_release", return_value=("9.9", FILES)), \
+             mock.patch.object(client, "_apply_update", side_effect=lab_starts), \
+             mock.patch.object(client, "_restart_self") as restart:
+            client.update_policy._idle_install(api)
+        restart.assert_not_called()
+
+    def test_update_now_aborts_if_lab_becomes_busy_during_upload_wait_or_install(self):
+        for phase in ("wait", "install"):
+            with self.subTest(phase=phase):
+                lab_busy = [False]
+                api = client.jsapi.Api.__new__(client.jsapi.Api)
+                api.emit = lambda ev, data=None: None; api.no_update = False; api.thread = None
+                api._lab = SimpleNamespace(busy=lambda: lab_busy[0])
+                polls = []
+
+                def active():
+                    polls.append(1)
+                    if phase == "wait" and len(polls) == 1:
+                        lab_busy[0] = True
+                        return True
+                    return False
+
+                def do_update():
+                    if phase == "install":
+                        lab_busy[0] = True
+                    return True
+
+                now = lambda target, **kw: SimpleNamespace(start=target)
+                with mock.patch.object(client.api_updates, "threading", SimpleNamespace(Thread=now)), \
+                     mock.patch.object(client.api_updates, "time", SimpleNamespace(sleep=lambda s: None)), \
+                     mock.patch.object(client.upload, "_upload_active", side_effect=active), \
+                     mock.patch.object(client, "check_for_update", side_effect=do_update) as check, \
+                     mock.patch.object(client, "_restart_self") as restart:
+                    api.update_now()
+                restart.assert_not_called()
+                if phase == "wait":
+                    check.assert_not_called()
+
+    def test_repair_refuses_if_lab_becomes_busy_during_upload_wait(self):
+        lab_busy = [False]
+        events = []
+        api = client.jsapi.Api.__new__(client.jsapi.Api)
+        api.emit = lambda ev, data=None: events.append((ev, data)); api.no_update = False; api.thread = None
+        api._lab = SimpleNamespace(busy=lambda: lab_busy[0])
+        polls = []
+
+        def active():
+            polls.append(1)
+            if len(polls) == 1:
+                lab_busy[0] = True
+                return True
+            return False
+
+        now = lambda target, **kw: SimpleNamespace(start=target)
+        with mock.patch.object(client.api_updates, "threading", SimpleNamespace(Thread=now)), \
+             mock.patch.object(client.api_updates, "time", SimpleNamespace(sleep=lambda s: None)), \
+             mock.patch.object(client.upload, "_upload_active", side_effect=active), \
+             mock.patch.object(client, "_repair") as do_repair, \
+             mock.patch.object(client, "_restart_self") as restart:
+            api.repair()
+        do_repair.assert_not_called()
+        restart.assert_not_called()
+        self.assertIn(("repair_result", {"ok": False, "code": "training"}), events)
+
+    def test_repair_hides_overlay_if_restart_is_deferred_after_repair(self):
+        lab_busy = [False]
+        events = []
+        api = client.jsapi.Api.__new__(client.jsapi.Api)
+        api.emit = lambda ev, data=None: events.append((ev, data)); api.no_update = False; api.thread = None
+        api._lab = SimpleNamespace(busy=lambda: lab_busy[0])
+
+        def do_repair(_log):
+            lab_busy[0] = True
+            return (["client.py"], None)
+
+        now = lambda target, **kw: SimpleNamespace(start=target)
+        with mock.patch.object(client.api_updates, "threading", SimpleNamespace(Thread=now)), \
+             mock.patch.object(client.api_updates, "time", SimpleNamespace(sleep=lambda s: None)), \
+             mock.patch.object(client.upload, "_upload_active", lambda: False), \
+             mock.patch.object(client, "_repair", side_effect=do_repair), \
+             mock.patch.object(client, "_restart_self") as restart:
+            api.repair()
+        restart.assert_not_called()
+        self.assertIn(("overlay_hide", {}), events)
+
     def test_stop_cancels_pending_training_restart(self):
         import threading
         api = client.jsapi.Api.__new__(client.jsapi.Api)
