@@ -124,7 +124,7 @@ pub struct Reply {
 }
 
 impl Reply {
-    async fn read(response: Response) -> reqwest::Result<Self> {
+    pub(crate) async fn read(response: Response) -> reqwest::Result<Self> {
         let (status, headers) = (response.status(), response.headers().clone());
         Ok(Self {
             status,
