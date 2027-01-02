@@ -26,8 +26,9 @@
 <h2 id="start-it">起動する<a class="anchor" href="#start-it" aria-label="この節へのリンク">#</a></h2>
 <div class="code"><div class="code-top"><span>ターミナル</span><button type="button" class="copy">コピー</button></div><pre tabindex="0"><code>git clone https://github.com/Vxtzq/CrowdGPT-Server
 cd CrowdGPT-Server
-cp .env.example .env             # set CROWDGPT_ADMIN_SECRET and CROWDGPT_PUBLIC_URL
+cp .env.example .env             # set CROWDGPT_ADMIN_SECRET, and CROWDGPT_PUBLIC_URL for a public server
 docker compose up -d --build</code></pre></div>
+<p>Docker Compose 2.24 以降が必要です。<code>.env</code> の設定はすべてサーバーに渡されます。</p>
 <p>同じファイルの <code>HF_TOKEN</code> に Hugging Face の書き込み用トークンを入れてください。入れないと、サーバーは何も公開しません。</p>
 <p>ポート 5006 で待ち受けます。ディスクの空きが 10 GB 未満だと、タスクを出しません。</p>
 <h2 id="point-a-client-at-it">クライアントをそこへ向ける<a class="anchor" href="#point-a-client-at-it" aria-label="この節へのリンク">#</a></h2>

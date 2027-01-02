@@ -295,7 +295,7 @@ CROWDGPT_WEB=1
 docker compose --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.<backend>.yml logs crowdgpt | grep '\[web\]'
 ```
 
-In web mode the container logs in with your credentials or saved session and starts training, as without the web UI. Set `CROWDGPT_WEB_AUTOSTART=0` to wait for **Start** in the page instead. With no credentials and no saved session, the page shows its login screen and training starts from there. `CROWDGPT_ROUNDS` still applies.
+In web mode the container logs in with your credentials or saved session and starts training, as without the web UI. Set `CROWDGPT_WEB_AUTOSTART=0` to wait for **Start** in the page instead. A run that was training when it restarted for an update starts again on its own either way, also without a saved session. With no credentials and no saved session, the page shows its login screen and training starts from there. `CROWDGPT_ROUNDS` still applies.
 
 ### Variables
 
@@ -306,7 +306,7 @@ In web mode the container logs in with your credentials or saved session and sta
 | `CROWDGPT_WEB_PORT` | `8765` | Port, `1` to `65535` |
 | `CROWDGPT_WEB_AUTH` | `auto` | `auto` asks for a token off loopback, `token` always, `none` never |
 | `CROWDGPT_WEB_TOKEN` | empty | Use this token (at least 16 characters) instead of the generated one |
-| `CROWDGPT_WEB_AUTOSTART` | `1` | Start training after login; `0` waits for **Start** in the page |
+| `CROWDGPT_WEB_AUTOSTART` | `1` | Start training after login; `0` waits for **Start** in the page, except after an update restart while training |
 | `CROWDGPT_WEB_ALLOWED_HOSTS` | empty | Extra comma-separated host names the page may be opened under (for a reverse proxy or DNS name); `*` turns the Host check off |
 
 ### SENECA Lab

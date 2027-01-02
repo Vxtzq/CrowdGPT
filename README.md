@@ -192,7 +192,7 @@ community model or publish the results.
 
 ### Updates
 
-The client checks for a release at start and between tasks. It installs one only when `docs/version.txt` carries a valid signature from the maintainer's key and every file matches its hash, so a compromised repository or account cannot push code to clients. The app asks first; headless and web runs update on their own unless `CROWDGPT_UPDATE_POLICY=off` is set. See [Updates](https://crowdgpt.net/docs/updates/) and [SECURITY.md](./SECURITY.md).
+The client checks for a release at start and between tasks. With an `rs-*`, `burn-*` or `v2-*` backend all tasks run in one engine process, so it checks when that process stops on its own, for example after the server refuses the version. It installs a release only when `docs/version.txt` carries a valid signature from the maintainer's key and every file matches its hash, so a compromised repository or account cannot push code to clients. The app asks first; headless and web runs update on their own unless `CROWDGPT_UPDATE_POLICY=off` is set. See [Updates](https://crowdgpt.net/docs/updates/) and [SECURITY.md](./SECURITY.md).
 
 Pull requests go to `main`, so a checkout of `main` is usually a development build. The `release` branch holds signed releases only; the installers, the updates and the release images use it. Clients up to 4.36 still update from `main`.
 

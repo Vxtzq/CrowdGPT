@@ -26,8 +26,9 @@
 <h2 id="start-it">Arrancarlo<a class="anchor" href="#start-it" aria-label="Enlace a esta sección">#</a></h2>
 <div class="code"><div class="code-top"><span>Terminal</span><button type="button" class="copy">Copiar</button></div><pre tabindex="0"><code>git clone https://github.com/Vxtzq/CrowdGPT-Server
 cd CrowdGPT-Server
-cp .env.example .env             # set CROWDGPT_ADMIN_SECRET and CROWDGPT_PUBLIC_URL
+cp .env.example .env             # set CROWDGPT_ADMIN_SECRET, and CROWDGPT_PUBLIC_URL for a public server
 docker compose up -d --build</code></pre></div>
+<p>Hace falta Docker Compose 2.24 o posterior. Todos los ajustes de <code>.env</code> llegan al servidor.</p>
 <p>Pon un token de escritura de Hugging Face en <code>HF_TOKEN</code>, en el mismo archivo, o el servidor no publicará nada.</p>
 <p>Escucha en el puerto 5006. No da tareas con menos de 10 GB de disco libre.</p>
 <h2 id="point-a-client-at-it">Apuntar un cliente hacia él<a class="anchor" href="#point-a-client-at-it" aria-label="Enlace a esta sección">#</a></h2>

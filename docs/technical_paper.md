@@ -226,7 +226,7 @@ Each account has a trust score,
 \text{trust} = \min\bigl(1,\ 0.5 + n_{\text{accepted}}/200\bigr) - \min\bigl(0.5,\ 0.1\, n_{\text{flags}}\bigr),
 ```
 
-which is shown on profiles and the leaderboard. No merge reads it. Flags come from failed checks, and three flags from the same /24 subnet ban it for 24 hours. Whether an account gets solo tasks depends on its record of paired passes (Section 4.4), not on this score.
+which is shown on profiles and the leaderboard. No merge reads it. Flags come from failed checks, and three flags from the same network (an IPv4 /24 or an IPv6 /64) ban it for 24 hours. Whether an account gets solo tasks depends on its record of paired passes (Section 4.4), not on this score.
 
 Uploads are limited to six processed at once and two direct uploads per sender, and the server stops handing out tasks when it has less than 10 GiB of free disk, or accepting uploads below 4 GiB.
 

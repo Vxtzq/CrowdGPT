@@ -30,7 +30,7 @@
 <b>发送</b><div><i class="one" style="--a:47;--b:66">任务 1</i><i class="other" style="--a:92;--b:100"></i></div>
 <b>心跳</b><div class="beat"></div>
 </div><figcaption>时间向右推进。未按比例绘制。</figcaption></figure>
-<div class="table" tabindex="0" role="region" aria-label="表格: 通道, 作用"><table><thead><tr><th scope="col">通道</th><th scope="col">作用</th></tr></thead><tbody><tr><td>下载</td><td>获取任务的文本；如果需要更新的模型，也一并获取。一份结果发送后，它可以提前获取新模型</td></tr><tr><td>训练</td><td>使用显卡。只有这个通道会用到显卡</td></tr><tr><td>发送</td><td>一次上传一份结果，按 64 MB 分块，连接断开时会重试。每一块最多有 15 分钟，等待限速的时间也算在内</td></tr><tr><td>心跳</td><td>每 15 秒告诉服务器任务仍在进行，并得知任务是否已被关闭</td></tr></tbody></table></div>
+<div class="table" tabindex="0" role="region" aria-label="表格: 通道, 作用"><table><thead><tr><th scope="col">通道</th><th scope="col">作用</th></tr></thead><tbody><tr><td>下载</td><td>获取任务的文本；如果需要更新的模型，也一并获取。一份结果发送后，它可以提前获取新模型</td></tr><tr><td>训练</td><td>使用显卡。只有这个通道会用到显卡</td></tr><tr><td>发送</td><td>一次上传一份结果，按 64 MB 分块，连接断开或服务器太忙无法完成时会重试。每一块最多有 15 分钟，服务器要求的等待时间也算在内</td></tr><tr><td>心跳</td><td>每 15 秒告诉服务器任务仍在进行，并得知任务是否已被关闭</td></tr></tbody></table></div>
 <h2 id="the-path-of-a-task">一个任务的路线<a class="anchor" href="#the-path-of-a-task" aria-label="本节链接">#</a></h2>
 <figure class="arch"><ol class="stack slim">
 <li><h4>请求</h4><p>发送显卡名称、显存、精度和测得的速度。等待搭档。连续 3 次被持久拒绝后不再请求。</p></li>

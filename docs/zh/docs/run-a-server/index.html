@@ -26,8 +26,9 @@
 <h2 id="start-it">启动<a class="anchor" href="#start-it" aria-label="本节链接">#</a></h2>
 <div class="code"><div class="code-top"><span>终端</span><button type="button" class="copy">复制</button></div><pre tabindex="0"><code>git clone https://github.com/Vxtzq/CrowdGPT-Server
 cd CrowdGPT-Server
-cp .env.example .env             # set CROWDGPT_ADMIN_SECRET and CROWDGPT_PUBLIC_URL
+cp .env.example .env             # set CROWDGPT_ADMIN_SECRET, and CROWDGPT_PUBLIC_URL for a public server
 docker compose up -d --build</code></pre></div>
+<p>需要 Docker Compose 2.24 或更高版本。<code>.env</code> 中的每项设置都会传给服务器。</p>
 <p>在同一个文件的 <code>HF_TOKEN</code> 中填入 Hugging Face 的写入令牌，否则服务器不会发布任何内容。</p>
 <p>它监听 5006 端口。可用硬盘空间少于 10 GB 时，它不会分配任务。</p>
 <h2 id="point-a-client-at-it">让客户端指向它<a class="anchor" href="#point-a-client-at-it" aria-label="本节链接">#</a></h2>
