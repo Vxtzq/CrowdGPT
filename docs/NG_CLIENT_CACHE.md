@@ -20,11 +20,13 @@ place; the next attempt continues rather than restarting.
 
 `CROWDGPT_UNIT_CHECKPOINT_EVERY=<steps>` (default `0`, off) makes the trainer
 write `unit_resume/<task>.pt` in the worker's state folder (`checkpoints/`, or
-a `checkpoints/gpu-...` folder for a worker pinned with `--gpu`) every N optimizer steps. The file
+a `checkpoints/gpu-...` folder for a worker pinned with `--gpu`) every N micro-steps, checked at
+optimizer steps (with gradient accumulation above N, that is after every optimizer step). The file
 contains the model state, both optimizer states, and the counters needed to
 continue (micro-step, tokens, running loss sums). On a later process start with
 the same task id, the trainer loads it and logs `Resumed unit ... at step N`.
-The checkpoint is deleted when the delta is handed to the uploader. It is
+The checkpoint is deleted when the delta is handed to the uploader, and files of other tasks
+not written for 12 hours are deleted when a task starts. It is
 opt-in because a full state dict is about 1.4 GB. That figure is from v1.6. No v1.7
 figure is recorded here.
 

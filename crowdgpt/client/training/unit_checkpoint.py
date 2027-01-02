@@ -1,11 +1,15 @@
 """Opt-in mid-task checkpoint of model, optimizers and counters."""
-import logging, os, re
+import logging, os, re, time
 import torch
 
 from crowdgpt.client.core import storage
 from crowdgpt.client.training import adamw
 
 log = logging.getLogger("client")
+
+# Resume files of other tasks older than this are dropped: a task cut off by the end of its round is
+# not served again, and its file (a full state dict) would otherwise stay on disk for good.
+STALE_AFTER_S = 12 * 3600
 
 
 class UnitCheckpoint:
@@ -25,7 +29,20 @@ class UnitCheckpoint:
     def from_env(cls, task_id):
         try: every = int(os.environ.get("CROWDGPT_UNIT_CHECKPOINT_EVERY", "0") or 0)
         except ValueError: every = 0
-        return cls(task_id, every)
+        uck = cls(task_id, every)
+        uck.prune_stale()
+        return uck
+
+    def prune_stale(self, max_age_s=STALE_AFTER_S):
+        """Delete other tasks' resume files (and left-over .tmp files) not written for max_age_s."""
+        try: entries = list(self.path.parent.iterdir())
+        except OSError: return
+        cutoff = time.time() - max_age_s
+        for f in entries:
+            if f == self.path or f.suffix not in (".pt", ".tmp"): continue
+            try:
+                if f.stat().st_mtime < cutoff: f.unlink()
+            except OSError as e: log.warning(f"Could not delete old unit checkpoint {f}: {e}")
 
     @property
     def enabled(self): return self.every > 0

@@ -36,6 +36,25 @@ class AsyncFinalizePoll(unittest.TestCase):
                 self.assertIs(result, refused)
                 self.assertEqual(polls, 1)
 
+    def test_a_stored_server_busy_is_finalized_again(self):
+        done = _response(200, {"status": "success"})
+        for status, detail in ((503, "Server busy"), (429, "Too many uploads")):
+            with self.subTest(status=status):
+                busy = _response(status, {"detail": detail}, headers={"Retry-After": "120"})
+                with mock.patch.object(client.chunked_upload, "_finalize_chunked_upload",
+                                       return_value=_response(202, {"status": "finalizing"})) as fin:
+                    result, polls = self._poll([_response(202, {"status": "finalizing"}), busy, done])
+                self.assertIs(result, done)
+                self.assertEqual(polls, 3)
+                self.assertEqual(fin.call_count, 1)
+                self.assertEqual(fin.call_args.kwargs["task_id"], "t1")
+
+    def test_a_server_that_stays_busy_leaves_the_upload_unconfirmed(self):
+        busy = lambda *a, **k: _response(503, {"detail": "Server busy"})
+        with mock.patch.object(client.chunked_upload, "_finalize_chunked_upload", side_effect=busy):
+            result, _ = self._poll(busy)
+        self.assertIsInstance(result, client.errors.UploadUnconfirmed)
+
     def test_no_result_in_time_is_unconfirmed_not_lost(self):
         for name, make in (("still finalizing", lambda **k: _response(202, {"status": "finalizing"})),
                            ("proxy error", lambda **k: _response(502, json_error=True)),

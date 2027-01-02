@@ -96,7 +96,7 @@ their deltas are flagged as outliers.
 | `CROWDGPT_MTP_TOKENS`, `CROWDGPT_MTP_WEIGHT` | off, 0.2 | Multi-token prediction depths and weight, v1.6 only. | [training/mtp.py](../crowdgpt/client/training/mtp.py#L125) |
 | `CROWDGPT_PARADIGM` and its options | backprop | Alternative training method, v1.6 only. | [training/paradigm_hook.py](../crowdgpt/client/training/paradigm_hook.py#L7) |
 | `CROWDGPT_DELTA_CODEC`, `CROWDGPT_SPARSE_FRAC`, `CROWDGPT_SPARSE_CONTAINER` | server's choice | How the delta is encoded; this affects upload size, not training. | [transfer/delta_codec.py](../crowdgpt/client/transfer/delta_codec.py#L23), [transfer/sparse.py](../crowdgpt/client/transfer/sparse.py) |
-| `CROWDGPT_UNIT_CHECKPOINT_EVERY` | off | Save a resumable checkpoint every N steps of a task. | [training/unit_checkpoint.py](../crowdgpt/client/training/unit_checkpoint.py#L11) |
+| `CROWDGPT_UNIT_CHECKPOINT_EVERY` | off | Save a resumable checkpoint every N micro-steps of a task (checked at optimizer steps). | [training/unit_checkpoint.py](../crowdgpt/client/training/unit_checkpoint.py#L11) |
 | `CROWDGPT_ROCM_LOSS_CHUNK`, `CROWDGPT_CPU_CAL_TOKENS` | | Memory and calibration details. | [device/placement.py](../crowdgpt/client/device/placement.py), [training/task_meta.py](../crowdgpt/client/training/task_meta.py) |
 
 **Hard-coded.** AdamW's betas (0.9, 0.95) and weight decay (0.01), the 131,072-token accumulation

@@ -595,6 +595,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             "actualSeed": int(cc_seed) if (cohort_mode and cc_seed is not None) else None,
             "actualSteps": int(micro_step),
             "actualBatchSize": int(bs),
+            "actualOptimizer": reported_optim,
             "declaredBatchSize": int(batch_sizing._BS_STATE["declared"] or bs),
             "oomDownscales": int(batch_sizing._BS_STATE["downscales"]),
             **report_stats,
@@ -622,7 +623,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         finally: iw = None; model = None; iew = None; accel._clear_accel_cache(device_state.train_device)
 
         timing_handoff = upload._submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
-        uck.clear()
+        # A delta discarded before the hand-over (Stop while the previous upload runs) keeps its resume file.
+        if timing_handoff: uck.clear()
         prefetch_engram = bool(config.ENGRAM_ACTIVE and task_fetch._expected_weight_params(md)[1] > 0)
         threading.Thread(
             target=weights.prefetch_latest_hf_weights,
