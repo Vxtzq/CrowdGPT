@@ -278,10 +278,7 @@ def heldout_windows(n_tokens: int, window: int, n: int, seed: int) -> list[int]:
     slots = n_tokens // window
     if window < 2 or n < 1 or slots < n:
         raise ValueError(f"need window >= 2, n >= 1 and at least n={n} windows of {window} tokens (have {slots})")
-    if np is not None:
-        rng = np.random.default_rng(seed)
-        return sorted(int(s) * window for s in rng.choice(slots, size=n, replace=False))
-    py_rng = random.Random(seed)
+    py_rng = random.Random(int(seed))
     return sorted(int(s) * window for s in py_rng.sample(range(slots), n))
 
 
@@ -434,10 +431,7 @@ def spot_check_picks(commitment: str, server_secret: bytes, n_windows: int, k: i
     total = 2 * n_windows
     k = max(0, min(k, total))
     seed = int.from_bytes(hmac.new(server_secret, commitment.encode(), hashlib.sha256).digest()[:8], "big")
-    if np is not None:
-        flat = [int(x) for x in np.random.default_rng(seed).choice(total, size=k, replace=False)]
-    else:
-        flat = random.Random(seed).sample(range(total), k)
+    flat = random.Random(seed).sample(range(total), k)
     return [("before" if j < n_windows else "after", j % n_windows) for j in sorted(flat)]
 
 
