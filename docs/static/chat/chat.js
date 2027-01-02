@@ -891,6 +891,22 @@ function promptIds(history, maxNew, thinking = true, raw = false) {
   return ids
 }
 
+const REPETITION_PENALTY = 1.15
+const REPETITION_WINDOW = 256
+
+function applyRepetitionPenalty(logits, ids, penalty = REPETITION_PENALTY, window = REPETITION_WINDOW) {
+  if (!(penalty > 1) || !ids || !ids.length) return
+  const seen = new Set()
+  const start = Math.max(0, ids.length - window)
+  for (let i = start; i < ids.length; i++) seen.add(ids[i])
+  for (const id of seen) {
+    if (id < 0 || id >= logits.length) continue
+    const v = logits[id]
+    if (v > 0) logits[id] = v / penalty
+    else if (v < 0) logits[id] = v * penalty
+  }
+}
+
 function sampleToken(logits, temperature = 0.8, topP = 0.9) {
   const N = logits.length
   let best = 0
@@ -1204,7 +1220,9 @@ async function generateReply(turn) {
     const logits = await model.nextLogits(ids)
     if (thinking && !raw && gen.length < guard) logits[THINK_END] = -Infinity
     started = true
-    const next = sampleToken(logits, temperature)
+    const sampleLogits = logits.slice()
+    applyRepetitionPenalty(sampleLogits, ids.slice(turn.prompt.length))
+    const next = sampleToken(sampleLogits, temperature)
     if (STOP_IDS.has(next)) break
     const t = describeChoice(logits, next, tok)
     if (next === THINK_START) inThink = true
