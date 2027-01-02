@@ -66,7 +66,9 @@ class RocmUpdateGate(UpdateEnvTest):
         self.assertEqual(events, ["update_available"])
 
     def test_zero_is_read_as_no_update_on_rocm(self):
-        self.assertTrue(self._no_update(ROCM, ROCM_AUTOUPDATE="0")[0])
+        for value in ("0", "false", "FALSE", "no", "off"):
+            with self.subTest(value=value):
+                self.assertTrue(self._no_update(ROCM, ROCM_AUTOUPDATE=value)[0])
 
     def test_zero_does_nothing_on_other_backends(self):
         for hip in (None, ""):

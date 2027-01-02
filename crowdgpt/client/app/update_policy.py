@@ -82,7 +82,7 @@ def _no_update_env():
     if rocm and not _ROCM_AUTOUPDATE_WARNED.is_set():
         _ROCM_AUTOUPDATE_WARNED.set()
         log.warning(ROCM_AUTOUPDATE_DEPRECATED)
-    rocm_off = rocm == "0" and bool(getattr(torch.version, "hip", None))
+    rocm_off = rocm.lower() in ("0", "false", "no", "off") and bool(getattr(torch.version, "hip", None))
     return bool(envvars.env_flag("CROWDGPT_NO_UPDATE", False)) or rocm_off
 
 def _no_update_text():
@@ -167,10 +167,14 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
             if not _repair_blocks_restart() and not upload._upload_active(): launcher._restart_self(resume_training=resume())
     except Exception as e: log.debug(f"[update] check between rounds failed: {e}")
 
+def _lab_busy(api):
+    lab = getattr(api, "_lab", None)
+    return bool(lab is not None and lab.busy())
+
 def _idle_busy(api):
     """Something that an update must not interrupt (or whose files it must not swap): an upload, a repair, a round."""
     return (upload._upload_active() or _REPAIR_RUNNING.locked() or
-            bool(getattr(api, "_lab", None) and api._lab.busy()) or
+            _lab_busy(api) or
             (api.thread is not None and api.thread.is_alive()))
 
 def _idle_install(api):
@@ -182,7 +186,7 @@ def _idle_install(api):
     if not launcher._apply_update(files): return
     api.emit('log', f"🔄 Updated to version {version} while idle — restarting...")
     time.sleep(2)
-    if _repair_blocks_restart() or upload._upload_active(): return
+    if _repair_blocks_restart() or upload._upload_active() or _lab_busy(api): return
     launcher._restart_self(resume_training=bool(api.thread is not None and api.thread.is_alive()))
 
 def _idle_update_start(api, every=1800.0, first=60.0):

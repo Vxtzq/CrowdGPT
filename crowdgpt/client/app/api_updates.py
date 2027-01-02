@@ -48,6 +48,9 @@ class UpdateActions:
                 if update_policy._REPAIR_RUNNING.locked():
                     self.emit('log', "Update refused: a repair is running.")
                     return
+                if update_policy._lab_busy(self):
+                    self.emit("log", "Wait for SENECA to finish before updating.")
+                    return
                 if self.thread is not None and self.thread.is_alive():
                     update_policy._approve_update(version)
                     self.emit('log', "Update approved: it installs when the current round ends.")
@@ -56,6 +59,7 @@ class UpdateActions:
                     self.emit('log', "🔄 Updated to a new version, restarting..."); time.sleep(1.5)
                     if (update_policy._repair_blocks_restart()
                             or upload._upload_active()
+                            or update_policy._lab_busy(self)
                             or (self.thread is not None and self.thread.is_alive())):
                         return    # began meanwhile: the next start finishes the update
                     launcher._restart_self(resume_training=False)
@@ -87,6 +91,8 @@ class UpdateActions:
                         return refuse('uploading', "Repair refused: an upload is still in flight. Try again when it has finished.")
                     if not waited: self.emit('log', "Repair: waiting for the upload in flight to finish.")
                     time.sleep(1); waited += 1
+                if update_policy._lab_busy(self):
+                    return refuse("training", "Cancel the SENECA job before repairing.")
                 if self.thread is not None and self.thread.is_alive():
                     return refuse('training', "Repair refused while training: press Stop, wait for the round to end, then try again.")
                 self.emit('overlay_show', {"title_key": "repair_running", "subtitle_key": "repair_running_sub", "indeterminate": True})
@@ -94,7 +100,14 @@ class UpdateActions:
                 self.emit('repair_result', {"ok": True, "restored": len(restored), "version": newer or launcher.CLIENT_VERSION})
                 self.emit('log', f"Repair: version {newer} installed, restarting..." if newer else
                           f"Repair: {len(restored)} file(s) restored from the signed release, restarting...")
-                time.sleep(1.5); launcher._restart_self(resume_training=False)
+                time.sleep(1.5)
+                if (update_policy._lab_busy(self)
+                        or upload._upload_active()
+                        or (self.thread is not None and self.thread.is_alive())):
+                    self.emit('overlay_hide', {})
+                    self.emit('log', "Repair complete; restart deferred until active work finishes.")
+                    return
+                launcher._restart_self(resume_training=False)
             except Exception as e:
                 self.emit('overlay_hide', {}); self.emit('repair_result', {"ok": False, "code": "failed"})
                 self.emit('log', f"The repair was not done: {e}.")
