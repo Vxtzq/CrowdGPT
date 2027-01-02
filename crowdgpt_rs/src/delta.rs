@@ -1189,7 +1189,7 @@ mod tests {
         let scale = f16::from_le_bytes([frame[16], frame[17]]).to_f32();
         assert!((scale - 0.001).abs() < 1e-5, "small tensor scale {scale}");
         // A layout that misses values is refused, not written with shifted frames.
-        assert!(write_ngd1(&mut Vec::new(), &w, &base, &[(0, big)]).is_err());
+        assert!(write_ngd1(&mut Vec::<u8>::new(), &w, &base, &[(0, big)]).is_err());
     }
 
     #[test]
