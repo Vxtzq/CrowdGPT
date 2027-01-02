@@ -136,10 +136,16 @@ class TrainingControl:
             self.emit('status', 'waiting')
             self.emit('log', "↻ Restarting training with the new backend…")
         else:
+            by_user = self.stop_event.is_set() or (
+                getattr(self, "stop_after_current_event", None) is not None
+                and self.stop_after_current_event.is_set())
+            # The engine runs every task in one process, so nothing checked for updates in between. A refused
+            # version (HTTP 426) also ends it here: look now, before idle re-enables Start. Not after a reached
+            # --rounds cap, where a restart would train again.
+            if not by_user and not (self.max_rounds and rc == 0):
+                self._check_updates_between_rounds()
             self.emit('status', 'idle')
-            if self.stop_event.is_set() or (
-                    getattr(self, "stop_after_current_event", None) is not None
-                    and self.stop_after_current_event.is_set()):
+            if by_user:
                 self.emit('log', "👋 Training stopped by user.")
             else:
                 self.emit('log', f"👋 {burn_backend.engine_name(self.selected_backend)} training stopped.")
