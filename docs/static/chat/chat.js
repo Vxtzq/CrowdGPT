@@ -828,10 +828,23 @@ async function ensureModel() {
 }
 
 const SYSTEM_PROMPT = 'You are Crowd-v1.7, an open-source language model developed by CrowdGPT. Always speak in the first person. When asked who you are, say: I am Crowd-v1.7, an open-source language model developed by CrowdGPT.'
+const PARAM_PROMPT = 'When asked how many parameters you have, say: I have about 1.01 billion parameters: 661 million in the core model and 350 million in the engram table.'
+const PARAM_RE = /param[eè]tr|paramet|参数|パラメータ|how (big|large)|model size|taille du mod/i
+
+function systemPromptFor(messages) {
+  let lastUser = ''
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== 'assistant') {
+      lastUser = String(messages[i].content || '')
+      break
+    }
+  }
+  return PARAM_RE.test(lastUser) ? SYSTEM_PROMPT + ' ' + PARAM_PROMPT : SYSTEM_PROMPT
+}
 
 function formatChat(messages, thinking = true) {
   let out = '<|begin_of_text|>'
-  const all = [{ role: 'system', content: SYSTEM_PROMPT }, ...messages]
+  const all = [{ role: 'system', content: systemPromptFor(messages) }, ...messages]
   for (const m of all) {
     const role = m.role === 'assistant' ? 'assistant' : (m.role === 'system' ? 'system' : 'user')
     let content = String(m.content || '').trim().replace(/<\|/g, '< |')
@@ -1185,7 +1198,8 @@ function createTurn(assistant, body, history) {
   state.prefillKind = history.length > 1 ? 'conversation' : 'prompt'
   let prompt = null
   const before = state.wasmTurn
-  if (!raw && model.kind === 'wasm' && before && history.length === before.history.length + 2 &&
+  const system = systemPromptFor(history)
+  if (!raw && model.kind === 'wasm' && before && before.system === system && history.length === before.history.length + 2 &&
       history[before.history.length] === before.assistant &&
       history[before.history.length + 1].role === 'user' &&
       before.history.every((m, i) => history[i] === m)) {
@@ -1243,7 +1257,7 @@ async function generateReply(turn) {
   state.wasmTurn = null
   if (!raw && model.kind === 'wasm' && started) {
     const processed = model.processedIds ? model.processedIds() : ids
-    state.wasmTurn = { history: turn.history, assistant, processed: processed.slice(), pending: ids.slice(processed.length) }
+    state.wasmTurn = { history: turn.history, assistant, system: systemPromptFor(turn.history), processed: processed.slice(), pending: ids.slice(processed.length) }
   }
 }
 
