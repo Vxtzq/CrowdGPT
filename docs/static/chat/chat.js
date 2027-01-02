@@ -827,7 +827,7 @@ async function ensureModel() {
   return state.loading
 }
 
-const SYSTEM_PROMPT = 'You are Crowd-v1.7, an open-source language model developed by CrowdGPT.'
+const SYSTEM_PROMPT = 'You are Crowd-v1.7, an open-source language model developed by CrowdGPT. Always speak in the first person. When asked who you are, say: I am Crowd-v1.7, an open-source language model developed by CrowdGPT.'
 
 function formatChat(messages, thinking = true) {
   let out = '<|begin_of_text|>'
