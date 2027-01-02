@@ -575,10 +575,19 @@ impl Trainer {
                 Network::Legacy(m) => {
                     m.backward_with_preview(&inputs, &targets, task.batch, want_preview)
                 }
-                Network::V17(m) => (
-                    m.backward(&inputs, &targets, task.batch, &stop)?,
-                    Vec::new(),
-                ),
+                // A v1.7 step takes minutes, so the round mostly ends inside one: the pace
+                // is reported then too, as at the top of the loop.
+                Network::V17(m) => match m.backward(&inputs, &targets, task.batch, &stop) {
+                    Ok(loss) => (loss, Vec::new()),
+                    Err(Stop::Skip(reason)) if stop() => {
+                        events(Event::Trained {
+                            tokens: step * row_tokens,
+                            seconds: started.elapsed().as_secs_f64(),
+                        });
+                        return Err(Stop::Skip(reason));
+                    }
+                    Err(error) => return Err(error),
+                },
             };
             let loss = f64::from(loss);
             losses.push(loss);
