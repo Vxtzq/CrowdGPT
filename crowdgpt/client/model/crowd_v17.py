@@ -1125,7 +1125,7 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
         per_eff_block = int(2.5 * block_bytes)
         base_bytes = (
             total_core * (4 + 4 + opt_b)
-            + n_eff * bs * sl * d * cd
+            + n_eff * bs * sl * d * 4  # residual stream stays fp32 in CrowdV17
             + int(config.ALLOCATOR_RESERVE_GB * GB)
         )
         spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes

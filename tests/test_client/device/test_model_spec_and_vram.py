@@ -271,7 +271,7 @@ class PlacementUnificationTests(unittest.TestCase):
         head_res = spec_tied.head_params * (4 + 4 + opt_b)
         extra_res = spec_tied.extra_params * (4 + 4 + opt_b)
         fixed = (
-            spec_tied.n_eff_layers * 1 * 4096 * spec_tied.dim * cd
+            spec_tied.n_eff_layers * 1 * 4096 * spec_tied.dim * 4  # fp32 residual stream
             + 1 * 4096 * (spec_tied.dim * 10 + spec_tied.mlp_hidden * 2) * cd
             + spec_tied.per_block_params * cd * 2
             + extra_res
