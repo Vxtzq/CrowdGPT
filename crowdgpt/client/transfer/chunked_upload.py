@@ -18,11 +18,20 @@ def _is_gateway_error(r):
     try: return "detail" not in r.json()
     except Exception: return True
 
+def _is_busy_refusal(r):
+    """A "Server busy" (503) or rate limit (429) the background finalize stored for the upload. The
+    coordinator keeps the upload open with its chunks, and a new async finalize starts it again."""
+    if r.status_code not in (429, 503): return False
+    try: detail = r.json().get("detail")
+    except Exception: return False
+    return r.status_code == 429 or detail == "Server busy"
+
 def _await_async_finalize(srv, h, upload_id, task_id, emit, se):
     """Poll /fl/submit/status on the node that took the chunks until the async finalize lands.
 
     Only that node knows the upload, so polling deliberately does not fail over.
-    Returns the terminal response (200 result, or the stored refusal). The coordinator already has the
+    Returns the terminal response (200 result, or the stored refusal). A stored "Server busy" or 429
+    is not final: the upload is still open there, so it is finalized again after a wait. The coordinator already has the
     whole delta, so a poll that gets no answer in time leaves the upload unconfirmed, not lost."""
     deadline = time.monotonic() + config.SUBMIT_TRANSIENT_BUDGET_S
     told = False
@@ -46,6 +55,18 @@ def _await_async_finalize(srv, h, upload_id, task_id, emit, se):
                 told = True
             if se.wait(5): raise KeyboardInterrupt("Stop requested")
             continue
+        if _is_busy_refusal(r):
+            while _is_busy_refusal(r):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise errors.UploadUnconfirmed(f"the server was still too busy to finish it after {config.SUBMIT_TRANSIENT_BUDGET_S // 60} min")
+                try: retry_after = max(1, int(r.headers.get("Retry-After", "30")))
+                except (TypeError, ValueError, AttributeError): retry_after = 30
+                wait_s = min(retry_after, 600, max(1, math.ceil(left)))
+                emit("log", f"⏳ The server was too busy to finish the upload (HTTP {r.status_code}); asking again in {wait_s}s")
+                if se.wait(wait_s): raise KeyboardInterrupt("Stop requested")
+                r = _finalize_chunked_upload(srv, h, upload_id, emit, se, task_id=task_id)
+            if r.status_code == 202: continue
         return r
 
 def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
