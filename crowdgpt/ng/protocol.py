@@ -822,6 +822,14 @@ class RoundRecord:
         certificate = data.get("certificate", ())
         if not isinstance(certificate, (list, tuple)):
             raise ProtocolError("certificate must be a sequence")
+        cert_entries = []
+        for item in certificate:
+            if not isinstance(item, Mapping):
+                raise ProtocolError("certificate entries must be mappings")
+            cert_entries.append(dict(item))
+        raw_bytes = data.get("bytes")
+        if not isinstance(raw_bytes, Mapping):
+            raise ProtocolError("bytes must be a mapping")
         return cls(
             schema=_str(data, "schema", max_len=16),
             round=_int(data, "round"),
@@ -836,9 +844,9 @@ class RoundRecord:
             deltas_root=_str(data, "deltas_root"),
             prev_record_hash=data.get("prev_record_hash"),
             eval=data.get("eval"),
-            bytes=dict(data.get("bytes") or {}),
+            bytes=dict(raw_bytes),
             code_versions=_tuple_of_str(data, "code_versions", max_items=64),
-            certificate=tuple(dict(item) for item in certificate),
+            certificate=tuple(cert_entries),
         )
 
     def validate(self) -> None:
@@ -884,6 +892,8 @@ class RoundRecord:
                 raise ProtocolError("code_versions entries must be short strings")
         if not isinstance(self.certificate, tuple) or len(self.certificate) > 64:
             raise ProtocolError("certificate must be a tuple")
+        seen_nodes: set[str] = set()
+        seen_pubkeys: set[str] = set()
         for item in self.certificate:
             if not isinstance(item, Mapping) or set(item) != {"node", "pubkey", "sig"}:
                 raise ProtocolError("certificate entries need node, pubkey and sig")
@@ -892,6 +902,12 @@ class RoundRecord:
                 raise ProtocolError("certificate pubkey must be 64 lowercase hex characters")
             if not isinstance(item["sig"], str) or not _HEX128.fullmatch(item["sig"]):
                 raise ProtocolError("certificate sig must be 128 lowercase hex characters")
+            if item["node"] in seen_nodes:
+                raise ProtocolError(f"duplicate certificate node: {item['node']!r}")
+            if item["pubkey"] in seen_pubkeys:
+                raise ProtocolError("duplicate certificate pubkey")
+            seen_nodes.add(item["node"])
+            seen_pubkeys.add(item["pubkey"])
 
     def hash(self) -> str:
         """Hash of the signed payload (the certificate is not covered)."""
