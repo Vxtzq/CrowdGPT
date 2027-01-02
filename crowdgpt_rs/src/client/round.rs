@@ -310,7 +310,8 @@ fn parse_task_meta(md: &Value) -> TaskMeta {
         cross
             .and_then(|o| o.get("targetBatchSize"))
             .and_then(value_as_i64)
-            .filter(|v| *v > 0)
+            // 0 is the server's per_client_bs mode: each member trains at its own bs.
+            .filter(|v| *v >= 0)
             .map(|v| v as usize)
     } else {
         None
@@ -1082,6 +1083,29 @@ fn run_round_with_heartbeat(
         .and_then(|v| v.as_u64())
         .unwrap_or((sl + 1) as u64) as usize;
     let mut slot = sc.get("slot").and_then(|v| v.as_i64()).unwrap_or(0);
+    let is_v17 = task_is_v17(&md);
+    let v17_cfg = is_v17.then(|| V17Config::from_meta(&md));
+    let bs_est = match &v17_cfg {
+        Some(cfg) => client.recommend_batch_size_v17(sl, optim_mode.as_deref(), cfg),
+        None => client.recommend_batch_size(sl, optim_mode.as_deref()),
+    };
+    if is_v17 {
+        client.bs_declared_v17 = bs_est;
+    }
+    client.bs_declared = bs_est;
+    client.bs_downscales = 0;
+    let bs = if meta.cohort_mode {
+        meta.cc_bs.filter(|v| *v > 0).unwrap_or(bs_est)
+    } else {
+        bs_est
+    };
+    if meta.cohort_mode && bs > bs_est {
+        log_info(&format!(
+            "[COHORT] target bs={} exceeds local estimate (bs={bs_est}); using target bs",
+            bs
+        ));
+    }
+
     if meta.cohort_mode {
         slot = meta.cc_seed.unwrap_or(0);
     }
@@ -1094,7 +1118,7 @@ fn run_round_with_heartbeat(
         token.map(str::to_string),
         meta.cohort_mode,
         meta.cc_steps.unwrap_or(0),
-        meta.cc_bs.unwrap_or(0) as u64,
+        bs as u64,
         if crate::v17::task_is_v17(&md) {
             dc.get("tokenBytes")
                 .and_then(|v| v.as_u64())
@@ -1118,29 +1142,6 @@ fn run_round_with_heartbeat(
             ds.chunk_size,
             ds.n,
             meta.cc_steps.unwrap_or(0),
-            meta.cc_bs.unwrap_or(0)
-        ));
-    }
-
-    let is_v17 = task_is_v17(&md);
-    let v17_cfg = is_v17.then(|| V17Config::from_meta(&md));
-    let bs_est = match &v17_cfg {
-        Some(cfg) => client.recommend_batch_size_v17(sl, optim_mode.as_deref(), cfg),
-        None => client.recommend_batch_size(sl, optim_mode.as_deref()),
-    };
-    if is_v17 {
-        client.bs_declared_v17 = bs_est;
-    }
-    client.bs_declared = bs_est;
-    client.bs_downscales = 0;
-    let bs = if meta.cohort_mode {
-        meta.cc_bs.unwrap_or(bs_est)
-    } else {
-        bs_est
-    };
-    if meta.cohort_mode && bs > bs_est {
-        log_info(&format!(
-            "[COHORT] target bs={} exceeds local estimate (bs={bs_est}); using target bs",
             bs
         ));
     }
@@ -1701,9 +1702,17 @@ mod tests {
             );
             assert_eq!(m.cc_autocast, None);
         }
-        // Zero or negative sizes count as missing.
-        assert!(!parse_task_meta(&cohort_md(json!({"targetBatchSize": 0}))).cohort_mode);
+        // Negative sizes count as missing.
+        assert!(!parse_task_meta(&cohort_md(json!({"targetBatchSize": -1}))).cohort_mode);
         assert!(!parse_task_meta(&cohort_md(json!({"targetLocalSteps": -1}))).cohort_mode);
+    }
+
+    #[test]
+    fn zero_target_batch_size_keeps_cohort_mode() {
+        // The server's per_client_bs mode: every member picks its own bs.
+        let m = parse_task_meta(&cohort_md(json!({"targetBatchSize": 0})));
+        assert!(m.cohort_mode);
+        assert_eq!(m.cc_bs, Some(0));
     }
 
     #[test]
