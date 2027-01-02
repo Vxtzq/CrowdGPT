@@ -310,7 +310,8 @@ fn parse_task_meta(md: &Value) -> TaskMeta {
         cross
             .and_then(|o| o.get("targetBatchSize"))
             .and_then(value_as_i64)
-            .filter(|v| *v > 0)
+            // 0 is the server's per_client_bs mode: each member trains at its own bs.
+            .filter(|v| *v >= 0)
             .map(|v| v as usize)
     } else {
         None
@@ -462,17 +463,29 @@ fn parse_emb_shared_at_ms() -> Option<f64> {
     Some(secs as f64 * 1000.0)
 }
 
-fn emb_shared_beta(created_ms: Option<f64>) -> f32 {
-    let shared = match std::env::var("CROWDGPT_EMB_SHARED") {
-        Ok(v) => v
-            .trim()
+/// Share of the embedding step's common part to keep: a set local
+/// CROWDGPT_EMB_SHARED wins, then the server's modelConfig.embShared, then 0.1,
+/// as in the Python client's projection.py.
+fn emb_shared_value(env: Option<&str>, server: Option<f64>) -> f64 {
+    let local = env.and_then(|v| {
+        v.trim()
             .parse::<f64>()
             .ok()
             .filter(|x| x.is_finite())
             .map(|x| x.clamp(0.0, 1.0))
+    });
+    match env {
+        Some(v) if !v.is_empty() => local.unwrap_or(0.1),
+        _ => server
+            .filter(|x| x.is_finite())
+            .map(|x| x.clamp(0.0, 1.0))
             .unwrap_or(0.1),
-        Err(_) => 0.1,
-    };
+    }
+}
+
+fn emb_shared_beta(created_ms: Option<f64>, server: Option<f64>) -> f32 {
+    let env = std::env::var("CROWDGPT_EMB_SHARED").ok();
+    let shared = emb_shared_value(env.as_deref(), server);
     if shared >= 1.0 {
         return 1.0;
     }
@@ -950,7 +963,12 @@ fn write_delta(
             use std::io::Write;
             let mut f = std::fs::File::create(tmp_path)?;
             f.write_all(header_bytes)?;
-            write_ngd1(&mut f, engine.w_host(), model_base)?;
+            let params: Vec<(usize, usize)> = engine
+                .params()
+                .iter()
+                .map(|(p, _)| (p.off, p.len))
+                .collect();
+            write_ngd1(&mut f, engine.w_host(), model_base, &params)?;
             f.flush()?;
             Ok(std::fs::metadata(tmp_path)?.len())
         }
@@ -1062,7 +1080,12 @@ fn run_round_with_heartbeat(
     };
 
     let sl = meta.sl;
-    let beta = emb_shared_beta(meta.created_at);
+    let beta = emb_shared_beta(
+        meta.created_at,
+        md.get("modelConfig")
+            .and_then(|mc| mc.get("embShared"))
+            .and_then(value_as_f64),
+    );
     let dc = md
         .get("datasetConfig")
         .cloned()
@@ -1082,6 +1105,29 @@ fn run_round_with_heartbeat(
         .and_then(|v| v.as_u64())
         .unwrap_or((sl + 1) as u64) as usize;
     let mut slot = sc.get("slot").and_then(|v| v.as_i64()).unwrap_or(0);
+    let is_v17 = task_is_v17(&md);
+    let v17_cfg = is_v17.then(|| V17Config::from_meta(&md));
+    let bs_est = match &v17_cfg {
+        Some(cfg) => client.recommend_batch_size_v17(sl, optim_mode.as_deref(), cfg),
+        None => client.recommend_batch_size(sl, optim_mode.as_deref()),
+    };
+    if is_v17 {
+        client.bs_declared_v17 = bs_est;
+    }
+    client.bs_declared = bs_est;
+    client.bs_downscales = 0;
+    let bs = if meta.cohort_mode {
+        meta.cc_bs.filter(|v| *v > 0).unwrap_or(bs_est)
+    } else {
+        bs_est
+    };
+    if meta.cohort_mode && bs > bs_est {
+        log_info(&format!(
+            "[COHORT] target bs={} exceeds local estimate (bs={bs_est}); using target bs",
+            bs
+        ));
+    }
+
     if meta.cohort_mode {
         slot = meta.cc_seed.unwrap_or(0);
     }
@@ -1094,7 +1140,7 @@ fn run_round_with_heartbeat(
         token.map(str::to_string),
         meta.cohort_mode,
         meta.cc_steps.unwrap_or(0),
-        meta.cc_bs.unwrap_or(0) as u64,
+        bs as u64,
         if crate::v17::task_is_v17(&md) {
             dc.get("tokenBytes")
                 .and_then(|v| v.as_u64())
@@ -1118,29 +1164,6 @@ fn run_round_with_heartbeat(
             ds.chunk_size,
             ds.n,
             meta.cc_steps.unwrap_or(0),
-            meta.cc_bs.unwrap_or(0)
-        ));
-    }
-
-    let is_v17 = task_is_v17(&md);
-    let v17_cfg = is_v17.then(|| V17Config::from_meta(&md));
-    let bs_est = match &v17_cfg {
-        Some(cfg) => client.recommend_batch_size_v17(sl, optim_mode.as_deref(), cfg),
-        None => client.recommend_batch_size(sl, optim_mode.as_deref()),
-    };
-    if is_v17 {
-        client.bs_declared_v17 = bs_est;
-    }
-    client.bs_declared = bs_est;
-    client.bs_downscales = 0;
-    let bs = if meta.cohort_mode {
-        meta.cc_bs.unwrap_or(bs_est)
-    } else {
-        bs_est
-    };
-    if meta.cohort_mode && bs > bs_est {
-        log_info(&format!(
-            "[COHORT] target bs={} exceeds local estimate (bs={bs_est}); using target bs",
             bs
         ));
     }
@@ -1256,6 +1279,9 @@ fn run_round_with_heartbeat(
     let hw_headers = client.hardware_headers();
     let server = client.cfg.server.clone();
 
+    // A cohort peer that skips a step no longer matches the pool, so it stops
+    // at the first one, as the Python client does.
+    let nonfinite_limit = nonfinite_step_limit(meta.cohort_mode);
     let step_window_end = |engine: &mut TrainEngine,
                            accum_count: usize,
                            accum_target: usize,
@@ -1271,9 +1297,9 @@ fn run_round_with_heartbeat(
             *skipped += 1;
             log_warn(&format!(
                 "Non-finite gradients at micro-step {micro_step}: optimizer step skipped ({}/{})",
-                *skipped, NONFINITE_STEP_LIMIT
+                *skipped, nonfinite_limit
             ));
-            Ok(*skipped < NONFINITE_STEP_LIMIT)
+            Ok(*skipped < nonfinite_limit)
         }
     };
 
@@ -1331,9 +1357,7 @@ fn run_round_with_heartbeat(
                 micro_step,
             )?
         {
-            log_warn(&format!(
-                "Training produced non-finite gradients {skipped} times; abandoning this task without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h)."
-            ));
+            abandon_nonfinite(client, token, &meta, hb, skipped);
             return Ok(());
         }
     }
@@ -1437,9 +1461,7 @@ fn run_round_with_heartbeat(
             &mut skipped,
             micro_step,
         )? {
-            log_warn(&format!(
-                "Training produced non-finite gradients {skipped} times; abandoning this task without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h)."
-            ));
+            abandon_nonfinite(client, token, &meta, hb, skipped);
             return Ok(());
         }
     }
@@ -1615,6 +1637,31 @@ fn run_round_with_heartbeat(
     Ok(())
 }
 
+fn nonfinite_step_limit(cohort_mode: bool) -> usize {
+    if cohort_mode { 1 } else { NONFINITE_STEP_LIMIT }
+}
+
+/// Drop a task whose gradients went non-finite and hand it back to the
+/// coordinator, so the pool does not wait for its timeout.
+fn abandon_nonfinite(
+    client: &Client,
+    token: Option<&str>,
+    meta: &TaskMeta,
+    hb: &Heartbeat,
+    skipped: usize,
+) {
+    if meta.cohort_mode {
+        log_warn(
+            "Training produced non-finite gradients in a cross-checked cohort; releasing this task without uploading to avoid diverging from pool peers.",
+        );
+    } else {
+        log_warn(&format!(
+            "Training produced non-finite gradients {skipped} times; abandoning this task without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h)."
+        ));
+    }
+    release_task(client, token, &meta.tid, Some(hb));
+}
+
 /// Whether training should stop: the round ended, or a stop signal came.
 fn stopped(hb: &Heartbeat) -> bool {
     hb.should_stop() || host::stop_requested()
@@ -1701,9 +1748,34 @@ mod tests {
             );
             assert_eq!(m.cc_autocast, None);
         }
-        // Zero or negative sizes count as missing.
-        assert!(!parse_task_meta(&cohort_md(json!({"targetBatchSize": 0}))).cohort_mode);
+        // Negative sizes count as missing.
+        assert!(!parse_task_meta(&cohort_md(json!({"targetBatchSize": -1}))).cohort_mode);
         assert!(!parse_task_meta(&cohort_md(json!({"targetLocalSteps": -1}))).cohort_mode);
+    }
+
+    #[test]
+    fn emb_shared_follows_the_server_unless_set_locally() {
+        assert_eq!(emb_shared_value(None, None), 0.1);
+        assert_eq!(emb_shared_value(None, Some(1.0)), 1.0);
+        assert_eq!(emb_shared_value(None, Some(0.05)), 0.05);
+        assert_eq!(emb_shared_value(None, Some(3.0)), 1.0);
+        assert_eq!(emb_shared_value(Some(""), Some(0.05)), 0.05);
+        assert_eq!(emb_shared_value(Some("0.2"), Some(1.0)), 0.2);
+        assert_eq!(emb_shared_value(Some("junk"), Some(1.0)), 0.1);
+    }
+
+    #[test]
+    fn cohort_stops_at_the_first_non_finite_step() {
+        assert_eq!(nonfinite_step_limit(true), 1);
+        assert_eq!(nonfinite_step_limit(false), NONFINITE_STEP_LIMIT);
+    }
+
+    #[test]
+    fn zero_target_batch_size_keeps_cohort_mode() {
+        // The server's per_client_bs mode: every member picks its own bs.
+        let m = parse_task_meta(&cohort_md(json!({"targetBatchSize": 0})));
+        assert!(m.cohort_mode);
+        assert_eq!(m.cc_bs, Some(0));
     }
 
     #[test]

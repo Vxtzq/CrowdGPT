@@ -9,7 +9,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::client::net::{auth_really_rejected, merge_headers, post_json_with_retry};
+use crate::client::net::{
+    auth_really_rejected, merge_headers, post_json_with_retry, post_json_with_retry_at,
+};
 use crate::client::{
     Client, ClientError, FINALIZE_PENDING_POLL_S, FINALIZE_PENDING_WAIT_S, MAX_DIRECT_UPLOAD_BYTES,
     SUBMIT_TRANSIENT_BUDGET_S, UPLOAD_CHUNK_BYTES, err_upload_unconfirmed, log_info, log_warn,
@@ -45,8 +47,47 @@ fn is_upload_unconfirmed(e: &anyhow::Error) -> bool {
     )
 }
 
+/// Max new uploads started because the coordinator forgot the one in progress.
+const MAX_UPLOAD_RESTARTS: u32 = 3;
+
+/// A chunk got 404: open uploads do not survive a coordinator restart.
+#[derive(Debug)]
+struct UploadForgotten(String);
+
+impl std::fmt::Display for UploadForgotten {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for UploadForgotten {}
+
+/// A 429/5xx from the proxy in front of the coordinator. A refusal the
+/// coordinator stored for the upload can be a 5xx too, but it always comes as
+/// JSON with a "detail".
+fn is_gateway_error(r: &HttpResponse) -> bool {
+    if r.status != 429 && r.status < 500 {
+        return false;
+    }
+    match r.json() {
+        Some(Value::Object(o)) => !o.contains_key("detail"),
+        _ => true,
+    }
+}
+
+/// Base URL of the node that answered `/fl/submit/init`, which is the only
+/// one that knows the upload.
+fn init_answer_base(answered_url: &str, fallback: &str) -> String {
+    answered_url
+        .strip_suffix("/fl/submit/init")
+        .unwrap_or(fallback)
+        .trim_end_matches('/')
+        .to_string()
+}
+
 fn await_async_finalize(
     client: &Client,
+    srv: &str,
     headers: &[(String, String)],
     upload_id: &str,
     task_id: &str,
@@ -56,19 +97,26 @@ fn await_async_finalize(
     loop {
         let url = format!(
             "{}/fl/submit/status?uploadId={upload_id}&taskId={task_id}",
-            client.cfg.server.trim_end_matches('/')
+            srv.trim_end_matches('/')
         );
-        match client
+        let polled = match client
             .http
             .get(&url, headers, Some(Duration::from_secs(30)))
         {
+            Ok(r) if is_gateway_error(&r) => {
+                let msg = format!("HTTP {} {}", r.status, r.detail());
+                Err(anyhow!("{}", msg.trim_end()))
+            }
+            other => other,
+        };
+        match polled {
             Ok(r) => {
                 if r.status == 202 {
                     if Instant::now() >= deadline {
-                        bail!(
-                            "Async finalize still running after {}s",
-                            SUBMIT_TRANSIENT_BUDGET_S as u64
-                        );
+                        return Err(err_upload_unconfirmed(format!(
+                            "the server was still finalizing it after {} min",
+                            (SUBMIT_TRANSIENT_BUDGET_S / 60.0) as u64
+                        )));
                     }
                     if !told {
                         log_info(
@@ -83,7 +131,10 @@ fn await_async_finalize(
             }
             Err(e) => {
                 if Instant::now() >= deadline {
-                    return Err(e);
+                    return Err(err_upload_unconfirmed(format!(
+                        "no answer about the background finalize for {} min (last: {e})",
+                        (SUBMIT_TRANSIENT_BUDGET_S / 60.0) as u64
+                    )));
                 }
                 log_info(&format!("Finalize poll retry: {e}"));
                 std::thread::sleep(Duration::from_secs(5));
@@ -94,14 +145,12 @@ fn await_async_finalize(
 
 fn finalize_chunked_upload(
     client: &Client,
+    srv: &str,
     headers: &[(String, String)],
     upload_id: &str,
     task_id: Option<&str>,
 ) -> Result<HttpResponse> {
-    let url = format!(
-        "{}/fl/submit/finalize",
-        client.cfg.server.trim_end_matches('/')
-    );
+    let url = format!("{}/fl/submit/finalize", srv.trim_end_matches('/'));
     let mut payload = json!({"uploadId": upload_id, "async": true});
     if let Some(t) = task_id {
         payload["taskId"] = json!(t);
@@ -113,7 +162,7 @@ fn finalize_chunked_upload(
         let quiet: &[u16] = if unanswered > 0 { &[404, 409] } else { &[] };
         let res = post_json_with_retry(
             &client.http,
-            &client.cfg.server,
+            srv,
             &url,
             &payload,
             headers,
@@ -146,7 +195,7 @@ fn finalize_chunked_upload(
         };
         if r.status == 202 {
             let tid = task_id.unwrap_or("");
-            return await_async_finalize(client, headers, upload_id, tid);
+            return await_async_finalize(client, srv, headers, upload_id, tid);
         }
         if unanswered > 0 && r.status == 409 {
             let dl = *deadline.get_or_insert_with(|| {
@@ -198,7 +247,7 @@ fn chunked_submit_once(
         "Initializing chunked upload: {chunks} chunks, {:.1} MB total",
         total as f64 / 1024.0 / 1024.0
     ));
-    let r = post_json_with_retry(
+    let (r, answered_url) = post_json_with_retry_at(
         &client.http,
         &client.cfg.server,
         &init_url,
@@ -221,6 +270,9 @@ fn chunked_submit_once(
         .and_then(|v| v.as_str())
         .map(str::to_string)
         .ok_or_else(|| anyhow!("Server did not return uploadId"))?;
+    // Only the coordinator that answered init knows this upload, and failover
+    // may have moved off the primary.
+    let srv = init_answer_base(&answered_url, &client.cfg.server);
     let mut file = File::open(delta_path)?;
     for idx in 0..chunks {
         let start = idx * chunk_size;
@@ -233,10 +285,7 @@ fn chunked_submit_once(
         let mut attempt = 0u32;
         let chunk_deadline = Instant::now() + Duration::from_secs_f64(SUBMIT_TRANSIENT_BUDGET_S);
         loop {
-            let url = format!(
-                "{}/fl/submit/chunk?uploadId={upload_id}&index={idx}",
-                client.cfg.server.trim_end_matches('/')
-            );
+            let url = format!("{srv}/fl/submit/chunk?uploadId={upload_id}&index={idx}");
             let mut ch = headers.to_vec();
             ch.push(("Content-Type".into(), "application/octet-stream".into()));
             ch.push(("X-Chunk-Sha256".into(), part_sha.clone()));
@@ -247,6 +296,18 @@ fn chunked_submit_once(
                 Ok(rr) => {
                     if rr.status == 413 {
                         bail!("CHUNK_TOO_LARGE");
+                    }
+                    if rr.status == 404 {
+                        return Err(anyhow::Error::new(UploadForgotten(format!(
+                            "chunk {}/{}: HTTP 404 {}",
+                            idx + 1,
+                            chunks,
+                            rr.detail()
+                        ))));
+                    }
+                    if rr.status == 403 {
+                        // Banned, or not the owner: the caller reports it, as for init.
+                        return Ok(rr);
                     }
                     if rr.status == 429 {
                         let retry_after = rr
@@ -304,7 +365,7 @@ fn chunked_submit_once(
     }
     log_info("Finalizing chunked upload...");
     let tid = meta.get("taskId").and_then(|v| v.as_str());
-    finalize_chunked_upload(client, headers, &upload_id, tid)
+    finalize_chunked_upload(client, &srv, headers, &upload_id, tid)
 }
 
 fn chunked_submit_delta(
@@ -314,12 +375,23 @@ fn chunked_submit_delta(
     meta: &Value,
 ) -> Result<HttpResponse> {
     let mut chunk_size = UPLOAD_CHUNK_BYTES;
+    let mut restarts = 0u32;
     loop {
         match chunked_submit_once(client, headers, delta_path, meta, chunk_size) {
             Ok(r) => return Ok(r),
             Err(e) => {
                 if is_upload_unconfirmed(&e) {
                     return Err(e);
+                }
+                if e.downcast_ref::<UploadForgotten>().is_some() {
+                    restarts += 1;
+                    if restarts > MAX_UPLOAD_RESTARTS {
+                        return Err(e);
+                    }
+                    log_info(&format!(
+                        "The coordinator no longer knows this upload ({e}). Starting it again ({restarts}/{MAX_UPLOAD_RESTARTS})."
+                    ));
+                    continue;
                 }
                 let msg = e.to_string();
                 if (msg.contains("CHUNK_TOO_LARGE") || msg.contains("413"))
@@ -506,4 +578,48 @@ pub fn upload_delta_file(
     }
     let _ = merge_headers;
     accepted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resp(status: u16, body: &str) -> HttpResponse {
+        HttpResponse {
+            status,
+            headers: Vec::new(),
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn gateway_error_is_a_5xx_or_429_without_detail() {
+        assert!(is_gateway_error(&resp(502, "<html>Bad gateway</html>")));
+        assert!(is_gateway_error(&resp(524, "")));
+        assert!(is_gateway_error(&resp(429, "{\"error\":\"slow down\"}")));
+        assert!(!is_gateway_error(&resp(500, "{\"detail\":\"bad delta\"}")));
+        assert!(!is_gateway_error(&resp(200, "{}")));
+        assert!(!is_gateway_error(&resp(404, "")));
+    }
+
+    #[test]
+    fn upload_continues_on_the_node_that_answered_init() {
+        assert_eq!(
+            init_answer_base("https://b.example/fl/submit/init", "https://a.example"),
+            "https://b.example"
+        );
+        assert_eq!(
+            init_answer_base("https://odd.example/other", "https://a.example/"),
+            "https://a.example"
+        );
+    }
+
+    #[test]
+    fn forgotten_upload_is_its_own_error() {
+        let e = anyhow::Error::new(UploadForgotten(
+            "chunk 4/13: HTTP 404 Unknown uploadId".into(),
+        ));
+        assert!(e.downcast_ref::<UploadForgotten>().is_some());
+        assert!(!is_upload_unconfirmed(&e));
+    }
 }

@@ -921,24 +921,44 @@ fn ngd1_frame(values: &[f32]) -> Result<Vec<u8>> {
     Ok(z.finish()?)
 }
 
-pub fn write_ngd1<W: Write>(out: &mut W, w_host: &[f32], base: &FlatSafetensors) -> Result<usize> {
+/// `params` are the server parameters as (flat offset, length). Frames start
+/// at every parameter, as in the Python writer, so a 1024-value scale block
+/// never spans two tensors.
+pub fn write_ngd1<W: Write>(
+    out: &mut W,
+    w_host: &[f32],
+    base: &FlatSafetensors,
+    params: &[(usize, usize)],
+) -> Result<usize> {
     const PIECE: usize = 4_000_000;
     let total = base.numel();
     if w_host.len() != total {
         bail!("model size {} != base {}", w_host.len(), total);
     }
+    let mut spans: Vec<(usize, usize)> =
+        params.iter().copied().filter(|&(_, len)| len > 0).collect();
+    spans.sort_unstable();
+    let tiled = spans
+        .iter()
+        .try_fold(0usize, |cur, &(off, len)| (off == cur).then_some(cur + len));
+    if tiled != Some(total) {
+        bail!("ngd1: parameter layout does not cover the {total} model values");
+    }
     let mut base_buf = vec![0f32; PIECE];
     let mut delta = vec![0f32; PIECE];
     let mut frames: Vec<Vec<u8>> = Vec::new();
-    let mut off = 0usize;
-    while off < total {
-        let n = PIECE.min(total - off);
-        base.read_f32(off, &mut base_buf[..n])?;
-        for i in 0..n {
-            delta[i] = w_host[off + i] - base_buf[i];
+    for &(start, len) in &spans {
+        let end = start + len;
+        let mut off = start;
+        while off < end {
+            let n = PIECE.min(end - off);
+            base.read_f32(off, &mut base_buf[..n])?;
+            for i in 0..n {
+                delta[i] = w_host[off + i] - base_buf[i];
+            }
+            frames.push(ngd1_frame(&delta[..n])?);
+            off += n;
         }
-        frames.push(ngd1_frame(&delta[..n])?);
-        off += n;
     }
     out.write_all(b"NGD2")?;
     out.write_all(&(total as u64).to_le_bytes())?;
@@ -1127,6 +1147,50 @@ pub fn write_delta_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Frames of an NGD2 container, decompressed.
+    fn ngd2_frames(buf: &[u8]) -> Vec<Vec<u8>> {
+        use std::io::Read;
+        assert_eq!(&buf[..4], b"NGD2");
+        let count = u32::from_le_bytes(buf[12..16].try_into().unwrap()) as usize;
+        let mut pos = 16;
+        let mut out = Vec::new();
+        for _ in 0..count {
+            let len = u32::from_le_bytes(buf[pos..pos + 4].try_into().unwrap()) as usize;
+            pos += 4;
+            let mut frame = Vec::new();
+            flate2::read::ZlibDecoder::new(&buf[pos..pos + len])
+                .read_to_end(&mut frame)
+                .unwrap();
+            out.push(frame);
+            pos += len;
+        }
+        out
+    }
+
+    #[test]
+    fn ngd1_frames_start_at_every_parameter() {
+        // A large tensor followed by a small norm gain with a much smaller step.
+        let (big, small) = (2000usize, 48usize);
+        let total = big + small;
+        let base = FlatSafetensors::from_bf16_le_bytes(vec![0u8; total * 2], total).unwrap();
+        let mut w = vec![1.0f32; big];
+        w.extend(std::iter::repeat_n(0.001f32, small));
+        let mut buf = Vec::new();
+        let n = write_ngd1(&mut buf, &w, &base, &[(big, small), (0, big)]).unwrap();
+        assert_eq!(n, 2);
+        let frames = ngd2_frames(&buf);
+        // Second frame: "NGD1", count, block, then the one fp16 scale.
+        let frame = &frames[1];
+        assert_eq!(
+            u64::from_le_bytes(frame[4..12].try_into().unwrap()),
+            small as u64
+        );
+        let scale = f16::from_le_bytes([frame[16], frame[17]]).to_f32();
+        assert!((scale - 0.001).abs() < 1e-5, "small tensor scale {scale}");
+        // A layout that misses values is refused, not written with shifted frames.
+        assert!(write_ngd1(&mut Vec::<u8>::new(), &w, &base, &[(0, big)]).is_err());
+    }
 
     #[test]
     fn spk3_pack_unpack_roundtrip() {

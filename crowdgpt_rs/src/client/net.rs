@@ -132,6 +132,25 @@ pub fn post_json_with_retry(
     budget_s: Option<f64>,
     quiet: &[u16],
 ) -> Result<HttpResponse> {
+    post_json_with_retry_at(
+        http, srv, url, payload, headers, timeout, retries, budget_s, quiet,
+    )
+    .map(|(r, _)| r)
+}
+
+/// Same as `post_json_with_retry`, but also returns the URL that gave the
+/// answer, which is not `url` when the POST failed over to another orchestrator.
+pub fn post_json_with_retry_at(
+    http: &HttpClient,
+    srv: &str,
+    url: &str,
+    payload: &Value,
+    headers: &[(String, String)],
+    timeout: u64,
+    retries: usize,
+    budget_s: Option<f64>,
+    quiet: &[u16],
+) -> Result<(HttpResponse, String)> {
     let urls = orchestrator_urls(Some(srv));
     let mut current = url.to_string();
     let mut real_attempts = 0usize;
@@ -162,7 +181,7 @@ pub fn post_json_with_retry(
                     let wait = wait_s
                         .unwrap_or_else(|| (5.0 * 2f64.powi(transient_waits as i32)).min(60.0));
                     if total_waited + wait > limit_s {
-                        return Ok(r);
+                        return Ok((r, current));
                     }
                     log_info(&format!("{} {current}; waiting {}s", r.status, wait as u64));
                     sleep_secs(wait.min(3600.0));
@@ -182,11 +201,11 @@ pub fn post_json_with_retry(
                         ));
                     }
                     if r.status != 408 && r.status != 425 {
-                        return Ok(r);
+                        return Ok((r, current));
                     }
                     last_err = format!("HTTP {}", r.status);
                 } else if (200..300).contains(&r.status) {
-                    return Ok(r);
+                    return Ok((r, current));
                 } else {
                     last_err = format!("HTTP {}", r.status);
                 }
