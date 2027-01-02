@@ -30,7 +30,7 @@
 <b>送信</b><div><i class="one" style="--a:47;--b:66">タスク 1</i><i class="other" style="--a:92;--b:100"></i></div>
 <b>ハートビート</b><div class="beat"></div>
 </div><figcaption>時間は右へ進みます。縮尺は正確ではありません。</figcaption></figure>
-<div class="table" tabindex="0" role="region" aria-label="表: レーン, 役割"><table><thead><tr><th scope="col">レーン</th><th scope="col">役割</th></tr></thead><tbody><tr><td>ダウンロード</td><td>タスクの文章と、新しいものが必要ならモデルを取得します。結果を送ったあとは、新しいモデルを前もって取得できます</td></tr><tr><td>学習</td><td>グラフィックボードを使います。使うのはこのレーンだけです</td></tr><tr><td>送信</td><td>結果を 1 つずつ 64 MB に分けて送り、接続が切れたらやり直します。1 つの部分にかけられるのは最大 15 分で、レート制限で待つ時間もそこに含まれます</td></tr><tr><td>ハートビート</td><td>15 秒ごとにタスクがまだ生きていることをサーバーに伝え、タスクが閉じられたかどうかを聞きます</td></tr></tbody></table></div>
+<div class="table" tabindex="0" role="region" aria-label="表: レーン, 役割"><table><thead><tr><th scope="col">レーン</th><th scope="col">役割</th></tr></thead><tbody><tr><td>ダウンロード</td><td>タスクの文章と、新しいものが必要ならモデルを取得します。結果を送ったあとは、新しいモデルを前もって取得できます</td></tr><tr><td>学習</td><td>グラフィックボードを使います。使うのはこのレーンだけです</td></tr><tr><td>送信</td><td>結果を 1 つずつ 64 MB に分けて送り、接続が切れたときや、サーバーが忙しくて受け取りを終えられないときはやり直します。1 つの部分にかけられるのは最大 15 分で、サーバーに頼まれて待つ時間もそこに含まれます</td></tr><tr><td>ハートビート</td><td>15 秒ごとにタスクがまだ生きていることをサーバーに伝え、タスクが閉じられたかどうかを聞きます</td></tr></tbody></table></div>
 <h2 id="the-path-of-a-task">タスクの流れ<a class="anchor" href="#the-path-of-a-task" aria-label="この節へのリンク">#</a></h2>
 <figure class="arch"><ol class="stack slim">
 <li><h4>求める</h4><p>ボードの名前、メモリー、精度、測った速さを送ります。相手を待ちます。一時的でない拒否を 3 回受けると、求めるのをやめます。</p></li>
