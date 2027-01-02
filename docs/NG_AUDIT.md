@@ -40,7 +40,18 @@ compute fingerprints, so nothing sends a root to check against.
 `/api/audit/chain` expose the append-only publications. A client can verify a
 published record with `crowdgpt.ng.protocol.verify_round_certificate` and a
 leaf with `verify_merkle_proof`; neither requires the server package. `/audit` is a small
-HTML page over those endpoints. `public_rounds.jsonl` is copied into the HF
+HTML page over those endpoints.
+
+Merkle roots are built over sorted leaves that are already SHA-256 hex digests; they
+are not hashed again. A layer with an odd count repeats its last node, a parent is
+SHA-256 of the two child digests as bytes, and an empty tree has root `sha256(b"")`.
+A proof is a list of `{"side": "left"|"right", "hash": ...}` steps, where `side`
+says where the sibling sits. `verify_merkle_proof` also accepts the key `position`,
+which older servers wrote. `tests/test_ng/test_merkle_vector.py` holds a shared test
+vector (leaves `sha256(b"a")`, `sha256(b"b")`, `sha256(b"c")`); the server tests check
+the same numbers.
+
+`public_rounds.jsonl` is copied into the HF
 upload folder as `rounds.jsonl`; `CROWDGPT_AUDIT_MIRROR` copies it to an
 independent path.
 
