@@ -375,6 +375,7 @@ of the round function. Cross-module names are written `module.name`.
   contributors to read before changing that code and for the maintainer to confirm. All are `proposed`.
 - Updated for the new paths: `SECURITY.md`, `DOCKER.md`, `docs/ARCHITECTURE.md`,
   `docs/ROCM_TUNING.md` and the NG and HiveMind documents.
+- `docs/review/` holds an audit of the documentation (every change and client module mapped to the docs that explain it, 151 numbered questions, 9 contradictions between docs and code) and `scripts/review_refs.py`, which verifies it; each question that has a decision record in `docs/for-agents/decision-records/` links it as a proposed answer; it changes no behaviour and answers no question itself (three of its contradictions were already fixed in the docs when #256 and 4.38 landed).
 
 ### Verification
 
