@@ -76,7 +76,7 @@ def main():
     pulls = [pr for page in json.loads(out) for pr in page["data"]["repository"]["pullRequests"]["nodes"]]
     for pr in pulls:
         number = pr["number"]
-        files = gh(f"repos/{repo}/pulls/{number}/files", "--paginate", "--jq", ".[].filename").split()
+        files = [line for line in gh(f"repos/{repo}/pulls/{number}/files", "--paginate", "--jq", ".[].filename").splitlines() if line]
         have = {label["name"] for label in pr["labels"]["nodes"]}
         missing = [label for label in labels_for(files, areas) if label not in have]
         if not missing:

@@ -351,6 +351,30 @@ class V2ReleaseTests(unittest.TestCase):
         self.assertTrue(ok2)
         self.assertEqual(len(calls), 1)
 
+    def test_concurrent_save_pass_and_check_passed_are_thread_safe(self):
+        import threading
+        exe = Path(self._tmp.name) / "v2.bin"
+        exe.write_bytes(b"concurrent-v2-binary")
+        sha = v2_release._sha256(exe)
+        errors = []
+
+        def worker(dev):
+            try:
+                for _ in range(10):
+                    v2_release._save_pass(sha, dev)
+                    self.assertTrue(v2_release.check_passed(dev, exe))
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(d,)) for d in ("cuda", "vulkan", "rocm", "metal")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(5.0)
+        self.assertEqual(errors, [])
+        saved = v2_release._saved_checks().get(sha, {})
+        self.assertEqual(saved, {"cuda": "ok", "vulkan": "ok", "rocm": "ok", "metal": "ok"})
+
     def test_engine_env_injects_venv_cuda_and_cudnn_paths(self):
         site = Path(self._tmp.name) / "site-packages"
         sub = "bin" if os.name == "nt" else "lib"

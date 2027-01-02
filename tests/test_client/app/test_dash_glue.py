@@ -402,6 +402,14 @@ class GpuLiveTests(unittest.TestCase):
              mock.patch.object(client.dash_glue.shutil, "which", return_value=None):
             self.assertIsNone(client.dash_glue._gpu_live_reading("cpu", 0))
 
+    def test_burn_vulkan_on_amd_without_nvidia_smi_uses_rocm_live_path(self):
+        with mock.patch.object(client.client_headers, "_LAST_AUTOCAST", None), self._rocm_torch(), \
+             mock.patch.object(client.dash_glue.shutil, "which", return_value=None):
+            self.assertEqual(
+                client.dash_glue._gpu_live_reading("burn-vulkan", 0),
+                {"precision": "fp32", "used_gb": 2.0, "total_gb": 20.0},
+            )
+
     def test_publish_backends_resolves_auto_even_when_autostart_is_running(self):
         live_thread = types.SimpleNamespace(is_alive=lambda: True)
         data = {"available": {"cpu": True, "rocm": True}, "preferred": "rocm", "gpus": []}

@@ -44,6 +44,27 @@ def test_labels_for():
     assert label_areas.labels_for([], areas) == []
 
 
+def test_main_preserves_spaces_in_changed_file_paths(monkeypatch):
+    calls = []
+
+    def fake_gh(*args):
+        calls.append(args)
+        if args[0] == "graphql":
+            return '[{"data":{"repository":{"pullRequests":{"nodes":[{"number":42,"labels":{"nodes":[]}}]}}}}]'
+        if args[0] == "repos/o/r/pulls/42/files":
+            return "docs/my guide.md\nscripts/run helper.py\n"
+        return ""
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("DRY_RUN", "0")
+    monkeypatch.setattr(label_areas, "gh", fake_gh)
+    monkeypatch.setattr(label_areas, "read_areas", lambda _t: {"docs": ["docs/**/*.md"], "ci": ["scripts/**/*.py"]})
+    label_areas.main()
+    label_posts = [c for c in calls if c[0] == "repos/o/r/issues/42/labels"]
+    assert len(label_posts) == 1
+    assert "labels[]=docs" in label_posts[0] and "labels[]=ci" in label_posts[0]
+
+
 def test_it_starts_with_a_workflow_that_exists():
     yaml = pytest.importorskip("yaml")
     folder = SCRIPT.parents[1] / "workflows"
