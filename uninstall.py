@@ -58,8 +58,12 @@ def home() -> Path:
 
 
 def app_dir() -> Path:
-    """Where installer.py put the tree. CROWDGPT_HOME overrides, for custom --dir installs."""
-    override = os.environ.get("CROWDGPT_HOME")
+    """Where installer.py put the tree. CROWDGPT_CLIENT_HOME overrides it.
+
+    Not CROWDGPT_HOME: that is the server's state directory, and an operator who exports
+    it for a coordinator must not have the client uninstaller delete it.
+    """
+    override = os.environ.get("CROWDGPT_CLIENT_HOME")
     if override:
         return Path(override).expanduser().resolve()
     if IS_WIN:
@@ -191,7 +195,7 @@ def _hf_cache() -> Path:
 def looks_like_install(p: Path) -> bool:
     """Never `rm -rf` a directory we did not create.
 
-    The app dir is user-writable, and one wrong CROWDGPT_HOME (or a `~` typo) is enough
+    The app dir is user-writable, and one wrong CROWDGPT_CLIENT_HOME (or a `~` typo) is enough
     to delete a home directory. client.py is the file the installer verifies last, so its
     presence plus the absence of the marker meaning "this is a home dir" is the check.
     venv/ counts too: the installer builds it before it copies the sources, so a run
@@ -381,7 +385,7 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
                     log(f"  would remove {p}")
                 else:
                     _rm(p, set(), log)
-        # A directory that exists but is not an install is a bad CROWDGPT_HOME, not a
+        # A directory that exists but is not an install is a bad CROWDGPT_CLIENT_HOME, not a
         # no-op: say so instead of pretending the removal worked.
         if IS_WIN:
             _remove_windows_path_entry(app / "bin", log, dry_run)
