@@ -100,7 +100,6 @@
 .chat-dock{align-self:center;width:88px;height:65px;display:grid;place-items:center}
 .chat-dock>*{grid-area:1/1}
 .chat-dock .chat-mark{width:76px;height:56px}
-.docked:not(.no-waves):not(.is-working) .chat-dock .chat-mark{opacity:0}
 /* nothing moves and nothing is drawn while the model writes */
 .is-working #chat-waves{display:none}
 .is-working *{animation:none!important;transition:none!important}

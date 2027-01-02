@@ -6,7 +6,7 @@ const VS = `#version 300 es
 in vec2 a;void main(){gl_Position=vec4(a,0.,1.);}`
 const FS = `#version 300 es
 precision highp float;
-uniform vec2 R;uniform float D,T,sep,melt,fill,wob,ang,night,calm;uniform vec3 core;uniform vec4 P[${N}];uniform vec4 col;uniform vec3 cB,cY,cG;
+uniform vec2 R;uniform float D,T,sep,melt,fill,wob,ang,night,calm,fade;uniform vec3 core;uniform vec4 P[${N}];uniform vec4 col;uniform vec3 cB,cY,cG;
 out vec4 o;
 float hr(vec2 p){p=abs(p);return max(p.y/28.,(28.*p.x+16.*p.y)/728.);}
 vec4 grid(vec2 p){p=p.yx;vec2 r=vec2(1.,1.7320508),h=r*.5,a=mod(p,r)-h,b=mod(p-h,r)-h;vec2 g=dot(a,a)<dot(b,b)?a:b;return vec4(g.yx,(p-g).yx);}
@@ -50,9 +50,9 @@ void main(){
     float have=mix(.13,1.,smoothstep(when-.03,when+.03,fill*1.07-.03));
     over(c,q.rgb/max(q.a,.001),q.a*cov*have);
   }
-  o=c;
+  o=c*fade;
 }`
-const UNIFORMS = ['R', 'D', 'T', 'sep', 'melt', 'fill', 'wob', 'ang', 'night', 'calm', 'core', 'P', 'col', 'cB', 'cY', 'cG']
+const UNIFORMS = ['R', 'D', 'T', 'sep', 'melt', 'fill', 'wob', 'ang', 'night', 'calm', 'fade', 'core', 'P', 'col', 'cB', 'cY', 'cG']
 const LIGHT = [[0, 160, 220], [255, 214, 0], [0, 134, 0]], DARK = [[47, 169, 224], [242, 204, 12], [46, 158, 74]]
 const TURN = 2 * Math.PI
 
@@ -78,11 +78,11 @@ function program(gl) {
    quiet() returns the element whose text the waves should stay faint behind. */
 function create({ stage, canvas, hero, dock, quiet, temperature }) {
   const still = matchMedia('(prefers-reduced-motion:reduce)'), dark = matchMedia('(prefers-color-scheme:dark)')
-  const S = { x: 0, y: 0, z: 1, vx: 0, vy: 0, vz: 0, sep: 0, melt: 0, wob: 0, ang: 0, fill: 1, calm: 0 }
+  const S = { x: 0, y: 0, z: 1, vx: 0, vy: 0, vz: 0, sep: 0, melt: 0, wob: 0, ang: 0, fill: 1, calm: 0, fade: 1 }
   const want = { sep: 0, melt: 0, wob: 0, spin: 0, fill: 1, docked: false, calm: false, off: false }
   const zone = [0, 0, 0, 0]
   let gl = null, U = null, pulses = [], running = false, visible = true, last = 0, drawn = 0, clock = 0, nextIdle = 1.2, side = 1, zoned = false
-  let mouse = null, settle = false
+  let mouse = null, settle = false, lastHero = null
 
   const fail = (why) => { console.warn('Chat waves are off:', why); gl = null; canvas.hidden = true; stage.classList.add('no-waves') }
   try {
@@ -95,9 +95,14 @@ function create({ stage, canvas, hero, dock, quiet, temperature }) {
   const isDark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : dark.matches
   const held = () => still.matches || want.calm
   function target(box) {
-    const r = (want.docked ? dock : hero).getBoundingClientRect()
-    const z = want.docked ? Math.min(r.width / 88, r.height / 65) : r.width / 76
-    return { x: r.left - box.left + r.width / 2, y: r.top - box.top + r.height / 2, z }
+    const r = hero.getBoundingClientRect()
+    if (!want.docked && r.width > 0 && r.height > 0) {
+      lastHero = { x: r.left - box.left + r.width / 2, y: r.top - box.top + r.height / 2, z: r.width / 76 }
+      return lastHero
+    }
+    if (lastHero) return lastHero
+    const d = dock.getBoundingClientRect()
+    return { x: d.left - box.left + d.width / 2, y: d.top - box.top + d.height / 2, z: Math.min(d.width / 88, d.height / 65) }
   }
   function spring(k, to, dt, stiff, damp) { const v = 'v' + k; S[v] += ((to - S[k]) * stiff - S[v] * damp) * dt; S[k] += S[v] * dt }
   function kick() { if (gl && visible && !want.off && !running && !document.hidden) { running = true; last = 0; requestAnimationFrame(frame) } }
@@ -114,13 +119,13 @@ function create({ stage, canvas, hero, dock, quiet, temperature }) {
 
   function frame(now) {
     if (!gl || !visible || want.off || document.hidden) { running = false; return }
-    const active = want.melt || want.sep || want.spin || want.fill < 1 || pulses.length || mouse || S.melt > .01 || Math.abs(S.vx) + Math.abs(S.vy) > 1
+    const active = want.melt || want.sep || want.spin || want.fill < 1 || pulses.length || mouse || S.melt > .01 || Math.abs(S.vx) + Math.abs(S.vy) > 1 || Math.abs(S.fade - (want.docked ? 0 : 1)) > .002
     if (!held() && now - drawn < (active ? 0 : 48)) { requestAnimationFrame(frame); return }
     const dt = last ? Math.min(.05, (now - last) / 1000) : .016
     last = now; drawn = now; clock += dt
     const box = stage.getBoundingClientRect(), t = target(box)
-    if (settle) { Object.assign(S, t, { vx: 0, vy: 0, vz: 0, sep: 0, melt: 0, wob: 0, ang: 0, fill: 1, calm: want.docked ? 1 : 0 }); settle = false }   // nothing was drawn for a while, so start from where the symbol belongs
-    if (held()) Object.assign(S, t, { sep: 0, melt: 0, wob: 0, ang: 0, fill: want.fill, calm: want.docked ? 1 : 0 })
+    if (settle) { Object.assign(S, t, { vx: 0, vy: 0, vz: 0, sep: 0, melt: 0, wob: 0, ang: 0, fill: 1, calm: want.docked ? 1 : 0, fade: want.docked ? 0 : 1 }); settle = false }   // nothing was drawn for a while, so start from where the symbol belongs
+    if (held()) Object.assign(S, t, { sep: 0, melt: 0, wob: 0, ang: 0, fill: want.fill, calm: want.docked ? 1 : 0, fade: want.docked ? 0 : 1 })
     else {
       for (let i = 0; i < 4; i++) { spring('x', t.x, dt / 4, 84, 15.5); spring('y', t.y, dt / 4, 30, 10.5); spring('z', t.z, dt / 4, 58, 14) }
       const e = 1 - Math.exp(-dt * 6)
@@ -132,6 +137,9 @@ function create({ stage, canvas, hero, dock, quiet, temperature }) {
       if (want.fill === 1 && S.fill > .995) S.fill = 1
       S.wob += (want.wob + temperature() * .16 - S.wob) * e
       S.calm += ((want.docked ? 1 : 0) - S.calm) * e
+      const fadeTo = want.docked ? 0 : 1
+      S.fade += (fadeTo - S.fade) * (1 - Math.exp(-dt * 5))
+      if (Math.abs(S.fade - fadeTo) < .002) S.fade = fadeTo
       if (want.spin) S.ang += dt * want.spin
       else S.ang += (Math.round(S.ang / TURN) * TURN - S.ang) * (1 - Math.exp(-dt * 5))
       if (!want.docked && want.fill === 1 && clock > nextIdle) { burst(.42, 230); nextIdle = clock + 3.6 }
@@ -147,7 +155,7 @@ function create({ stage, canvas, hero, dock, quiet, temperature }) {
     gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
     const night = isDark(), colours = night ? DARK : LIGHT
     gl.uniform2f(U.R, W / D, H / D); gl.uniform1f(U.D, D); gl.uniform1f(U.T, clock); gl.uniform1f(U.night, night ? 1 : 0)
-    for (const k of ['sep', 'melt', 'fill', 'wob', 'ang', 'calm']) gl.uniform1f(U[k], S[k])
+    for (const k of ['sep', 'melt', 'fill', 'wob', 'ang', 'calm', 'fade']) gl.uniform1f(U[k], S[k])
     gl.uniform3f(U.core, S.x, S.y, Math.max(.05, S.z))
     ;['cB', 'cY', 'cG'].forEach((k, i) => gl.uniform3f(U[k], ...colours[i].map(v => v / 255)))
     const q = quiet(), to = [q.left - box.left, q.top - box.top, q.right - box.left, q.bottom - box.top]
