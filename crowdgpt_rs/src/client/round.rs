@@ -963,7 +963,12 @@ fn write_delta(
             use std::io::Write;
             let mut f = std::fs::File::create(tmp_path)?;
             f.write_all(header_bytes)?;
-            write_ngd1(&mut f, engine.w_host(), model_base)?;
+            let params: Vec<(usize, usize)> = engine
+                .params()
+                .iter()
+                .map(|(p, _)| (p.off, p.len))
+                .collect();
+            write_ngd1(&mut f, engine.w_host(), model_base, &params)?;
             f.flush()?;
             Ok(std::fs::metadata(tmp_path)?.len())
         }
