@@ -10,7 +10,7 @@ from support.stub_client import client
 
 
 class UiWatchdogUploadDrain(unittest.TestCase):
-    def test_bridge_loss_restart_waits_for_inflight_upload(self):
+    def _bridge_loss(self, thread):
         order = []
         join_calls = []
         done = threading.Event()
@@ -35,11 +35,12 @@ class UiWatchdogUploadDrain(unittest.TestCase):
             auth_token="tok",
             username="alice",
             stop_event=threading.Event(),
-            thread=None,
+            thread=thread,
             emit=lambda *a, **k: None,
             get_backends=lambda: None,
         )
         api._ui_ready.set()
+        restore = []
 
         def fake_sleep(seconds):
             if seconds == 2.0:
@@ -51,6 +52,7 @@ class UiWatchdogUploadDrain(unittest.TestCase):
 
         def fake_restart(*, resume_training=False):
             order.append(("restart", resume_training))
+            restore.append(os.environ.get("CROWDGPT_RESTORE_SESSION"))
             done.set()
             raise SystemExit()
 
@@ -82,8 +84,39 @@ class UiWatchdogUploadDrain(unittest.TestCase):
                     th.join(5.0)
 
         self.assertEqual(len(started), 1)
+        self.assertEqual(restore, ["1"])
+        return api, join_calls, order
+
+    def test_bridge_loss_restart_waits_for_inflight_upload(self):
+        training = types.SimpleNamespace(is_alive=lambda: True)
+        api, join_calls, order = self._bridge_loss(training)
         self.assertEqual(join_calls, [(api.stop_event, True, None)])
         self.assertEqual(order, ["load_html", "sleep_2", "join_upload", ("restart", True)])
+
+    def test_bridge_loss_restart_of_an_idle_window_does_not_start_training(self):
+        api, join_calls, order = self._bridge_loss(None)
+        self.assertEqual(join_calls, [(api.stop_event, False, None)])
+        self.assertEqual(order, ["load_html", "sleep_2", "join_upload", ("restart", False)])
+
+    def test_restored_session_signs_in_without_starting(self):
+        import json, tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            token_file = Path(tmp) / "auth_token.json"
+            token_file.write_text(json.dumps({"token": "tok", "username": "alice", "server": "http://x"}))
+            with mock.patch.object(client.storage, "AUTH_TOKEN_FILE", token_file), \
+                 mock.patch.dict(os.environ, {"CROWDGPT_RESTORE_SESSION": "1"}):
+                api = client.jsapi.Api()
+                self.assertNotIn("CROWDGPT_RESTORE_SESSION", os.environ)
+            self.assertTrue(token_file.exists())             # not remembered, but kept for this restart
+            events = []
+            api.emit = lambda ev, data=None: events.append(ev)
+            api.get_update_policy = lambda: None
+            api.start = mock.Mock()
+            api._mark_ui_ready()
+        self.assertEqual((api.auth_token, api.username), ("tok", "alice"))
+        self.assertIn("login_success", events)
+        api.start.assert_not_called()
 
     def test_bridge_loss_skips_restart_while_seneca_lab_is_busy(self):
         reloads = [0]

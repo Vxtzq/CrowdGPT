@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import types
@@ -219,6 +220,19 @@ class LayoutTest(unittest.TestCase):
         self.assertIn("crowdgpt-uninstall.cmd", [p.name for p in paths])
         self.assertEqual(len(paths), 4)
         self.assertTrue(all(p.suffix in (".lnk", ".cmd") for p in paths))
+
+    def test_server_state_dir_variable_is_ignored(self):
+        # CROWDGPT_HOME is the coordinator's state directory, never the client install.
+        with mock.patch.object(uninstall, "IS_WIN", False), \
+             mock.patch.object(uninstall, "IS_MAC", False), \
+             mock.patch.dict("os.environ", {"CROWDGPT_HOME": "/srv/crowdgpt-server"}):
+            os.environ.pop("CROWDGPT_CLIENT_HOME", None)
+            self.assertEqual(uninstall.app_dir(),
+                             uninstall.home() / ".local" / "share" / "crowdgpt")
+
+    def test_client_home_variable_overrides(self):
+        with mock.patch.dict("os.environ", {"CROWDGPT_CLIENT_HOME": "/tmp/cg-client"}):
+            self.assertEqual(uninstall.app_dir(), Path("/tmp/cg-client").resolve())
 
     def test_hf_cache_follows_hf_home(self):
         with mock.patch.dict("os.environ", {"HF_HOME": "/tmp/hf"}):

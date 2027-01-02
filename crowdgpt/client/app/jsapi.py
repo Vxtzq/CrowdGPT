@@ -19,10 +19,12 @@ class Api(api_devices.DeviceSettings, api_account.AccountActions, api_training.T
         # while training. A normal start without "Remember me" forgets the token and shows the login screen.
         self._saved = None
         self._resume = os.environ.pop("CROWDGPT_RESUME_TRAINING", "") == "1"
+        # The UI watchdog restarted an idle, signed-in window: sign in again, start nothing.
+        self._restore = os.environ.pop("CROWDGPT_RESTORE_SESSION", "") == "1"
         try:
             if storage.AUTH_TOKEN_FILE.exists():
                 j = json.loads(storage.AUTH_TOKEN_FILE.read_text())
-                if j.get("token") and (j.get("remember") or self._resume):
+                if j.get("token") and (j.get("remember") or self._resume or self._restore):
                     self._saved = {"token": j["token"], "username": j.get("username"), "server": j.get("server"), "remember": bool(j.get("remember"))}
                 else:
                     storage.AUTH_TOKEN_FILE.unlink(missing_ok=True)
@@ -96,7 +98,7 @@ class Api(api_devices.DeviceSettings, api_account.AccountActions, api_training.T
                 self.auth_token = saved["token"]; self.username = saved.get("username")
                 if saved.get("server"): self.server_url = saved["server"]
                 self.emit('login_success', {'username': self.username or 'restored', 'autologin': True})
-            elif resume:                                            # update-resume of an anonymous session
+            elif resume or getattr(self, "_restore", False):        # update-resume (or watchdog restart) of an anonymous session
                 self.auth_token = None; self.username = "anonymous"
                 self.emit('login_success', {'username': 'anonymous', 'autologin': True})
             else:

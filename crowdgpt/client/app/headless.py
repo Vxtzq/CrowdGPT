@@ -157,6 +157,11 @@ def _run_headless(args, emit, dashboard=None, control=None):
             anon=(args.anon or auth_token is None), max_rounds=args.rounds,
             vram_gb=args.vram_gb, stop_event=stop_event, stop_after_event=sac, emit=emit,
         )
+        # One engine process runs every task, so no update check ran in between, and a refused version
+        # (HTTP 426) ends it here too. Not after a reached --rounds cap, where a restart would train again.
+        if (rc != 2 and not args.no_update and not (stop_event.is_set() or sac.is_set())
+                and not (args.rounds and args.rounds > 0 and rc == 0)):
+            update_policy._on_update_required(emit, lambda: stop_event.is_set() or sac.is_set())
         return 2 if rc == 2 else (0 if rc == 0 else 6)
 
     if not args.no_tokenizer: tokenizer._load_tokenizer_worker()

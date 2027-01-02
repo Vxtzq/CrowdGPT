@@ -930,6 +930,14 @@ def _install_package_locked(base, fetched, release, backup):
     # them: an interrupted run leaves no manifest of this version, and the next start repeats the
     # whole check. Each file is flushed to disk before it takes its name, so a power cut cannot
     # leave an empty module under a manifest that says the package is complete.
+    # The files of the previous release, as its kept manifests pin them: a file on disk that is none of
+    # them is someone's work.
+    kept, roots = {}, set(remote_roots)
+    for name in _LOCAL_MANIFESTS:
+        m = _signed_manifest(base, name, version=None)
+        if m is None: continue
+        roots.update(m["roots"])
+        for f, h in m["files"].items(): kept.setdefault(f, set()).add(h)
     _package_progress("writing", count=len(fetched))
     try:
         for name in fetched:
@@ -937,18 +945,15 @@ def _install_package_locked(base, fetched, release, backup):
             tmp = base / (name + ".new")
             with open(tmp, "wb") as f:
                 f.write(fetched[name]); f.flush(); os.fsync(f.fileno())
-            if backup and (base / name).is_file(): _backup(base / name, base / (name + ".bak"))
+            # A repair keeps every replaced file. An update (the "Update now" of a dev build) keeps the
+            # edited ones, those the kept manifest of the previous release or checkout does not pin.
+            if (base / name).is_file() and (backup or (kept and _file_hash(base / name) not in kept.get(name, ()))):
+                _backup(base / name, base / (name + ".bak"))
             os.replace(tmp, base / name)
     except OSError as e:
         raise RuntimeError(f"could not write {name}: {e}") from e
     # A file of the previous release that this one no longer lists is removed, if it is still that
     # release's: anything else is someone's work and stays (a repair keeps it as <name>.bak).
-    kept, roots = {}, set(remote_roots)
-    for name in _LOCAL_MANIFESTS:
-        m = _signed_manifest(base, name, version=None)
-        if m is None: continue
-        roots.update(m["roots"])
-        for f, h in m["files"].items(): kept.setdefault(f, set()).add(h)
     for name in sorted((_signed_files_on_disk(base, roots) | set(kept)) - set(extra)):
         try:
             if _file_hash(base / name) in kept.get(name, ()): (base / name).unlink()

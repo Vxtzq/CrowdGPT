@@ -117,6 +117,54 @@ class Refused426(unittest.TestCase):
         self.assertIn("426", client.tui._HEADLESS_EXIT_MESSAGES[7])
 
 
+class RustEngineSessionEnd(unittest.TestCase):
+    """A burn/rs/v2 engine runs every task in one process: the update check runs when it ends."""
+
+    def _headless(self, rc=6, no_update=False, rounds=0, stopped=False):
+        calls = []
+        args = argparse.Namespace(password=None, token="t", anon=False, user=None, backend="v2-cuda", vram_gb=0.0,
+                                  no_tokenizer=True, dry_run=False, rounds=rounds, no_update=no_update,
+                                  server="http://x", debug=False)
+        control = types.SimpleNamespace(halt_event=threading.Event(), stop_after_current_event=threading.Event())
+        if stopped: control.halt_event.set()
+        with mock.patch.object(client.backend_setup, "_do_backend_setup", lambda *a: None), \
+             mock.patch.object(client.headless, "_install_stop_signal_handlers", lambda *a: None), \
+             mock.patch.object(client.headless.burn_backend, "run_session", lambda *a, **k: rc), \
+             mock.patch.object(client.update_policy, "_on_update_required", lambda emit, stop: calls.append(stop())):
+            out = client.headless._run_headless(args, lambda *a: None, control=control)
+        return out, calls
+
+    def test_headless_checks_for_an_update_when_the_engine_ends(self):
+        self.assertEqual(self._headless(rc=6), (6, [False]))
+
+    def test_headless_skips_the_check_when_stopped_off_or_at_the_round_cap(self):
+        self.assertEqual(self._headless(rc=0, stopped=True), (0, []))
+        self.assertEqual(self._headless(rc=6, no_update=True), (6, []))
+        self.assertEqual(self._headless(rc=0, rounds=3), (0, []))
+        self.assertEqual(self._headless(rc=2), (2, []))
+
+    def _window(self, rc=6, max_rounds=0, stopped=False):
+        events = []
+        api = client.jsapi.Api.__new__(client.jsapi.Api)
+        api.selected_backend = "v2-cuda"; api.server_url = "http://x"; api.auth_token = "t"; api.username = "u"
+        api.max_rounds = max_rounds; api.vram_gb = 0.0; api.no_update = False
+        api.stop_event = threading.Event(); api.stop_after_current_event = threading.Event()
+        if stopped: api.stop_event.set()
+        api.emit = lambda ev, data=None: events.append((ev, data))
+        api._check_updates_between_rounds = lambda: events.append(("check", None))
+        with mock.patch.object(client.api_training.burn_backend, "run_session", lambda *a, **k: rc), \
+             mock.patch.object(client.api_training.burn_backend, "engine_name", lambda b: "v2"):
+            api._run_burn_session()
+        return [ev for ev, _ in events if ev in ("check", "status")]
+
+    def test_window_checks_before_going_idle(self):
+        self.assertEqual(self._window(rc=6), ["status", "check", "status"])
+
+    def test_window_skips_the_check_when_stopped_or_at_the_round_cap(self):
+        self.assertNotIn("check", self._window(rc=0, stopped=True))
+        self.assertNotIn("check", self._window(rc=0, max_rounds=3))
+
+
 class EarlyExitUploadDrain(unittest.TestCase):
     """Headless early exits inside the round loop must still drain an in-flight upload."""
 

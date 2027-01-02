@@ -38,6 +38,24 @@ class CliLogin(unittest.TestCase):
     def _success(self):
         return [d for ev, d in self.api.emit.items if ev == "login_success"]
 
+    def test_update_resume_restores_and_starts_without_autostart(self):
+        self.api._resume = True
+        saved = {"token": "tok-saved", "username": "alice", "server": SERVER}
+        self.assertTrue(self._login(saved=saved))
+        self.assertEqual((self.api.auth_token, self.api.username), ("tok-saved", "alice"))
+        self.api.start.assert_called_once()
+
+    def test_update_resume_of_an_anonymous_session_starts_it_again(self):
+        self.api._resume = True
+        self.assertTrue(self._login())
+        self.assertEqual((self.api.auth_token, self.api.username), (None, "anonymous"))
+        self.assertEqual(self._success()[0]["username"], "anonymous")
+        self.api.start.assert_called_once()
+
+    def test_no_resume_and_nothing_given_shows_the_login_screen(self):
+        self.assertFalse(self._login())
+        self.api.start.assert_not_called()
+
     def test_anon(self):
         self.assertTrue(self._login(anon=True, token="t", user="u", password="p"))
         self.assertIsNone(self.api.auth_token)
@@ -251,6 +269,32 @@ class ManagedUpdates(unittest.TestCase):
         with mock.patch.object(client.update_policy, "_check_updates_between_rounds") as between:
             window["api"]._check_updates_between_rounds()
         between.assert_not_called()
+
+    def test_desktop_window_honours_backend_vram_and_rounds(self):
+        window = {}
+
+        def create(title, html, kwargs):
+            window.update(api=kwargs["js_api"])
+            return mock.MagicMock()
+
+        template = (REPO / "client.html").read_text(encoding="utf-8")
+        self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
+        with mock.patch("sys.argv", ["client.py", "--no-update", "--backend", "cuda",
+                                     "--vram-gb", "6", "--rounds", "3"]):
+            args = client.arguments.parse_args()
+        with mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
+             mock.patch.multiple(client.device_state, _GUI_MODE=False), \
+             mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
+             mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
+             mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT), \
+             mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT), \
+             mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
+             mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
+             mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
+             mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+            self.assertEqual(client.gui.run_gui(args), 0)
+        api = window["api"]
+        self.assertEqual((api.selected_backend, api.vram_gb, api.max_rounds), ("cuda", 6.0, 3))
 
 
 if __name__ == "__main__":
