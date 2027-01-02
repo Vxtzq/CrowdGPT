@@ -62,6 +62,13 @@ class DegradeLadderCallbackErrorTests(unittest.TestCase):
                 ladder.step_down(lambda k, m: logs.append((k, m)))
         self.assertFalse(any("OOM placement recovery failed" in m for _, m in logs))
 
+    def test_rocm_respects_planned_loss_chunk_hint_and_falls_back_when_unset(self):
+        planned = types.SimpleNamespace(backend_name="ROCM", loss_chunk_hint=512)
+        self.assertEqual(stub_client.degrade_ladder.DegradeLadder(planned).loss_chunk, 512)
+
+        unset = types.SimpleNamespace(backend_name="ROCM")
+        self.assertEqual(stub_client.degrade_ladder.DegradeLadder(unset).loss_chunk, 128)
+
 
 class PreDownloadAutocastGateTests(unittest.TestCase):
     def test_incompatible_bf16_cohort_releases_task_before_downloading_weights(self):
@@ -102,6 +109,91 @@ class PreDownloadAutocastGateTests(unittest.TestCase):
         dl_inline.assert_not_called()
         release.assert_called_once()
         self.assertEqual(release.call_args.args[2], "task-bf16-1")
+
+    def test_inline_fallback_clears_hb_tid_on_round_mismatch(self):
+        md_hf = {
+            "taskId": "task-hf-1",
+            "globalStep": 10,
+            "currentRound": 1,
+            "modelConfig": {"maxSeqLen": 2048},
+            "weights": {"source": "huggingface", "repo": "r/m", "revision": "rev1"},
+            "crossCheck": {"enabled": False},
+        }
+        md_fallback = {**md_hf, "taskId": "task-inline-2", "currentRound": 2}
+        fake_hb = mock.Mock(tid=None)
+        fake_hb.should_stop.return_value = False
+        fake_hb.close.return_value = None
+
+        with mock.patch.object(stub_client.config, "USE_HF_WEIGHTS", True), \
+             mock.patch.object(stub_client.round_wait, "wait_for_round", return_value={"current_round": 1}), \
+             mock.patch.object(stub_client.heartbeat, "HeartbeatManager", return_value=fake_hb), \
+             mock.patch.object(stub_client.task_fetch, "fetch_task_metadata", return_value=md_hf), \
+             mock.patch.object(stub_client.device_state, "train_backend", "CPU"), \
+             mock.patch.object(stub_client.round_autocast, "resolve", return_value=(False, None, True)), \
+             mock.patch.object(stub_client.weights, "fetch_weights_from_hf", side_effect=RuntimeError("hf down")), \
+             mock.patch.object(stub_client.task_fetch, "fetch_task", return_value=(md_fallback, b"")), \
+             mock.patch.object(stub_client.transport, "_release_task_on_coordinator", return_value=True) as release, \
+             mock.patch.object(stub_client.hf_cache, "prune_hf_cache"):
+            stub_client.rounds.run_single_round_wrapper(
+                "https://coord.example", "tok", threading.Event(), lambda *a: None
+            )
+
+        self.assertIsNone(fake_hb.tid)
+        release.assert_called_once()
+        self.assertEqual(release.call_args.args[2], "task-inline-2")
+
+    def test_inline_fallback_logs_canary_and_enforces_fla_guard_before_decode(self):
+        md_hf = {
+            "taskId": "task-hf-1",
+            "globalStep": 10,
+            "currentRound": 1,
+            "modelConfig": {"maxSeqLen": 2048},
+            "weights": {"source": "huggingface", "repo": "r/m", "revision": "rev1"},
+            "crossCheck": {"enabled": False},
+        }
+        md_fallback = {
+            "taskId": "task-v17-fla",
+            "globalStep": 10,
+            "currentRound": 1,
+            "modelVersion": "v1.7",
+            "modelConfig": {"architecture": "CrowdV17", "maxSeqLen": 4096},
+            "canary": {"trackId": "trk-1", "routeReason": "opt-in"},
+            "crossCheck": {
+                "enabled": True,
+                "targetSeed": 1,
+                "targetLocalSteps": 4,
+                "targetBatchSize": 1,
+                "targetAccumSteps": 1,
+                "targetAutocast": "bf16",
+                "targetOptimizer": "adamw_fp32",
+                "targetDeltaNetKernel": "fla",
+            },
+        }
+        fake_hb = mock.Mock(tid=None)
+        fake_hb.should_stop.return_value = False
+        fake_hb.close.return_value = None
+        logs = []
+
+        with mock.patch.object(stub_client.config, "USE_HF_WEIGHTS", True), \
+             mock.patch.object(stub_client.crowd_v17, "_FLA_DELTANET_FAILED", True), \
+             mock.patch.object(stub_client.round_wait, "wait_for_round", return_value={"current_round": 1}), \
+             mock.patch.object(stub_client.heartbeat, "HeartbeatManager", return_value=fake_hb), \
+             mock.patch.object(stub_client.task_fetch, "fetch_task_metadata", return_value=md_hf), \
+             mock.patch.object(stub_client.device_state, "train_backend", "CPU"), \
+             mock.patch.object(stub_client.round_autocast, "resolve", return_value=(False, None, True)), \
+             mock.patch.object(stub_client.weights, "fetch_weights_from_hf", side_effect=RuntimeError("hf down")), \
+             mock.patch.object(stub_client.task_fetch, "fetch_task", return_value=(md_fallback, b"")), \
+             mock.patch.object(stub_client.dense_delta, "_bf16_from_bytes", side_effect=AssertionError("must not decode")), \
+             mock.patch.object(stub_client.transport, "_release_task_on_coordinator", return_value=True) as release, \
+             mock.patch.object(stub_client.hf_cache, "prune_hf_cache"):
+            with self.assertRaises(stub_client.errors.CohortKernelAbort):
+                stub_client.rounds.run_single_round_wrapper(
+                    "https://coord.example", "tok", threading.Event(), lambda k, d: logs.append((k, d))
+                )
+
+        self.assertTrue(any(k == "log" and "[CANARY] track=trk-1" in str(d) for k, d in logs))
+        release.assert_called_once()
+        self.assertEqual(release.call_args.args[2], "task-v17-fla")
 
     def test_mid_cohort_oom_placement_change_after_opt_step_aborts_cohort(self):
         md = {

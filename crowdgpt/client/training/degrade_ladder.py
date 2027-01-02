@@ -12,8 +12,11 @@ class DegradeLadder:
     def __init__(self, model, on_step_down=None, *, allow_cpu_fallback=True):
         self.allow_cpu_fallback = allow_cpu_fallback
         self.model = model; self.stage = 0
-        base_chunk = getattr(model, 'loss_chunk_hint', config.LOSS_CHUNK)
-        self.loss_chunk = min(base_chunk, 128) if model.backend_name == "ROCM" else base_chunk
+        hint = getattr(model, 'loss_chunk_hint', None)
+        if hint is not None:
+            self.loss_chunk = int(hint)
+        else:
+            self.loss_chunk = min(config.LOSS_CHUNK, 128) if model.backend_name == "ROCM" else config.LOSS_CHUNK
         self.on_step_down = on_step_down
     def step_down(self, emit) -> bool:
         m = self.model

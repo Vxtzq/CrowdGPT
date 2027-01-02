@@ -297,7 +297,11 @@ class TestSoloErrorFeedback(unittest.TestCase):
         self.assertIn("if se.is_set():\n            sparse_delta._sparse_reset_feedback()", finally_blk)
         self.assertIn("error_feedback_ctx=", src)
         self.assertIn('"opt_steps": int(nfg.applied)', src)
-        self.assertIn("cohortSize", src)
+        self.assertIn("_is_solo_task = solo_adamw.is_solo_task(md, cohort_mode)", src)
+        self.assertIn('"is_solo": _is_solo_task', src)
+        self.assertTrue(self.client.solo_adamw.is_solo_task({"crossCheck": {"cohortSize": 1}}, True))
+        self.assertFalse(self.client.solo_adamw.is_solo_task({"crossCheck": {"cohortSize": 2}}, True))
+        self.assertTrue(self.client.solo_adamw.is_solo_task({"crossCheck": {"isSolo": True, "cohortSize": 2}}, True))
 
 
 if __name__ == "__main__":

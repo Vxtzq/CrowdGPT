@@ -50,12 +50,16 @@ def _select_placement(spec, budget_gb, cd, opt_b, fixed_cost, loss_chunk, min_lo
     return head_gpu, n, lc
 
 
+def _rocm_loss_chunk(loss_chunk):
+    try: rocm_chunk = max(64, min(512, int(os.environ.get("CROWDGPT_ROCM_LOSS_CHUNK", "128"))))
+    except ValueError: rocm_chunk = 128
+    return min(loss_chunk, rocm_chunk)
+
+
 def _plan_placement(device, backend_name, budget_gb, bs=1, sl=config.MAX_SEQ_LEN,
                     u8=False, loss_chunk=config.LOSS_CHUNK, act_bytes=None, offload=False):
     if backend_name == "ROCM":
-        try: rocm_chunk = max(64, min(512, int(os.environ.get("CROWDGPT_ROCM_LOSS_CHUNK", "128"))))
-        except ValueError: rocm_chunk = 128
-        loss_chunk = min(loss_chunk, rocm_chunk)
+        loss_chunk = _rocm_loss_chunk(loss_chunk)
     if device is None or device.type == "cpu": return False, 0, loss_chunk
     spec = memory_estimate.ModelSpec.from_config(None)
     cd = act_bytes if act_bytes is not None else (2 if device.type in ("cuda", "xpu") else 4)

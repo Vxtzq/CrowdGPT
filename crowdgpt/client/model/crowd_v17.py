@@ -1225,7 +1225,7 @@ class CrowdV17(nn.Module):
             )
         else:
             head_gpu = int(gpu_layers) >= self.n_layers
-            self.loss_chunk_hint = self.chunked_ce_tokens
+            self.loss_chunk_hint = min(self.chunked_ce_tokens, 512) if bn == "ROCM" else self.chunked_ce_tokens
 
         self.gpu_layers = 0 if is_cpu else max(0, min(self.n_layers, int(gpu_layers)))
         self.gpu_layer_set = set(range(self.gpu_layers))
