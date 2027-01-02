@@ -160,6 +160,21 @@ class TestLossCheckServiceStdlib(unittest.TestCase):
             self.assertTrue(body["recorded"])
             self.assertTrue(body["decision"]["accepted"])
 
+    def test_window_and_spot_check_sampling_matches_with_and_without_numpy(self) -> None:
+        from unittest import mock
+
+        with mock.patch.object(lc, "np", None):
+            starts_stdlib = lc.heldout_windows(4000, 16, 12, seed=42)
+            picks_stdlib = lc.spot_check_picks("deadbeef" * 8, b"secret-key", 12, 5)
+        starts_env = lc.heldout_windows(4000, 16, 12, seed=42)
+        picks_env = lc.spot_check_picks("deadbeef" * 8, b"secret-key", 12, 5)
+        self.assertEqual(starts_env, starts_stdlib)
+        self.assertEqual(picks_env, picks_stdlib)
+        # Must stay independent of whether NumPy is installed, even on stdlib-only runners.
+        with mock.patch.object(lc, "np", object()):
+            self.assertEqual(lc.heldout_windows(4000, 16, 12, seed=42), starts_stdlib)
+            self.assertEqual(lc.spot_check_picks("deadbeef" * 8, b"secret-key", 12, 5), picks_stdlib)
+
 
 if __name__ == "__main__":
     unittest.main()
