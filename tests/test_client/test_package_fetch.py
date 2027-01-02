@@ -354,6 +354,20 @@ class InterruptedWriteTest(FetchCase):
         client._ensure_package()
         self.assert_installed()
 
+    def test_an_update_keeps_edited_files_as_bak(self):
+        # A dev build's "Update now": the previous release is kept, one of its files was edited by hand.
+        old = {n: hashlib.sha256(b"# old\n").hexdigest() for n in self.names}
+        for n in self.names:
+            (self.home / n).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / n).write_bytes(b"# old\n")
+        keep_release(client, self.home, "0.1", old)
+        edited, plain = self.names[3], self.names[5]
+        (self.home / edited).write_bytes(b"# my uncommitted work\n")
+        client._ensure_package()
+        self.assertEqual((self.home / (edited + ".bak")).read_bytes(), b"# my uncommitted work\n")
+        self.assertFalse((self.home / (plain + ".bak")).exists())
+        self.assertEqual((self.home / edited).read_bytes(), self.served[edited])
+
     def test_leftovers_are_not_trusted_and_are_removed(self):
         half, stale, orphan = self.names[3], self.names[5], "crowdgpt/client/core/gone_module.py.new"
         for name, data in ((half, self.served[half][:10]), (stale + ".new", b"import os  # not what was signed\n"),
