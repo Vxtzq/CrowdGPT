@@ -60,17 +60,27 @@ async function load(url = TOKENIZER_URL) {
         response = await cache.match(url)
       }
     } catch {}
-    if (!response) {
-      response = await fetch(url)
-      if (!response.ok) throw new Error(`Tokenizer HTTP ${response.status}`)
+    let json = null
+    for (let attempt = 0; attempt < 6; attempt++) {
       try {
-        if (canCache) {
-          const cache = await caches.open(CACHE_NAME)
-          await cache.put(url, response.clone())
+        if (!response) {
+          response = await fetch(url)
+          if (!response.ok) throw new Error(`Tokenizer HTTP ${response.status}`)
+          try {
+            if (canCache) {
+              const cache = await caches.open(CACHE_NAME)
+              await cache.put(url, response.clone())
+            }
+          } catch {}
         }
-      } catch {}
+        json = await response.json()
+        break
+      } catch (e) {
+        if (e?.name === 'AbortError' || attempt === 5) throw e
+        response = null
+        await new Promise(r => setTimeout(r, Math.min(8000, 500 * 2 ** attempt)))
+      }
     }
-    const json = await response.json()
     const vocabObj = json.model?.vocab || {}
     const idToToken = []
     const vocab = new Map()

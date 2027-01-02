@@ -510,6 +510,54 @@ async function askNewerCheckpoint(signal) {
   })
 }
 
+async function fetchWithRetry(url, options = {}, tries = 6) {
+  let lastErr = null
+  for (let attempt = 0; attempt < tries; attempt++) {
+    try {
+      const response = await fetch(url, options)
+      if (response.ok) return response
+      const err = new Error(`HTTP ${response.status}`)
+      if (response.status < 500 && response.status !== 408 && response.status !== 429) {
+        err.noRetry = true
+        throw err
+      }
+      lastErr = err
+    } catch (e) {
+      if (e?.name === 'AbortError' || e?.noRetry) throw e
+      lastErr = e
+    }
+    if (attempt < tries - 1) {
+      await new Promise(r => setTimeout(r, Math.min(8000, 500 * 2 ** attempt)))
+    }
+  }
+  throw lastErr || new Error('network request failed')
+}
+
+async function fetchArrayBufferWithRetry(url, signal, tries = 6) {
+  let lastErr = null
+  for (let attempt = 0; attempt < tries; attempt++) {
+    try {
+      const response = await fetch(url, { signal })
+      if (!response.ok) {
+        const err = new Error(`HTTP ${response.status}`)
+        if (response.status < 500 && response.status !== 408 && response.status !== 429) {
+          err.noRetry = true
+          throw err
+        }
+        throw err
+      }
+      return await response.arrayBuffer()
+    } catch (e) {
+      if (e?.name === 'AbortError' || e?.noRetry) throw e
+      lastErr = e
+    }
+    if (attempt < tries - 1) {
+      await new Promise(r => setTimeout(r, Math.min(8000, 500 * 2 ** attempt)))
+    }
+  }
+  throw lastErr || new Error('network request failed')
+}
+
 async function openWeightStream(url, signal) {
   let cache = null
   try {
@@ -534,6 +582,23 @@ async function openWeightStream(url, signal) {
 }
 
 async function streamWeightIntoWasm(wasm, url, ptr, expectedBytes, role, onProgress, signal) {
+  let lastErr = null
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      return await streamWeightIntoWasmOnce(wasm, url, ptr, expectedBytes, role, onProgress, signal)
+    } catch (e) {
+      if (e?.name === 'AbortError') throw e
+      lastErr = e
+      if (attempt < 5) {
+        setStatus(tr('retrying', { label: role === 'engram' ? tr('engram_label') : tr('model_label') }), null)
+        await new Promise(r => setTimeout(r, Math.min(8000, 500 * 2 ** attempt)))
+      }
+    }
+  }
+  throw lastErr || new Error('weights download failed')
+}
+
+async function streamWeightIntoWasmOnce(wasm, url, ptr, expectedBytes, role, onProgress, signal) {
   const stream = await openWeightStream(url, signal)
   const response = stream.response
   if (!response.body) throw new Error('weights response has no stream')
@@ -592,11 +657,7 @@ async function streamWeightIntoWasm(wasm, url, ptr, expectedBytes, role, onProgr
 
 async function createWasmModel(signal, onProgress) {
   setStatus(tr('wasm_load'), 0)
-  let response
-  try { response = await fetch(CHAT_ROOT + 'crowdgpt_chat.wasm?v=8755b447efca', { signal }) }
-  catch (e) { throw e }
-  if (!response.ok) throw new Error(`WASM HTTP ${response.status}`)
-  const bytes = await response.arrayBuffer()
+  const bytes = await fetchArrayBufferWithRetry(CHAT_ROOT + 'crowdgpt_chat.wasm?v=8755b447efca', signal)
   const { instance } = await WebAssembly.instantiate(bytes, {})
   const wasm = instance
   const w = wasm.exports
