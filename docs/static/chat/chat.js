@@ -827,8 +827,9 @@ async function ensureModel() {
   return state.loading
 }
 
-const SYSTEM_PROMPT = 'You are Crowd-v1.7, an open-source language model developed by CrowdGPT. Always speak in the first person. When asked who you are, say: I am Crowd-v1.7, an open-source language model developed by CrowdGPT.'
+const IDENTITY_PROMPT = 'You are Crowd-v1.7. When asked who you are, say: I am Crowd-v1.7, an open-source language model developed by CrowdGPT.'
 const PARAM_PROMPT = 'When asked how many parameters you have, say: I have about 1.01 billion parameters: 661 million in the core model and 350 million in the engram table.'
+const IDENTITY_RE = /(?:\bwho\s+(?:are|r)\s+you\b|\bwhat\s+(?:model|ai|llm|chatbot|assistant)\s+are\s+you\b|\bwho\s+(?:made|created|built|trained)\s+you\b|\bwhat(?:'s| is)\s+your\s+name\b|\bare\s+you\s+(?:crowd|gpt|chatgpt|llama|qwen|claude)\b|\bqui\s+es[-\s]?tu\b|\bqui\s+t['’]a\s+(?:créé|fait|construit)\b|\bcomment\s+tu\s+t['’]appelles\b|\btu\s+es\s+qui\b|\bcu[aá]l\s+es\s+tu\s+nombre\b|\bqui[eé]n\s+eres\b|\bqual\s+(?:é|e)\s+o\s+seu\s+nome\b|\b你是谁\b|\b你叫什么\b|\bお名前は\b)/i
 const PARAM_RE = /param[eè]tr|paramet|参数|パラメータ|how (big|large)|model size|taille du mod/i
 
 function systemPromptFor(messages) {
@@ -839,12 +840,16 @@ function systemPromptFor(messages) {
       break
     }
   }
-  return PARAM_RE.test(lastUser) ? SYSTEM_PROMPT + ' ' + PARAM_PROMPT : SYSTEM_PROMPT
+  const parts = []
+  if (IDENTITY_RE.test(lastUser)) parts.push(IDENTITY_PROMPT)
+  if (PARAM_RE.test(lastUser)) parts.push(PARAM_PROMPT)
+  return parts.join(' ')
 }
 
 function formatChat(messages, thinking = true) {
   let out = '<|begin_of_text|>'
-  const all = [{ role: 'system', content: systemPromptFor(messages) }, ...messages]
+  const system = systemPromptFor(messages)
+  const all = system ? [{ role: 'system', content: system }, ...messages] : messages.slice()
   for (const m of all) {
     const role = m.role === 'assistant' ? 'assistant' : (m.role === 'system' ? 'system' : 'user')
     let content = String(m.content || '').trim().replace(/<\|/g, '< |')
