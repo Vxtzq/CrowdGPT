@@ -141,6 +141,13 @@ def run_gui(args):
     api.server_url = args.server
     api.no_update = bool(args.no_update)
     api.no_tokenizer = bool(getattr(args, "no_tokenizer", False))   # callers may pass a partial namespace
+    # --rounds, --backend and --vram-gb win over the saved choices for this run, as in --web.
+    rounds = getattr(args, "rounds", 0)
+    if isinstance(rounds, int) and rounds > 0: api.max_rounds = rounds
+    backend = getattr(args, "backend", None)
+    if isinstance(backend, str) and backend: api.selected_backend = backend
+    vram_gb = getattr(args, "vram_gb", 0)
+    if isinstance(vram_gb, (int, float)) and vram_gb > 0: api.vram_gb = float(vram_gb)
     stall_watchdog._start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
 

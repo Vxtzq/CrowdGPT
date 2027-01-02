@@ -252,6 +252,32 @@ class ManagedUpdates(unittest.TestCase):
             window["api"]._check_updates_between_rounds()
         between.assert_not_called()
 
+    def test_desktop_window_honours_backend_vram_and_rounds(self):
+        window = {}
+
+        def create(title, html, kwargs):
+            window.update(api=kwargs["js_api"])
+            return mock.MagicMock()
+
+        template = (REPO / "client.html").read_text(encoding="utf-8")
+        self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
+        with mock.patch("sys.argv", ["client.py", "--no-update", "--backend", "cuda",
+                                     "--vram-gb", "6", "--rounds", "3"]):
+            args = client.arguments.parse_args()
+        with mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
+             mock.patch.multiple(client.device_state, _GUI_MODE=False), \
+             mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
+             mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
+             mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT), \
+             mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT), \
+             mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
+             mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
+             mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
+             mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+            self.assertEqual(client.gui.run_gui(args), 0)
+        api = window["api"]
+        self.assertEqual((api.selected_backend, api.vram_gb, api.max_rounds), ("cuda", 6.0, 3))
+
 
 if __name__ == "__main__":
     unittest.main()
