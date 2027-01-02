@@ -38,6 +38,24 @@ class CliLogin(unittest.TestCase):
     def _success(self):
         return [d for ev, d in self.api.emit.items if ev == "login_success"]
 
+    def test_update_resume_restores_and_starts_without_autostart(self):
+        self.api._resume = True
+        saved = {"token": "tok-saved", "username": "alice", "server": SERVER}
+        self.assertTrue(self._login(saved=saved))
+        self.assertEqual((self.api.auth_token, self.api.username), ("tok-saved", "alice"))
+        self.api.start.assert_called_once()
+
+    def test_update_resume_of_an_anonymous_session_starts_it_again(self):
+        self.api._resume = True
+        self.assertTrue(self._login())
+        self.assertEqual((self.api.auth_token, self.api.username), (None, "anonymous"))
+        self.assertEqual(self._success()[0]["username"], "anonymous")
+        self.api.start.assert_called_once()
+
+    def test_no_resume_and_nothing_given_shows_the_login_screen(self):
+        self.assertFalse(self._login())
+        self.api.start.assert_not_called()
+
     def test_anon(self):
         self.assertTrue(self._login(anon=True, token="t", user="u", password="p"))
         self.assertIsNone(self.api.auth_token)

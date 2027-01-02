@@ -28,12 +28,17 @@ def resolve_cli_login(creds, server, saved, do_login):
 
 def web_autologin(api, creds, saved, do_login, autostart=False):
     """Log the Api in from CLI credentials, without saving them; start training if autostart.
-    Emits login_success or login_error like the page's own login. True on login."""
+    Emits login_success or login_error like the page's own login. True on login.
+    After an update restart while training (api._resume), training starts again as in the window,
+    an anonymous session included."""
+    resume = bool(getattr(api, "_resume", False))
     got = resolve_cli_login(creds, api.server_url, saved, do_login)
+    if got is None and resume: got = (None, "anonymous")
     if got is None: return False  # nothing given: the page shows its login screen
     if isinstance(got, str):
         api.emit("login_error", {"code": got}); return False
     api.auth_token, api.username = got
     api.emit("login_success", {"username": api.username or "restored", "autologin": True})
-    if autostart: api.start()
+    if resume and not autostart: api.emit("log", "🔄 Updated — resuming training")
+    if autostart or resume: api.start()
     return True
