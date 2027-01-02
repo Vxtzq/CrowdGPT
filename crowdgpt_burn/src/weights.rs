@@ -3,7 +3,7 @@
 //! named as it names them, so the two clients share one copy.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{self, File, TryLockError};
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -520,14 +520,66 @@ fn cleanup_patch(path: &Path) {
     }
 }
 
+/// Records that `target` was rebuilt from `base_name`, as client.py's `record_role_anchor`:
+/// added to `<role>.anchors.json`, which client.py's prune reads, and in the legacy
+/// `<role>.anchor` too. The cache is shared, so the other client keeps the base as well.
 fn write_anchor(cache: &Path, role: Role, target: &Path, base_name: &str) -> Result<()> {
     let Some(target_name) = target.file_name().and_then(|name| name.to_str()) else {
         return Ok(());
     };
-    let anchor = cache.join(format!("{}.anchor", role.name()));
-    let content = format!("{target_name}\n{base_name}\n");
-    fs::write(anchor, content)?;
+    let role = role.name();
+    let mut anchors = load_anchors(cache, role);
+    anchors.insert(target_name.to_owned(), base_name.to_owned());
+    let json = serde_json::to_string(&anchors)?;
+    write_atomic(&cache.join(format!("{role}.anchors.json")), &json)?;
+    let legacy = format!("{target_name}\n{base_name}\n");
+    write_atomic(&cache.join(format!("{role}.anchor")), &legacy)?;
     Ok(())
+}
+
+/// `{target: base}` for `role`, as client.py's `_load_role_anchors` reads it:
+/// `<role>.anchors.json` when there is one, else the pair in the legacy `<role>.anchor`.
+fn load_anchors(cache: &Path, role: &str) -> BTreeMap<String, String> {
+    let mut anchors = BTreeMap::new();
+    let multi = cache.join(format!("{role}.anchors.json"));
+    if multi.is_file() {
+        let text = fs::read_to_string(multi).unwrap_or_default();
+        if let Ok(Value::Object(map)) = serde_json::from_str(&text) {
+            for (target, base) in map {
+                if let Value::String(base) = base
+                    && !target.is_empty()
+                    && !base.is_empty()
+                {
+                    anchors.insert(target, base);
+                }
+            }
+        }
+        return anchors;
+    }
+    if let Ok(content) = fs::read_to_string(cache.join(format!("{role}.anchor"))) {
+        let mut lines = content.lines();
+        if let (Some(target), Some(base)) = (lines.next(), lines.next())
+            && !target.is_empty()
+            && !base.is_empty()
+        {
+            anchors.insert(target.to_owned(), base.to_owned());
+        }
+    }
+    anchors
+}
+
+/// Writes `text` through a temporary file, so a reader never sees half of it.
+fn write_atomic(path: &Path, text: &str) -> Result<()> {
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |time| time.as_nanos());
+    let name = format!(".{}.{}.{stamp}.tmp", file_name(path), std::process::id());
+    let temporary = path.with_file_name(name);
+    let written = fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        fs::remove_file(&temporary).ok();
+    }
+    Ok(written?)
 }
 
 fn reconstruct_diff(base: &Path, patch: &Path, dest: &Path, row: &DiffRow) -> Result<()> {
@@ -900,8 +952,8 @@ fn remove_parts(cache: &Path) {
     }
 }
 
-/// Keeps the newest file of each role, within `MAX_CACHE` bytes, and drops downloads idle
-/// for `STALE_PART`.
+/// Keeps the newest file of each role and the bases it was rebuilt from, within `MAX_CACHE`
+/// bytes, and drops downloads idle for `STALE_PART`.
 pub fn prune(cache: &Path) {
     let now = SystemTime::now();
     let mut blobs = Vec::new();
@@ -920,25 +972,23 @@ pub fn prune(cache: &Path) {
         }
     }
     blobs.sort_by_key(|&(_, _, modified)| Reverse(modified));
-    let mut newest = HashMap::<String, String>::new();
-    let mut anchors = HashMap::<String, String>::new();
+    // The bases of the files kept, from client.py's anchors too: the cache is shared.
+    let mut newest = HashMap::<String, usize>::new();
+    let mut anchors = HashMap::<String, BTreeMap<String, String>>::new();
+    let mut bases = HashSet::<String>::new();
     for (path, ..) in &blobs {
         let name = file_name(path);
         let Some((role, _)) = name.split_once("__") else {
             continue;
         };
-        if !newest.contains_key(role) {
-            newest.insert(role.to_owned(), name.to_owned());
-        }
-        if !anchors.contains_key(role) {
-            let anchor = cache.join(format!("{role}.anchor"));
-            if let Ok(content) = fs::read_to_string(anchor) {
-                let mut lines = content.lines();
-                if let (Some(target), Some(base)) = (lines.next(), lines.next()) {
-                    if newest.get(role).is_some_and(|current| current == target) {
-                        anchors.insert(role.to_owned(), base.to_owned());
-                    }
-                }
+        let count = newest.entry(role.to_owned()).or_insert(0);
+        if *count < KEEP_PER_ROLE {
+            *count += 1;
+            let anchors = anchors
+                .entry(role.to_owned())
+                .or_insert_with(|| load_anchors(cache, role));
+            if let Some(base) = anchors.get(name) {
+                bases.insert(base.clone());
             }
         }
     }
@@ -951,11 +1001,7 @@ pub fn prune(cache: &Path) {
             .unwrap_or_default()
             .to_owned();
         let count = seen.entry(role.clone()).or_insert(0);
-        if *count < KEEP_PER_ROLE
-            || anchors
-                .get(&role)
-                .is_some_and(|anchor| file_name(&path) == anchor)
-        {
+        if *count < KEEP_PER_ROLE || bases.contains(file_name(&path)) {
             *count += 1;
             kept.push((path, len, modified));
         } else if fs::remove_file(&path).is_ok() {
@@ -1584,6 +1630,62 @@ mod tests {
                 "model.anchor",
                 "model__base__4.safetensors",
                 "model__target__4.safetensors",
+            ]
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// client.py reads `<role>.anchors.json` before `<role>.anchor`: both clients record and
+    /// keep each other's bases in the cache they share.
+    #[test]
+    fn anchors_are_shared_with_client_py() {
+        let dir = scratch("anchors-json");
+        fs::write(
+            dir.join("model.anchors.json"),
+            r#"{"model__py__4.safetensors": "model__pybase__4.safetensors"}"#,
+        )
+        .unwrap();
+        let target = dir.join("model__target__4.safetensors");
+        write_anchor(&dir, Role::Model, &target, "model__base__4.safetensors").unwrap();
+        let anchors = load_anchors(&dir, "model");
+        assert_eq!(
+            anchors.into_iter().collect::<Vec<_>>(),
+            [
+                (
+                    "model__py__4.safetensors".to_owned(),
+                    "model__pybase__4.safetensors".to_owned()
+                ),
+                (
+                    "model__target__4.safetensors".to_owned(),
+                    "model__base__4.safetensors".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("model.anchor")).unwrap(),
+            "model__target__4.safetensors\nmodel__base__4.safetensors\n"
+        );
+
+        // client.py rebuilt the newest file: its base stays, though `.anchor` names another.
+        let now = SystemTime::now();
+        let make = |name: &str, minutes_ago: u64| {
+            let file = File::create(dir.join(name)).unwrap();
+            file.set_len(4).unwrap();
+            file.set_modified(now - Duration::from_secs(60 * minutes_ago))
+                .unwrap();
+        };
+        make("model__py__4.safetensors", 5);
+        make("model__target__4.safetensors", 10);
+        make("model__pybase__4.safetensors", 20);
+        make("model__base__4.safetensors", 30);
+        prune(&dir);
+        assert_eq!(
+            names(&dir),
+            [
+                "model.anchor",
+                "model.anchors.json",
+                "model__py__4.safetensors",
+                "model__pybase__4.safetensors",
             ]
         );
         fs::remove_dir_all(&dir).ok();
