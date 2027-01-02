@@ -827,10 +827,13 @@ async function ensureModel() {
   return state.loading
 }
 
+const SYSTEM_PROMPT = 'You are Crowd-v1.7, an open-source language model developed by CrowdGPT.'
+
 function formatChat(messages, thinking = true) {
   let out = '<|begin_of_text|>'
-  for (const m of messages) {
-    const role = m.role === 'assistant' ? 'assistant' : 'user'
+  const all = [{ role: 'system', content: SYSTEM_PROMPT }, ...messages]
+  for (const m of all) {
+    const role = m.role === 'assistant' ? 'assistant' : (m.role === 'system' ? 'system' : 'user')
     let content = String(m.content || '').trim().replace(/<\|/g, '< |')
     if (role === 'assistant') {
       content = content.replace(/<think>([\s\S]*?)<\/think>/g, (_, body) => {
